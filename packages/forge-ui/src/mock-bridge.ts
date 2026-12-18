@@ -43,6 +43,8 @@ const HISTORY_STORAGE_KEY = 'forge-mock-history';
 const PROJECTS_STORAGE_KEY = 'forge-mock-projects';
 /** 新装标志键：置 '1' 后 reload 会触发首次使用指引（真实应用由主进程判定，见 startupFlags.ts） */
 const FRESH_INSTALL_STORAGE_KEY = 'forge-mock-fresh-install';
+/** goal 设置持久化键：设置页 saveSettings 后 reload 仍回读得到（mock 内存态不够） */
+const GOAL_SETTINGS_STORAGE_KEY = 'forge-mock-goal-settings';
 
 const DB: {
   projects: Array<Record<string, unknown>>;
@@ -594,6 +596,33 @@ let lastAskUserReply: Record<string, unknown> | null = null;
 /** goal 接入：最近一次 goal/uiReply 回填（e2e 断言用） */
 let lastGoalUiReply: Record<string, unknown> | null = null;
 
+/** goal 设置（设置页 mock）：缺省字段 = 沿用 pi-goal 默认，不出现在结果里 */
+type MockGoalSettings = { automaticTurns?: number; noProgressTurns?: number };
+
+function readMockGoalSettings(): MockGoalSettings {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(GOAL_SETTINGS_STORAGE_KEY) ?? '{}');
+    if (typeof raw === 'object' && raw !== null) {
+      const rec = raw as Record<string, unknown>;
+      return {
+        ...(typeof rec.automaticTurns === 'number' ? { automaticTurns: rec.automaticTurns } : {}),
+        ...(typeof rec.noProgressTurns === 'number' ? { noProgressTurns: rec.noProgressTurns } : {}),
+      };
+    }
+  } catch {
+    // 无 localStorage / 坏 JSON → 按未设置处理
+  }
+  return {};
+}
+
+function writeMockGoalSettings(settings: MockGoalSettings): void {
+  try {
+    localStorage.setItem(GOAL_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // 持久化失败不影响本次调用
+  }
+}
+
 /** 子 agent 是否处于活跃态（排队中/运行中） */
 function isActive(status: Subagent['status']): boolean {
   return status === 'queued' || status === 'running';
@@ -725,7 +754,7 @@ function termRun(id: string, p: MockPty, line: string): void {
  *  声明必须在 bridge 对象之前——bridge.session.exportBundle 是 TDZ 内的闭包引用。 */
 const sessionExportCalls: Array<{ sessionId: string; targetPath: string }> = [];
 
-const bridge: ForgeBridge = {
+export const bridge: ForgeBridge = {
   // 纯浏览器预览：非 Electron 环境，UI 按「无系统窗口控件」处理（不影响 mock 布局核对）
   platform: 'browser',
   // v3.76 启动门闩：mock 无真实 core 组装，永远就绪——欢迎页一帧即过，e2e 不受影响
@@ -1043,6 +1072,31 @@ const bridge: ForgeBridge = {
         const commands =
           typeof slashSid === 'string' && slashSid !== '' ? SESSION_SLASH_COMMANDS : DRAFT_SLASH_COMMANDS;
         return { code: 0, message: 'ok', data: { commands } };
+      }
+      // goal 接入（2026-11-03）：读当前目标。浏览器 mock 没有会话转录，
+      // 默认无目标；E2E 用 __forgeMock.seed 注入具体目标快照。
+      case 'goal/status':
+        return { code: 0, message: 'ok', data: { goal: null } };
+      // goal 设置（设置页）：与真实 goalSettingsMethods 同语义——缺省=不改，
+      // null=删除该键，正整数=写入（mock 下让 GoalSettings.load/save 走得通）。
+      case 'goal/getSettings':
+        return { code: 0, message: 'ok', data: { settings: readMockGoalSettings() } };
+      case 'goal/saveSettings': {
+        const raw = (params ?? {}) as Record<string, unknown>;
+        const next = readMockGoalSettings();
+        for (const field of ['automaticTurns', 'noProgressTurns'] as const) {
+          if (!Object.prototype.hasOwnProperty.call(raw, field)) continue;
+          const value = raw[field];
+          if (value === null) {
+            delete next[field];
+          } else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+            next[field] = value;
+          } else {
+            return { code: 1001, message: `${field} 必须是正整数或 null`, data: null };
+          }
+        }
+        writeMockGoalSettings(next);
+        return { code: 0, message: 'ok', data: { settings: readMockGoalSettings() } };
       }
       case 'subagent/queryList': {
         // 返回该会话的子 agent 列表（按展示顺序：运行中在前，终态按 finishedAt desc）

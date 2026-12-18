@@ -128,6 +128,17 @@ const userParsed = computed(() => {
 const userSegments = computed(() => (isUser.value ? splitSkillRefs(userParsed.value.body) : []));
 
 /**
+ * 这条消息是不是 goal 命令（气泡里给图标用）。
+ *
+ * 判据与输入框的 `shouldOpenPanelInsteadOfInsert` 同源：命令名 trim + 小写等于 goal。
+ * 不做更复杂的方言匹配 —— pi-goal 只注册 `goal` 一个命令，多写只会制造分歧。
+ */
+const isGoalCommand = computed<boolean>(() => {
+  const name = userParsed.value.command?.name;
+  return typeof name === 'string' && name.trim().toLowerCase() === 'goal';
+});
+
+/**
  * 用户消息定高钳制：超高内容气泡内滚动（默认从头展示）；
  * 检测到溢出后整块可点，点击开「完整消息」弹窗看全文。
  */
@@ -402,11 +413,35 @@ const riseIn = computed(() => {
         @click="onBubbleClick"
         @scroll="measureBubble"
       >
-      <!-- CV-S08 命令美化段（与浮窗同款）：命令名 + 来源标签，后接剩余正文 -->
-      <div v-if="userParsed.command" class="msg-cmd-head">
+      <!-- CV-S08 命令美化段（与浮窗同款）：命令名 + 来源标签，后接剩余正文。
+           用户气泡是深底，整段跟随气泡前景色（--primary-foreground），
+           否则图标沿用 currentColor 会跟着变成近黑，在深底上同样看不见。 -->
+      <div v-if="userParsed.command" class="msg-cmd-head" :class="{ 'is-on-dark': isUser }">
+        <!-- 目标命令带图标（2026-11-03 用户反馈"气泡没有图标"）。
+             其它命令维持纯文字——它们本来就没有对应图标，硬配一个反而喧宾夺主；
+             goal 是例外：它是一个"模式"，图标能让人一眼认出这轮是目标而不是普通消息。 -->
+        <svg
+          v-if="isGoalCommand"
+          class="msg-cmd-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 13V2l8 4-8 4" />
+          <path d="M20.561 10.222a9 9 0 1 1-12.55-5.29" />
+          <path d="M8.002 9.997a5 5 0 1 0 8.9 2.02" />
+        </svg>
         <span
           class="msg-cmd-name"
-          :class="userParsed.command.source ? 'is-' + userParsed.command.source : ''"
+          :class="[
+            userParsed.command.source ? 'is-' + userParsed.command.source : '',
+            // 用户气泡是深底：命令名必须用气泡前景色，否则深底黑字看不见
+            isUser ? 'is-user-cmd' : '',
+          ]"
         >{{ formatCommandLabel(userParsed.command.name) }}</span>
         <span
           v-if="userParsed.command.source"
@@ -537,6 +572,11 @@ const riseIn = computed(() => {
   padding: 10px 14px;
   border-radius: 16px;
   background: var(--bubble-bg);
+  /* 气泡底色是**硬编码深灰**（--bubble-bg #3a3a3d），与主题无关；
+     但此前没给文字色，正文沿用页面级 --foreground —— 浅色主题下那是近黑，
+     压在深灰底上几乎看不见（2026-11-03 用户截图：气泡里的字是黑的）。
+     这里显式给定浅色，两个主题一致：深底就该配浅字。 */
+  color: #e8e8ea;
   transition: background-color var(--transition-fast);
   /* 定高钳制（max-height 由模板内联给出）：超高内容气泡内滚动，滚动条不渲染 */
   overflow-y: auto;
@@ -639,9 +679,37 @@ const riseIn = computed(() => {
   display: inline;
   margin-right: 6px;
 }
+/* 深底气泡内的命令段：颜色必须跟随**气泡自身的文字色**，不能沿用页面级
+   --foreground（深色主题下那是近黑，压在深灰气泡上几乎看不见）。
+   2026-11-03 用户截图：气泡里的 "Goal" 是灰的，根因就是这个。
+   两个主题都要成立，所以这里用 inherit —— .msg-bubble 已经定义了正确的对比色
+   （深色主题 oklch(0.82) 近白 / 浅色主题 near-black 压在深底上同理），
+   命令段只做"跟随"，不再自己挑色，避免又造出第三套色值。 */
+.msg-cmd-head.is-on-dark {
+  color: inherit;
+}
+.msg-cmd-head.is-on-dark .msg-cmd-name {
+  color: inherit;
+}
+/* 命令图标（目前只有 goal 有）：与命令名基线对齐，不参与行内折行断裂 */
+.msg-cmd-icon {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  vertical-align: -2px;
+  margin-right: 4px;
+  opacity: 0.75;
+}
 .msg-cmd-name {
   font-size: 13px;
   color: var(--foreground);
+}
+/* 用户气泡是深底：命令名必须跟随气泡文字色（详见 .msg-cmd-head.is-on-dark 的注释）。
+   这里不再硬写 --primary-foreground —— 深色主题下它是深色，压深灰气泡同样看不见。 */
+.msg-cmd-name.is-user-cmd {
+  color: inherit;
+  font-weight: 600;
 }
 .msg-cmd-name.is-skill {
   font-weight: 700;

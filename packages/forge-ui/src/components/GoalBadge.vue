@@ -44,7 +44,12 @@ const needsUser = computed(() => goalStateNeedsUser(view.value));
 </template>
 
 <style scoped>
-/* 形态对齐 BranchBadge 的 .meta-link pill：同一底栏内视觉同族 */
+/* 形态对齐 BranchBadge 的 .meta-link pill：同一底栏内视觉同族。
+   令牌一律用 design-tokens.css 里真实存在的那套（--card / --input / --muted-foreground /
+   --brand-accent）。此前用的 --bg-secondary / --border-tertiary / --text-secondary /
+   --accent 在令牌表里根本没有定义，全部走兜底字面量（米色 #f7f7f5 + 紫 #534ab7），
+   于是徽标在真机上与页面其余部分（近黑白 + 青瓷绿）不是一家人。守卫见
+   test/designTokens.test.ts。 */
 .goal-badge {
   display: inline-flex;
   align-items: center;
@@ -55,9 +60,9 @@ const needsUser = computed(() => goalStateNeedsUser(view.value));
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
-  border: 1px solid var(--border-tertiary, rgba(0, 0, 0, 0.15));
-  background: var(--bg-secondary, #f7f7f5);
-  color: var(--text-secondary, #5f5e5a);
+  border: 1px solid var(--input);
+  background: var(--card);
+  color: var(--muted-foreground);
 }
 
 .dot {
@@ -68,10 +73,10 @@ const needsUser = computed(() => goalStateNeedsUser(view.value));
   flex: none;
 }
 
-/* 进行中：主色 + 呼吸感（与「已停」形态一眼可辨） */
+/* 进行中：品牌语义色 + 呼吸感（与「已停」形态一眼可辨） */
 .is-active {
-  color: var(--accent, #534ab7);
-  border-color: var(--accent-border, rgba(83, 74, 183, 0.35));
+  color: var(--brand-accent);
+  border-color: color-mix(in oklab, var(--brand-accent) 45%, transparent);
 }
 .is-active .dot {
   animation: goal-pulse 1.6s ease-in-out infinite;
@@ -90,25 +95,26 @@ const needsUser = computed(() => goalStateNeedsUser(view.value));
 /* 轮次 / 预算：次要信息，弱化 */
 .turns,
 .budget {
-  color: var(--text-tertiary, #888780);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
-/* 等待中：中性偏蓝 */
-.is-waiting { color: #185fa5; border-color: rgba(24, 95, 165, 0.3); }
+/* 等待中：中性信息色 */
+.is-waiting { color: var(--info); }
 
-/* 已暂停 / 已完成：灰 */
+/* 已暂停 / 已完成：灰，点减弱 */
 .is-paused,
-.is-complete { color: #5f5e5a; }
+.is-complete { color: var(--muted-foreground); }
 .is-paused .dot,
 .is-complete .dot { opacity: 0.5; }
 
-/* 需用户介入的三种终局：警示色 + 加粗边框。
+/* 需用户介入的三种终局：警示色 + 加粗。
    不只靠颜色区分——文本本身已表达状态（受阻/额度用尽/预算用尽）。 */
 .needs-user {
-  color: #a32d2d;
-  border-color: rgba(163, 45, 45, 0.45);
-  background: rgba(163, 45, 45, 0.06);
+  color: var(--destructive);
+  border-color: color-mix(in oklab, var(--destructive) 45%, transparent);
+  background: color-mix(in oklab, var(--destructive) 6%, var(--card));
   font-weight: 500;
 }
 

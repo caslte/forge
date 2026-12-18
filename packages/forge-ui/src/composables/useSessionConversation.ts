@@ -23,6 +23,7 @@ import { createAskQuestionStore, clearAskQuestionSession } from './askQuestionSt
 import { clearTodoPanelSessionState } from './todoPanelUiState.ts';
 import { i18n } from '../i18n/index.ts';
 import { SUGGEST_NEXT_STEPS_TOOL_NAME } from '../constants.ts';
+import { isSilentControlCommand } from '../utils/commandInput.ts';
 
 /** 各会话当前轮次起点（模块级，跨视图实例共享）：切走会话不丢，轮次终态才删 */
 const turnStartAt = new Map<string, number>();
@@ -598,6 +599,24 @@ function dismissAskAnswered(): void {
     const t = text.trim();
     const sid = options.getSessionId();
     if (!t || sid === null) return;
+
+    // 纯控制类命令（`/goal pause|resume|clear` 等）是**命令不是对话**（2026-11-03）。
+    // pi 的 prompt() 对 `/` 开头文本立即执行扩展命令、不产生 user message
+    // （agent-session.js:800-808）。所以这里不 push 气泡、也不进 streaming ——
+    // 否则聊天里会多出一条 `Goal pause` 气泡，还会挂一个永远等不到回复的"正在思考"。
+    // 命令的可见结果由扩展侧 notify 走横幅呈现。
+    //
+    // **注意**：`/goal <目标>` 这类承载用户意图的输入**不算**控制命令，仍要走下面
+    // 正常路径留气泡 —— 否则用户看不到自己起过什么目标（2026-11-03 第二轮反馈）。
+    if (isSilentControlCommand(t)) {
+      try {
+        await call<null>('conversation/sendMessage', { sessionId: sid, content: t });
+      } catch (e) {
+        errorMsg.value = e instanceof Error ? e.message : String(e);
+      }
+      return;
+    }
+
     if (isStreaming.value) {
       try {
         await call<null>('conversation/sendMessage', { sessionId: sid, content: t });
@@ -1040,9 +1059,15 @@ function dismissAskAnswered(): void {
     markToolEnd(p.toolEventId);
     // 真实后端为 result:{text}，summary 为 mock/旧格式兼容
     const text = p.result?.text ?? p.summary;
+    // R12：result.details 是 goal 终局工具证据行的唯一来源，必须随消息存下来
+    // （此前只存 result.text，details 当场丢弃 → ToolCallCard.goalRows 永远空）。
+    const details = p.result?.details;
     applyToolTerminal(p.toolEventId, (msg) => {
       msg.status = 'completed';
       if (text) msg.content = text;
+      if (details !== undefined) {
+        (msg as ConversationMessage & { details?: unknown }).details = details;
+      }
     });
   }
 

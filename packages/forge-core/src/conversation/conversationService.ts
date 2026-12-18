@@ -314,6 +314,44 @@ export interface PiConversationAdapter {
     requestId: string,
     payload: GoalUiReplyData,
   ): Promise<boolean> | boolean;
+  /**
+   * 读取当前目标（goal 接入，2026-11-03）。
+   *
+   * 数据源是 pi-goal 写在会话转录里的 `goal-state` custom entry（它的持久真源），
+   * 含目标全文、轮次、token 预算与用量、耗时、熔断计数、等待原因 —— 这些
+   * `ctx.ui.setStatus` 的状态串里没有（那个只够画一行徽标）。
+   *
+   * 未实现 / 无目标 / 转录不可读时一律返回 null（UI 据此当作无目标）。
+   */
+  getGoalStatus?(sessionId: string): Promise<GoalStatusSnapshot | null> | GoalStatusSnapshot | null;
+}
+
+/**
+ * 目标状态快照（goal 接入，2026-11-03）。
+ *
+ * 字段名与 pi-goal 的 `ActiveGoal` 一致 —— forge **不重新解释**语义，只做展示投影。
+ * 之所以不在这里翻译成 forge 自己的状态枚举：pi-goal 的状态机是它的私有契约，
+ * 换一套名字等于自己维护一份会漂移的映射表。
+ */
+export interface GoalStatusSnapshot {
+  /** 目标全文（可达 4000 字） */
+  text: string;
+  /** pi-goal 的状态取值原文：active / paused / blocked / complete / usage_limited / budget_limited */
+  status: string;
+  /** 目标标识；pi-goal 在 resume / edit 时会换新的（旧轮次的工具调用随之失效） */
+  id: string;
+  /** 每轮自增的显示计数 */
+  iteration: number;
+  /** 已用自动轮次（徽标 / 状态位的「12/25」） */
+  automaticModelTurns: number;
+  /** token 预算；未设置 = 不限 */
+  tokenBudget?: number;
+  tokensUsed: number;
+  timeUsedSeconds: number;
+  /** 连续无进展计数（pi-goal 的熔断依据） */
+  toolFreeRepeatCount: number;
+  /** 等待外部事件时的原因与唤醒时间 */
+  waiting?: { reason: string; resumeAt?: number };
 }
 
 /** 会话流式状态（每会话内存态，含内存累积文本） */export interface StreamState {
@@ -837,6 +875,34 @@ export class ConversationService {
       return { ok: true, data: { delivered } };
     } catch (err) {
       return { ok: false, code: 5000, message: `goal 回填失败: ${toMessage(err)}` };
+    }
+  }
+
+  /**
+   * 读取当前目标（goal 接入，2026-11-03）。
+   *
+   * 只读取数：pi-goal 把目标写在会话转录的 `goal-state` entry 里，adapter 负责读盘，
+   * 本方法只做参数校验与错误映射。无目标 / 适配器未实现 → `{ goal: null }`
+   * （不是错误：绝大多数会话本来就没有目标）。
+   */
+  async getGoalStatus(
+    params: { sessionId?: unknown },
+  ): Promise<ConversationResult<{ goal: GoalStatusSnapshot | null }>> {
+    const sessionId = params?.sessionId;
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      return { ok: false, code: 1001, message: '参数错误：sessionId 必须为非空字符串' };
+    }
+    if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
+      return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    if (this.adapter.getGoalStatus === undefined) {
+      return { ok: true, data: { goal: null } };
+    }
+    try {
+      const goal = await this.adapter.getGoalStatus(sessionId);
+      return { ok: true, data: { goal: goal ?? null } };
+    } catch (err) {
+      return { ok: false, code: 5000, message: `读取目标失败: ${toMessage(err)}` };
     }
   }
 

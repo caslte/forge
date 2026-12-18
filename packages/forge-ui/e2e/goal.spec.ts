@@ -18,7 +18,7 @@
  * 自动化等级：mock-backend（mock-bridge.emit 注入 goal.statusChanged / goal.uiRequested）。
  */
 import { test, expect, type Page } from '@playwright/test';
-import { attachHealthGuards, waitForMock, seedSessions } from './helpers/index';
+import { attachHealthGuards, waitForMock, seedSessions, expandAllProjects } from './helpers/index';
 
 const SESSION_ID = 'e2e-goal-session';
 /** 非本会话 id：用于「只认领自己会话的状态与弹窗」的负向断言 */
@@ -44,21 +44,27 @@ function mkSession(id: string, alias: string): Record<string, unknown> {
  */
 async function openSession(page: Page): Promise<void> {
   await page.goto('/');
+  await waitForMock(page);
   await seedSessions(page, [
     mkSession(SESSION_ID, 'goal 会话'),
     mkSession(OTHER_SESSION_ID, '其它会话'),
   ]);
   await page.reload();
+  await waitForMock(page);
   await expect(page.locator('.tree-panel')).toBeVisible();
+  // v6.26 起项目组默认全收起：会话行藏在折叠的项目节点下，不展开就点不到
+  // （被 .project-tree 拦截，beforeEach 60s 超时）。与几何 spec 同一范式。
+  await expandAllProjects(page);
   await page.getByText('goal 会话', { exact: true }).click();
   await waitForMock(page);
 }
 
 /** 注入 pi-goal 的状态行（`setStatus("goal", …)` 的等价载荷） */
 async function emitStatus(page: Page, text: string | null, sessionId = SESSION_ID): Promise<void> {
+  // mock 的 emit 签名是 (sessionId, event, payload)：会话 id 单独传，载荷不再自带 sessionId。
   await page.evaluate(
     ({ sessionId: sid, text: t }) => {
-      window.__forgeMock!.emit('goal.statusChanged', { sessionId: sid, text: t });
+      window.__forgeMock!.emit(sid, 'goal.statusChanged', { text: t });
     },
     { sessionId, text },
   );
@@ -73,8 +79,8 @@ async function emitRequest(
 ): Promise<void> {
   await page.evaluate(
     ({ sessionId: sid, kind: k, message, options, timeoutMs }) => {
-      window.__forgeMock!.emit('goal.uiRequested', {
-        sessionId: sid,
+      // mock 的 emit 签名是 (sessionId, event, payload)。
+      window.__forgeMock!.emit(sid, 'goal.uiRequested', {
         requestId: `req-${k}-${Date.now()}`,
         kind: k,
         title: 'Replace goal?',
@@ -96,46 +102,52 @@ test.describe('goal 状态徽标', () => {
   test('E-GOAL-001：状态行到达即渲染徽标，并带轮次用量', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 12/25');
 
-    const badge = page.locator('.goal-badge');
-    await expect(badge).toBeVisible();
-    await expect(badge).toContainText('进行中');
-    // 轮次用量是「烧了多少」的实质信息，必须露出
-    await expect(badge).toContainText('12/25');
+    const chip = page.locator('.goal-chip');
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveClass(/is-active/);
+    // 运行中 chip 文案是轮次（goalChipLabel：只有 active 显示轮次），「烧了多少」必须露出
+    await expect(chip).toContainText('12/25');
   });
 
   test('无目标时不渲染徽标（不占底栏空间）', async ({ page }) => {
-    await expect(page.locator('.goal-badge')).toHaveCount(0);
+    await expect(page.locator('.goal-chip')).toHaveCount(0);
   });
 
   test('E-GOAL-003：清除状态行后徽标消失（不能保留旧值）', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 12/25');
-    await expect(page.locator('.goal-badge')).toBeVisible();
+    await expect(page.locator('.goal-chip')).toBeVisible();
 
     // pi-goal 在目标清空时调 setStatus("goal", undefined) ⇒ 载荷 text 为 null
     await emitStatus(page, null);
-    await expect(page.locator('.goal-badge')).toHaveCount(0);
+    await expect(page.locator('.goal-chip')).toHaveCount(0);
   });
 
   test('需用户介入的终局用警示样式（受阻 / 额度用尽 / 预算用尽）', async ({ page }) => {
+    // GoalTools 相位口径：blocked → is-blocked，usage/budget → is-needs-user，
+    // 两者在 CSS 里都用 --destructive 警示色。旧断言一律找 needs-user，是 GoalBadge 时代的陈旧口径。
     await emitStatus(page, 'blocked · automatic 12/25');
-    await expect(page.locator('.goal-badge')).toHaveClass(/needs-user/);
-    await expect(page.locator('.goal-badge')).toContainText('受阻');
+    await expect(page.locator('.goal-chip')).toHaveClass(/is-blocked/);
+    await expect(page.locator('.goal-chip')).toContainText('受阻');
 
     await emitStatus(page, 'budget 100k/100k · automatic 12/25');
-    await expect(page.locator('.goal-badge')).toContainText('预算用尽');
-    await expect(page.locator('.goal-badge')).toContainText('100k/100k');
+    await expect(page.locator('.goal-chip')).toHaveClass(/is-needs-user/);
+    await expect(page.locator('.goal-chip')).toContainText('预算用尽');
+    // 预算数字不进 chip 文案（goalChipLabel：只有 active 显示数字），但完整原文留在 title 里
+    await expect(page.locator('.goal-chip .chip-label')).toHaveAttribute('title', /100k\/100k/);
   });
 
-  test('已完成：灰态且不显示轮次', async ({ page }) => {
+  test('已完成：终局不残留 chip（R04：complete 不算活跃目标，chip 隐藏以便再建目标）', async ({ page }) => {
+    // R04 修后口径：pi-goal 完成目标后仍保留 complete 状态串，但 chip 必须隐藏，
+    // 既不留「永久挂着的标记」，也不把 +→目标入口堵死（P1-1）。
+    // 与单测 goalChip.test.ts:36 shouldShowGoalChip('complete', false) === false 一致；
+    // 完成结果由 goal_complete 工具卡片呈现，不靠状态位 chip。
     await emitStatus(page, 'complete');
-    const badge = page.locator('.goal-badge');
-    await expect(badge).toContainText('已完成');
-    await expect(badge).not.toContainText('/');
+    await expect(page.locator('.goal-chip')).toHaveCount(0);
   });
 
   test('非本会话的状态不被认领（多窗格隔离）', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 1/25', OTHER_SESSION_ID);
-    await expect(page.locator('.goal-badge')).toHaveCount(0);
+    await expect(page.locator('.goal-chip')).toHaveCount(0);
   });
 });
 
@@ -226,7 +238,8 @@ test('E-GOAL-004 运行期健康：goal 接入后首屏对话区必须渲染', a
   // 参照 askUserQuestion.spec.ts 的 E-CV-028：组件层没有单测设施，
   // 声明顺序 / 模板引用类错误只能靠浏览器级用例兜住 ——
   // 它们的表现是「左右分栏正常、右侧对话区整块空白」。
-  await expect(page.locator('.conversation-view, [class*="conversation"]').first()).toBeVisible();
+  // 对话区容器实际类名是 .conv-messages（旧断言找 .conversation-view，组件重写后已不存在）
+  await expect(page.locator('.conv-messages')).toBeVisible();
   // 输入框必须可用（goal 接入动了 InstructionInput 的徽标区）
-  await expect(page.locator('textarea, input').first()).toBeVisible();
+  await expect(page.locator('.compose-input').first()).toBeVisible();
 });

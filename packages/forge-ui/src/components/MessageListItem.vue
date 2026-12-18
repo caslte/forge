@@ -177,6 +177,8 @@ function toToolEvent(m: ConversationMessage): ToolEvent {
     toolName: m.toolName,
     summary: m.content || undefined,
     input: m.input,
+    // R12：details 是 goal 终局工具证据行的来源，必须原样转发给 ToolCallCard
+    details: (m as ConversationMessage & { details?: unknown }).details,
   };
 }
 

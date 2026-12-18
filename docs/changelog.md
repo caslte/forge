@@ -1,5 +1,104 @@
 # 变更日志
 
+## v6.36（goal 可见面补全：从"装了插件"到"用户能看懂、能控制、能配置"）
+
+> 来源：2026-11-03 用户「我记得我加入过 goal 的插件，把这个插件集成进来，你设计一下」，
+> 经多轮交互定稿（`+` 圆钮 / 状态位独立 / 附件不可被顶掉 / 不加含糊按钮 / 轮次上限留空）。
+
+### 解决的问题
+
+2026-10-10 已补过一轮宿主能力（uiContext + 徽标 + 弹窗），但用户可见面仍有 8 个缺口：
+**目标全文看不到**（状态串只有 `active 3m · automatic 12/25`）、裸 `/goal` 的 TUI 菜单
+GUI 不可达、设置页无目标配置、`GoalPanel.vue` 设计里列了却从未实现、三个终局工具只翻了名字
+（summary / reason / evidence / resume_at 全没露出）、徽标不可点、`goal_wait` 语义无呈现、
+**且 `GoalBadge` / `GoalDialog` 用了 8 个 `design-tokens.css` 里根本不存在的变量名**（全靠
+`var(--x, 兜底字面量)` 活着，于是长期是米色 + 紫色的"外来户"；`GoalDialog` 主按钮
+`background: var(--accent, #534ab7)` 在浅色主题下是极浅灰配白字，基本看不见）。
+
+### 改动
+
+**令牌对齐（P0）**
+- `GoalBadge.vue` / `GoalDialog.vue` 全部换成真令牌（`--card` / `--input` / `--muted-foreground` /
+  `--primary` / `--brand-accent` / `--elev-1`）；徽标 active 态由紫 `#534ab7` → 青瓷绿 `--brand-accent`，
+  弹窗主按钮由浅灰 `--accent` → 近黑 `--primary`。
+- 新增 **`test/designTokens.test.ts` 守卫**：扫全量源码，任何 `var(--x)` 引用了未定义的令牌即红
+  （白名单只留 `--radius-full` 这一处与目标无关的存量）。
+
+**目标状态读取（P1）**
+- 新增 `forge-desktop/src/pi/readLatestGoalState.ts`：读会话转录里**最后一条** `goal-state`
+  custom entry（pi-goal 的持久真源），复用 pi 自己的 `SessionManager.getBranch()`，不手写 JSONL 解析。
+- 新增 RPC `goal/status`（core 定契约 `GoalStatusSnapshot`、desktop 注入 `resolveSessionFile`）。
+- 踩坑记录：pi 的 entry 必须带 `id` + `parentId` 才串成树，缺了 `getBranch()` 返回空 ——
+  最初 fixture 就这样假绿过，已在测试注释里写明。
+
+**目标交互（P2 / P2c）**
+- 新增 `GoalTools.vue`：输入框工具行的 **`+` 圆钮**（28px，与发送钮同尺寸）→ 浮窗两项
+  「附件 / 目标」；**目标状态位**独立一格（`+` 右侧，仅目标存在时出现，显示 `12/25` +
+  青绿呼吸点）→ 浮窗「编辑目标 / 暂停·恢复 / 清除」。`+` 恒定不灭，附件永远点得到。
+- 设定 / 编辑目标改为**输入框目标模式**（`goalMode`，`InstructionInput.vue` / `GoalTools.vue`）：
+  点「+」→「目标」进入目标模式，目标全文回填输入框，按 Enter 发 `/goal <目标>` 或 `/goal edit <目标>`；
+  不新增对话框组件。原设计稿写「新增 `GoalEditor.vue` 对话框」，**实际仓库无此文件，属不实条目，此处订正**。
+- 新增 `utils/goalPhase.ts`：`status → 相位` 与 `相位 → 动作` 的显式映射
+  （`usage_limited` / `budget_limited` 归"需介入"；`complete` / `unknown` 只给「清除」）。
+- 所有动作只发 `/goal …` 斜杠命令文本，由 pi-goal 自己解析执行 —— **forge 不复制状态机**。
+
+**浮窗几何：写死像素 → 实测法（2026-11-03）**
+- **病灶**：目标状态位浮窗（`.status-menu`）与「+」浮窗（`.add-menu`）的垂直位置写死成
+  `bottom: calc(100% + 105px)`，而触发器（目标标记 / 「+」圆钮）是**钉在输入框底边**的 ——
+  输入框高度一变（用户拖 `.cb-resize`、正文自动增高），「触发器底边 → 卡片上沿」这段距离跟着变，
+  写死的偏移必然漂：浮窗压进输入区、盖住正文（正是第一轮被用户否掉的错）。
+  实测偏差：拖高 120px 后浮窗下沿落进卡片 **120px**，正文自动增高时落进 **157px**。
+- **改法**：新增纯函数 `utils/goalMenuGeometry.ts`（`computeGoalMenuLift` / `goalMenuGap`）——
+  浮窗打开那一刻量「触发器底边 → 卡片上沿」的真实距离 + 8px 间隙，写进 inline style；
+  卡片尺寸再变由 `ResizeObserver` 重量；CSS 里的 `calc(100% + 105px)` 降级为**兜底**
+  （拿不到参照盒时用它，而不是让浮窗压在触发器上）。
+  口径从「相对某个像素」改成「相对输入框」—— 这条公式天然跟着输入框高度走。
+- **测试**：`test/goalMenuGeometry.test.ts`（纯函数单测）+ 浏览器级几何用例
+  `e2e/goalFloatingMenuGeometry.spec.ts`（GEOM-E2E-001~007）：
+  贴卡片外侧、与输入区零相交、对齐触发器、不出视口、拖高与自动增高后**间隙不漂移**。
+  反向验证：落位改回写死像素（去掉 inline style，退回 `calc(100% + 105px)`）后
+  **7 条里 6 条红**（静息态间隙 −0.2px、拖高后 −120px、开着自动增高后 −157px、矮窗口顶出视口、
+  「+」浮窗拖高后漂移），只有 GEOM-E2E-005 仍绿 —— 正因如此补了 GEOM-E2E-007
+  （「+」浮窗在输入框变高后的漂移），把这条盲区堵上。
+  这条「改动前必红」是用例存在的意义。
+
+**设置（P3）**
+- 新增 `forge-desktop/src/pi/piGoalSettings.ts` + `goalSettingsMethods.ts` +
+  RPC `goal/getSettings` / `goal/saveSettings`：读-改-写 `<agentDir>/pi-goal.json`，
+  **保留未知键**、原子写、非法值拒绝且不动文件。
+- 语义关键：`automaticTurns` **留空 = 删除该键** → pi-goal 回落默认 25 轮；
+  写成 `null` 才是「不限」，两者不可混。`noProgressTurns` 默认 3。
+- 新增 `GoalSettings.vue` 挂「个性化」Tab，并提示"新开会话生效"（pi-goal 只在会话启动时读设置）。
+
+**终局工具卡片（P4）**
+- 新增 `utils/goalToolDetails.ts` + `ToolCallCard` 渲染 `details` 证据行：
+  `goal_complete` → 目标 / 轮次 / token / 完成说明；`goal_blocked` → 受阻原因 / 证据 / 连续轮次；
+  `goal_wait` → 等待原因 / 唤醒时间（绝对优先，无则回落毫秒）。
+
+### 验证
+
+| 项 | 结果 |
+| --- | --- |
+| forge-ui typecheck（vue-tsc） | 通过 |
+| forge-ui 单测 | **609/609**（源码实跑 `node --experimental-strip-types --test` 实测，tests 609 / pass 609 / fail 0）。阶段4 QA 复评为 602/602，其后因阶段4返工新增 AC-CV-061 取消流保护用例 7 条升至 609（PM 核定）。goal 相关测试文件用例数经源码实测：goalStatus 12 + goalPhase **13** + goalChip **10** + goalChipLabel 6 + goalMenuGeometry 6 + goalMenuTitle 7 + goalNotice 8 + goalToolDetails 7 + commandInput 7 + designTokens 1 + goalStage2A 13 + goalStatusClearGuard 6 + goalStage2AWiring 6 |
+| forge-core 单测 | **602/602** |
+| forge-extensions 单测 | **98/98** |
+| forge-desktop 单测 | **467 tests / 459 pass / 5 fail / 3 skipped**（干净基线 434/426/5/3 → 本轮净增 **33 例全过**；5 条失败经干净基线 worktree 对照**同名同数、存量**：工厂注入 adapter 2、ensurePiShellPath 2、建窗底色令牌同源 1） |
+| 全部 workspace typecheck | exit 0（QA 阶段4复评实测） |
+
+### 未做（明确不做）
+
+- `GoalPanel.vue` 详情面板（用户裁定：面板只是"现在怎么样"，信息已由编辑对话框 + 状态位 tooltip 覆盖）。
+- 目标履历 / "查看详情"按钮（用户裁定：不明确的东西不加）。
+- 裸 `/goal` 的 TUI 菜单等价物（由 `+` 浮窗 + 编辑对话框承担）。
+- 受管运行 RPC（`rpc.enabled`）：会把"任何扩展可替用户启动/取消目标"的通道暴露出去。
+
+### 文档
+
+设计：`docs/plan/goal-ui-completion-20261103095500.md`；API：`docs/api/03_conversation.md`
+新增 `goal/status` / `goal/getSettings` / `goal/saveSettings` 三节；PRD 索引新增 goal 扩展条目
+（编号 CV-S14；CV-S12 已归 ask_user_question，见 `prd/index.md`）。
+
 ## v6.35 (P2 样本 #1：暗色主题 porcelain 派生色翻车 —— paper/ink 上收宿主按主题计算)
 
 > 来源：2026-10-15 用户真实截图（暗色主题的 forge 分层架构卡）：

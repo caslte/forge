@@ -17,12 +17,18 @@
 import { onBeforeUnmount, ref } from 'vue';
 
 import type { GoalUiReplyParams, GoalUiRequestedPayload } from '../bridge';
+import { localizeGoalNotice } from '../utils/goalNotice.ts';
 import { useToast } from './useToast.ts';
 
 /** 单会话的 goal 状态 */
 interface GoalSessionState {
   /** pi-goal 的紧凑状态串原文；null 表示无目标 */
   statusText: string | null;
+  /**
+   * 清除后的抑制标记：用户已发起 `/goal clear`，迟到的非空 statusChanged 不得把
+   * 已清除的状态位复活。直到新目标启动（markGoalStarting）才解除（AC-CV-061）。
+   */
+  statusSuppressed: boolean;
   /** 待裁决请求；null 表示当前无请求 */
   request: GoalUiRequestedPayload | null;
   /** 倒计时截止时间戳（Date.now() 口径） */
@@ -38,7 +44,7 @@ const tick = ref(0);
 function ensure(sessionId: string): GoalSessionState {
   const existing = sessions.value.get(sessionId);
   if (existing !== undefined) return existing;
-  const created: GoalSessionState = { statusText: null, request: null, deadline: 0 };
+  const created: GoalSessionState = { statusText: null, statusSuppressed: false, request: null, deadline: 0 };
   sessions.value.set(sessionId, created);
   return created;
 }
@@ -47,6 +53,27 @@ function ensure(sessionId: string): GoalSessionState {
 export function goalStatusOf(sessionId: string | null | undefined): string | null {
   if (!sessionId) return null;
   return sessions.value.get(sessionId)?.statusText ?? null;
+}
+
+/**
+ * 用户发起「清除目标」（点 × 或手敲 `/goal clear`）时先落抑制：
+ * 立刻撤下状态位，并挡住 cancelStream 未落定 / 失败 / 迟到 statusChanged
+ * 把旧目标重新挂回来（AC-CV-061 / BC-CV-009）。
+ */
+export function markGoalClearing(sessionId: string | null | undefined): void {
+  if (!sessionId) return;
+  const state = ensure(sessionId);
+  state.statusText = null;
+  state.statusSuppressed = true;
+}
+
+/**
+ * 新目标启动（发送 `/goal <正文>`）时解除清除抑制 —— 否则新目标的状态会被
+ * 上一轮 clear 的守卫永久吞掉（「除非这是新目标」）。
+ */
+export function markGoalStarting(sessionId: string | null | undefined): void {
+  if (!sessionId) return;
+  ensure(sessionId).statusSuppressed = false;
 }
 
 /** 某会话的待裁决请求 */
@@ -69,9 +96,19 @@ export function goalRemainingOf(sessionId: string | null | undefined): number {
  * 载荷 text 为 null 表示清除徽标（pi-goal 在无目标 / clear 时会这么调）。
  * 这里如实存 null —— 不做「保留旧值」兜底：那会让清除目标后徽标永久残留，
  * 是比「徽标消失」严重得多的错（用户会以为目标还在跑）。
+ *
+ * 清除抑制（AC-CV-061）：用户已经发起 `/goal clear` 后，cancelStream 失败/迟到
+ * 的旧 `active …` 事件不得把状态位复活；只在新目标启动时解除抑制。
  */
-export function applyGoalStatus(sessionId: string, text: string | null): void {
-  ensure(sessionId).statusText = text;
+export function applyGoalStatus(sessionId: string, text: string | null | undefined): void {
+  const state = ensure(sessionId);
+  const next = typeof text === 'string' ? text.trim() : '';
+  if (next === '') {
+    state.statusText = null;
+    return;
+  }
+  if (state.statusSuppressed) return;
+  state.statusText = typeof text === 'string' ? text : null;
 }
 
 /**
@@ -136,12 +173,18 @@ export function useGoalEvents(): void {
 
   unsubs.push(
     window.forge.goal.onNotified((payload) => {
-      // pi-goal 的原文是英文（"Goal started: …"）。这里原样透出：
-      // 翻译会引入一张需要随上游文案更新而维护的表，且容易译错安全提示。
-      // level 映射到 toast 的三档：warning→info（toast 无 warning 档），
-      // error→error。真正的「预算耗尽」等关键提示另有 GoalBadge 的警示样式兜底。
-      if (payload.level === 'error') toast.error(payload.message);
-      else toast.info(payload.message);
+      // pi-goal 的原文是英文（它只服务 TUI，不区分 locale），这里做展示层本地化
+      // （2026-11-03 用户反馈"右下角提示全是英文"）。
+      // 匹配不上时**原样透出**英文 —— 宁可让用户看到原文，也不能给一个译错的
+      // 安全提示（blocked / 预算耗尽这类）。原文保留在 toast 的 title 里备查。
+      const localized = localizeGoalNotice(payload.message);
+      // toast 只收一个字符串参数，原文无法挂在 title 上 —— 未命中翻译时
+      // localized.text 本身就是原文；命中时把原文打到 console 备查（排障仍可搜到）。
+      if (localized.translated && localized.raw !== localized.text) {
+        console.debug('[goal] pi-goal 原文:', localized.raw);
+      }
+      if (payload.level === 'error') toast.error(localized.text);
+      else toast.info(localized.text);
     }),
   );
 

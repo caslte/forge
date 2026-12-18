@@ -74,6 +74,7 @@ import { createReleaseNotesMethods } from './pi/releaseNotes.ts';
 import { createSkillMethods, type SkillLoaderLike } from './pi/skillService.ts';
 import { createCommitMessageMethods } from './git/commitMessageService.ts';
 import { createModelTestMethods } from './model/modelTestService.ts';
+import { createGoalSettingsMethods } from './goalSettingsMethods.ts';
 import { createTermService } from './term/ptyService.ts';
 import { recordManualComponentUpdate, touchLastUpdateCheckAt } from './pi/startupUpdate.ts';
 
@@ -718,6 +719,11 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   // resolveChatTarget（那里解析的是「已保存」provider，测试恰恰要验未保存的输入）。
   const modelTestMethods = createModelTestMethods();
 
+  // goal 设置（goal 接入，2026-11-03）：读写 pi-goal 自己的配置文件
+  // （<agentDir>/pi-goal.json）。与 modelTestMethods 同为「desktop 就地提供」的方法组 ——
+  // 设置文件属于 pi 的目录约定，core 不需要认识它。
+  const goalSettingsMethods = createGoalSettingsMethods({ agentDir });
+
   // wu-06：subagent/queryList | subagent/stop | subagent/clearFinished RPC 方法映射
   // 三个方法都委托 SubagentService，返回信封与错误码（1001/1002/5000）严格按 service 输出。
   // 取消 sendMessage 末尾的重复 pushStatus：onStatusChange 回调已处理状态推送（原 completionHandler
@@ -936,6 +942,7 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     ...toolApi.methods,
     ...modelApi.methods,
     ...modelTestMethods,
+    ...goalSettingsMethods.methods,
     ...commitMessageMethods,
     ...subagentMethods,
     ...skillMethods,

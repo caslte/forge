@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 
 import type { ConversationMessage } from '@forge/core';
+import { collapseGoalPrompt, isGoalInjectedPrompt } from './goalPromptFilter.ts';
 import { stripThinkingContent } from './thinkingFilter.ts';
 
 type PiContentPart = {
@@ -103,6 +104,14 @@ export async function loadPiSessionHistory(sessionFile: string): Promise<Convers
     }
     // 兜底展示过滤：剥离混入正文的 thinking/reasoning 包裹块（正常为 text part 提取）
     content = stripThinkingContent(content);
+
+    // pi-goal 注入的目标提示词折叠（2026-11-03）。
+    // 它是一条普通 user 消息（无 source / customType 可判），原样展示会在历史里
+    // 冒出整整一屏英文指令。折叠成一行「目标已启动：<objective>」——
+    // 保留痕迹（用户仍知道这轮发生过什么），又不占屏。
+    if (message.role === 'user' && isGoalInjectedPrompt(content)) {
+      content = collapseGoalPrompt(content);
+    }
 
     // 跳过空的 assistant 占位（仅含 thinking/toolCall，无 text），避免空泡
     if (message.role === 'assistant' && content === '') continue;

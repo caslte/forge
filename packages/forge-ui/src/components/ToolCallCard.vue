@@ -7,6 +7,7 @@
 import { computed, ref } from 'vue';
 import type { ToolEvent } from '../types';
 import { parseFileToolInput } from '../composables/useChangedFiles';
+import { goalToolRows } from '../utils/goalToolDetails';
 import { useI18n, type MessageKey } from '../i18n/index.ts';
 import DiffView from './DiffView.vue';
 
@@ -68,6 +69,13 @@ const askQuestions = computed<string[]>(() => {
     .map((q) => (q as { question?: unknown })?.question)
     .filter((q): q is string => typeof q === 'string' && q.trim() !== '');
 });
+
+/**
+ * goal 终局工具的证据行（goal 接入，2026-11-03）。
+ * 数据随 tool.completed 的 details 透传（TE-S05），归约逻辑在 utils/goalToolDetails.ts
+ * （纯函数、已单测）——组件只负责渲染。
+ */
+const goalRows = computed(() => goalToolRows(props.event.toolName ?? '', props.event.details));
 
 const firstAskQuestion = computed(() => {
   if (askQuestions.value.length === 0) return '';
@@ -165,7 +173,7 @@ const diffs = computed(() => {
   }));
 });
 
-const hasDetail = computed(() => (!props.hideDiff && diffs.value.length > 0) || displaySummary.value !== '');
+const hasDetail = computed(() => (!props.hideDiff && diffs.value.length > 0) || goalRows.value.length > 0 || displaySummary.value !== '');
 </script>
 
 <template>
@@ -221,6 +229,15 @@ const hasDetail = computed(() => (!props.hideDiff && diffs.value.length > 0) || 
               :new-string="diff.newString"
             />
           </template>
+          <!-- goal 终局工具的证据行（goal 接入，2026-11-03）：目标全文 / 完成摘要 /
+               受阻原因与证据 / 等待原因与唤醒时间。此前只翻工具名，卡片正文是空的，
+               用户知道"目标受阻"却看不到为什么 —— 而这些 pi-goal 全给了。 -->
+          <dl v-if="goalRows.length > 0" class="goal-detail">
+            <div v-for="row in goalRows" :key="row.labelKey" class="goal-detail-row">
+              <dt>{{ t(row.labelKey) }}</dt>
+              <dd>{{ row.value }}</dd>
+            </div>
+          </dl>
           <pre v-if="displaySummary" class="tool-summary">{{ displaySummary }}</pre>
         </div>
       </div>
@@ -433,8 +450,7 @@ const hasDetail = computed(() => (!props.hideDiff && diffs.value.length > 0) || 
   overflow: hidden;
 }
 
-.trow-detail {
-  margin: 4px 0 8px 23px;
+.trow-detail {  margin: 4px 0 8px 23px;
   border-radius: 10px;
   overflow: hidden;
   background: var(--muted);
@@ -448,6 +464,39 @@ const hasDetail = computed(() => (!props.hideDiff && diffs.value.length > 0) || 
 /* 多 hunk 时多个 DiffView 的纵向间距 */
 .tc-diff + .tc-diff {
   margin-top: 8px;
+}
+
+/* goal 终局工具的证据行：label 弱化、值占主列；长文本（证据/摘要）自然折行 */
+.goal-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+
+.goal-detail-row {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 0 10px;
+  align-items: start;
+}
+
+.goal-detail-row dt {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+
+.goal-detail-row dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--foreground);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .tool-summary {

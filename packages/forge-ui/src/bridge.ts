@@ -96,7 +96,12 @@ export type ForgeMethod =
   // ask_user_question（Path 2）：问卷回填（renderer → main 的唯一上行入口）
   | 'askUserQuestion/reply'
   // goal 接入：pi-goal 确认/输入弹窗回填
-  | 'goal/uiReply';
+  | 'goal/uiReply'
+  // goal 接入（2026-11-03）：读当前目标（目标全文 + 精确计数）
+  | 'goal/status'
+  // goal 接入（2026-11-03）：pi-goal 设置读写
+  | 'goal/getSettings'
+  | 'goal/saveSettings';
 
 /** 全部事件名 */
 export type ForgeEvent =

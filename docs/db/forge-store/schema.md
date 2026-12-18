@@ -11,6 +11,7 @@
 forge 是 Electron 桌面应用，**不引入传统关系数据库**。本 schema 只覆盖 forge 自有存储：
 
 - **存（forge 自有）**：项目元数据、会话元数据缓存、全局默认模型、会话模型偏好。
+- **goal（pi-goal）不新增 store 切片**：目标状态真源是 pi-goal 写进会话转录的 `goal-state` custom entry（`goal/status` RPC 读取），偏好存 `<agentDir>/pi-goal.json`（归 pi，forge 只经 `goal/getSettings` / `goal/saveSettings` 读-改-写）；本 schema 不存目标状态，避免双写漂移。见 `docs/plan/goal-ui-completion-20261103095500.md`。
 - **不存（归 pi，只读/只写对接）**：
   - pi session JSONL（会话消息与原始数据）——见 `<userData>/agent/sessions`，forge 不复制。
   - models.json（provider 配置）——forge 作为可视化编辑器读写该文件，密钥借 `!command`/`$ENV_VAR`，不明文。
@@ -128,3 +129,5 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 | provider 配置 | pi | models.json | 写入（可视化编辑器），含模型 contextWindow |
 | API key | pi | OS keychain | 经 `!forge-secret` 读写，不明文入库 |
 | 项目信任状态 | pi | pi 内部 | 只读缓存（trustState 仅展示） |
+| 目标状态（ActiveGoal） | pi-goal | 会话转录 `goal-state` entry | 只读展示（经 `goal/status`，不入 forge-store） |
+| 目标偏好（automaticTurns/noProgressTurns） | pi-goal | `<agentDir>/pi-goal.json` | 经 `goal/getSettings`/`goal/saveSettings` 读-改-写，保留未知键 |

@@ -18,6 +18,7 @@ import { useOnboarding } from '../composables/useOnboarding';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.ts';
 import { capLabels, capsSeparator } from '../utils/platformKey';
 import SkillsSection from './SkillsSection.vue';
+import GoalSettings from './GoalSettings.vue';
 import type { ThemeMode, ProviderItem, ThinkingLevel, ModelOption } from '../types';
 
 /**
@@ -1056,6 +1057,11 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- 目标（goal 接入，2026-11-03）：pi-goal 的自动续跑护栏配置 -->
+      <section class="settings-section">
+        <GoalSettings />
       </section>
 
       <!-- 模块 12：代码查看器布局（CE-S01）。分割宽度的设置项已撤下——

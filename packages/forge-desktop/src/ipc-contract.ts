@@ -127,7 +127,12 @@ export type ForgeMethod =
   // 必须是方法而非事件——main.ts 只经 IPC_INVOKE → invoke(methodTable) 接收）
   | 'askUserQuestion/reply'
   // goal 接入：pi-goal 确认/输入弹窗回填（与 askUserQuestion/reply 同构）
-  | 'goal/uiReply';
+  | 'goal/uiReply'
+  // goal 接入（2026-11-03）：读当前目标（目标全文 + 精确计数），供状态位与编辑对话框
+  | 'goal/status'
+  // goal 接入（2026-11-03）：pi-goal 设置（自动轮次上限 / 无进展熔断）读写
+  | 'goal/getSettings'
+  | 'goal/saveSettings';
 
 /** preload ↔ main 窗口控制通道 */
 export const IPC_WINDOW_MINIMIZE = 'forge:window:minimize';

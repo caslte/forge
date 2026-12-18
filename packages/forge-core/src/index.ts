@@ -90,6 +90,8 @@ export type {
   GoalUiReplyData,
   GoalUiReplyParams,
 } from './conversation/conversationService.ts';
+// goal 目标状态读取（goal 接入，2026-11-03）
+export type { GoalStatusSnapshot } from './conversation/conversationService.ts';
 
 // 对话与消息 RPC 方法层（wu-03-rpc）
 export { ConversationApi, createConversationApi } from './rpc/conversationMethods.ts';

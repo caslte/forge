@@ -162,6 +162,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 令牌一律用 design-tokens.css 里真实存在的那套。
+   此前这里用的 --bg-secondary / --border-tertiary / --text-primary / --bg-primary /
+   --accent 全部没有定义，走的是兜底字面量（米色 #f7f7f5 + 紫 #534ab7）；
+   最要命的是主按钮 `background: var(--accent, #534ab7)` —— 浅色主题的 --accent
+   其实是极浅灰（oklch .967），配白字等于看不见。守卫见 test/designTokens.test.ts。 */
 .goal-dialog {
   display: flex;
   flex-direction: column;
@@ -169,10 +174,10 @@ onBeforeUnmount(() => {
   margin-bottom: -10px;
   padding: 12px 14px;
   border-radius: 12px 12px 0 0;
-  background: var(--bg-secondary, #f7f7f5);
-  border: 1px solid var(--border-tertiary, rgba(0, 0, 0, 0.15));
+  background: var(--card);
+  border: 1px solid var(--input);
   border-bottom: none;
-  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--elev-1);
 }
 
 .head {
@@ -185,12 +190,12 @@ onBeforeUnmount(() => {
 .title {
   font-size: 13px;
   font-weight: 500;
-  color: var(--text-primary, #2c2c2a);
+  color: var(--foreground);
 }
 
 .countdown {
   font-size: 12px;
-  color: var(--text-tertiary, #888780);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
@@ -199,7 +204,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-secondary, #5f5e5a);
+  color: var(--muted-foreground);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 120px;
@@ -217,16 +222,16 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   border-radius: 6px;
   font-size: 12px;
-  border: 1px solid var(--border-tertiary, rgba(0, 0, 0, 0.15));
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #2c2c2a);
+  border: 1px solid var(--input);
+  background: var(--card);
+  color: var(--foreground);
   cursor: pointer;
 }
-.btn:hover:not(:disabled) { border-color: var(--border-secondary, rgba(0, 0, 0, 0.3)); }
+.btn:hover:not(:disabled) { border-color: var(--muted-foreground); }
 .btn.primary {
-  background: var(--accent, #534ab7);
-  border-color: var(--accent, #534ab7);
-  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -246,16 +251,16 @@ onBeforeUnmount(() => {
   padding: 7px 10px;
   font-size: 12px;
   border-radius: 6px;
-  border: 1px solid var(--border-tertiary, rgba(0, 0, 0, 0.15));
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #2c2c2a);
+  border: 1px solid var(--input);
+  background: var(--card);
+  color: var(--foreground);
   cursor: pointer;
 }
-.option:hover { border-color: var(--accent, #534ab7); }
+.option:hover { border-color: var(--brand-accent); }
 
 .empty {
   font-size: 12px;
-  color: var(--text-tertiary, #888780);
+  color: var(--muted-foreground);
   padding: 6px 2px;
 }
 
@@ -271,12 +276,12 @@ onBeforeUnmount(() => {
   padding: 7px 9px;
   font-size: 12px;
   font-family: inherit;
-  color: var(--text-primary, #2c2c2a);
-  background: var(--bg-primary, #fff);
-  border: 1px solid var(--border-tertiary, rgba(0, 0, 0, 0.15));
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--input);
   border-radius: 6px;
   outline: none;
 }
-.input:focus { border-color: var(--accent, #534ab7); }
+.input:focus { border-color: var(--brand-accent); }
 .multiline { resize: vertical; min-height: 72px; line-height: 1.6; }
 </style>

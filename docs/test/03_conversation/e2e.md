@@ -442,6 +442,124 @@
 
 ---
 
+## 目标浮窗几何（GEOM-E2E-001~007 · v6.36 goal 可见面）
+
+> **契约**：目标状态位浮窗（`.status-menu`）与「+」浮窗（`.add-menu`）的垂直落位
+> **相对输入框卡片**（`.compose-box`），不写死像素。
+> 触发器（目标标记 / 「+」圆钮）钉在输入框**底边**，输入框高度一变
+> （用户拖 `.cb-resize`、正文自动增高），「触发器底边 → 卡片上沿」这段距离跟着变，
+> 写死的偏移必然漂 —— 浮窗压进输入区、盖住正文（2026-11-03 第一轮就被用户否掉的错）。
+
+- **关联 AC**：CV-S14 目标可见面（AC-CV-065/066/067） | **优先级**：P1 | **自动化等级**：mock-backend
+- **实现**：`packages/forge-ui/src/utils/goalMenuGeometry.ts`（纯函数）+ `GoalTools.vue`（打开时实测 + `ResizeObserver` 重量；CSS 写死值降级为兜底）
+- **用例**：`packages/forge-ui/e2e/goalFloatingMenuGeometry.spec.ts`
+
+| 用例 | 场景 | 断言 |
+| --- | --- | --- |
+| GEOM-E2E-001 | 静息态 | 浮窗底边贴在卡片上沿**外侧**（间隙 0~24px）；与输入区（textarea）矩形**零相交**；左沿与触发器左沿对齐（≤2px）；浮窗在触发器上方；完整落在视口内 |
+| GEOM-E2E-002 | 深色主题 | 同 GEOM-E2E-001（几何与主题无关，但深色是默认主题之一，要钉一条） |
+| GEOM-E2E-003 | 用户拖高输入框（`.cb-resize` 上拖 120px） | 卡片确实变高（否则用例无意义）；浮窗跟着卡片上沿上移；**间隙不漂移**（前后差 ≤2px）；其余不变量仍成立 |
+| GEOM-E2E-004 | 浮窗开着时正文自动增高（autoGrow） | 卡片被撑高；浮窗**实时**上移（`ResizeObserver`）；间隙不漂移；不压正文 |
+| GEOM-E2E-005 | 「+」浮窗（附件 / 目标） | 同样贴卡片外侧 / 不压输入区 / 对齐 + 钮 / 不出视口；两项都在 |
+| GEOM-E2E-006 | 矮窗口（视口高 420px） | 浮窗完整落在视口内（不顶出上沿 / 不出左右）；位置契约不因视口变矮而破 |
+| GEOM-E2E-007 | 「+」浮窗 + 输入框拖高 | 卡片被拖高；「+」浮窗间隙**不漂移**（前后差 ≤2px）；其余不变量仍成立（补 GEOM-E2E-005 的盲区：写死像素实现在静息高度下恰好是对的） |
+
+- **为什么必须自动化**：浮窗落位是用户拿截图**逐轮盯出来的**（前三轮分别被否：盖住正文 / 飘太高 / 硬编码像素只在静息高度成立）。
+  这类几何属性肉眼回归靠不住 —— 改一次 padding 或字号，浮窗就会悄悄盖回输入区，
+  而"看起来还挺好"正是上一轮踩坑的成因。
+- **测参照盒的取法**：参照盒取**触发器所在的那张卡片**（`trigger.closest('.compose-box')`），
+  不能用 `document.querySelector('.compose-box')` —— 多窗格并排时页面里有多个输入框卡片，
+  取全局第一个会量到别的窗格，几何断言就成了假账。
+- **反向验证（改动前必红）**：把落位改回写死像素（去掉 inline style，回落 `calc(100% + 105px)`）后，
+  **7 条里 6 条红** —— 静息态间隙 **−0.2px**（浮窗下沿已压进卡片上沿）、拖高后 **−120px**、
+  开着自动增高后 **−157px**、矮窗口浮窗顶出视口、「+」浮窗拖高后间隙漂移；
+  只有 GEOM-E2E-005 仍绿（静息高度下「+」浮窗本来就没漂）—— 正因如此补了 GEOM-E2E-007 堵这个盲区。
+  这条"改动前必红"是本组用例存在的意义。
+
+---
+
+## CV-S14 目标可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）
+
+> 对应 PRD 03 CV-S14、coverage-matrix「目标可见面主流程」段。goal 可见面是 forge 对 pi-goal 的
+> 只读镜像 + 斜杠命令注入，所有写操作用 mock 命令通道断言文本（不真起 pi-goal），自动化等级统一 `mock-backend`。
+> **上线门禁**：本组 P0 场景 100% 过；`mock-backend` 只证明前端交互与命令文本，**不替代真实 pi-goal 链路**（真链路属阶段3 全路径回归）。
+> **通用健康断言**：每条均须无未声明 console error / pageerror / requestfailed，无空白/崩溃，关键元素可见不重叠。
+> 实现用例文件：`packages/forge-ui/e2e/goalVisibleSurface.spec.ts`（阶段4 P0 返工新建，9 条测试名逐条带 GOAL-E2E-xxx / SETTINGS-E2E-xxx ID，2026-12-18 实跑 9/9 通过）。
+> 几何另见 `goalFloatingMenuGeometry.spec.ts`；`goal.spec.ts` 是历史「状态徽标/弹窗」用例（E-GOAL-*），非本组全路径。
+> 2026-12-18 合并复跑：`goalVisibleSurface + goalFloatingMenuGeometry + goal + settings` = 41/41 通过（FORGE_E2E_PORT=51732）。
+
+### GOAL-E2E-001「+」入口与附件零回归（AC-CV-056，P0）
+
+- **前置 / 数据**：主会话激活；mock 会话无 goal 状态；spy `window.forge.dialog.selectFiles` 与发送命令通道。
+- **操作**：点输入框工具行「+」圆钮 → 观察浮窗两项 → 点「附件」→ 再点「+」→ 点「目标」。
+- **断言**：浮窗含「附件」「目标」两项；点附件触发 `selectFiles`（CV-S01 零回归）；点目标 placeholder 变为「描述你的目标，越具体越容易达成」。
+- **负向**：预置一条 active 目标后再点「目标」→ 不发第二条 `/goal`、提示「已有目标在运行…」；预置 complete 目标时点「目标」→ 放行（可再建）。
+- **证据 / 可自动化**：mock-backend，DOM 断言 + 命令通道 spy，可自动化。
+
+### GOAL-E2E-002 目标模式发送（AC-CV-057，P0）
+
+- **前置 / 数据**：已进入目标模式；命令通道已 spy。
+- **操作**：输入纯空白按 Enter → 输入正常文本按 Enter → 进入编辑态后不发送直接切会话 → 切回再新建输入按 Enter。
+- **断言**：纯空白不发命令；正常文本原样发 `/goal <文本>`；切会话/Esc 复位 `goalModeIsEdit`。
+- **负向**：编辑态残留时新建目标不得发成 `/goal edit`（P1-4 回归锁）。
+- **证据 / 可自动化**：mock-backend，命令文本断言，可自动化。
+
+### GOAL-E2E-003 状态位出现与清除（AC-CV-058，P0）
+
+- **前置 / 数据**：mock `goal/statusChanged` 事件通道。
+- **操作**：依次发 active 带轮次 `active 3m · automatic 12/25`、paused、blocked、waiting、complete 状态串 → 观察状态位 → 发清除。
+- **断言**：状态位出现；active 显示 `12/25`、其它显示状态词；waiting 显示等待原因；complete 后点清除状态位消失。
+- **负向**：无状态/未激活会话不渲染；迟到的旧状态串不覆盖新状态（取最后一条）；多会话并排时 A 的状态不出现在 B。
+- **证据 / 可自动化**：mock-backend，DOM + 事件通道，可自动化。
+
+### GOAL-E2E-004 操作浮窗（AC-CV-059，P0）
+
+- **前置 / 数据**：状态位已出现。
+- **操作**：分别在 active、paused、blocked、waiting、complete 相位点状态位 → 观察菜单项。
+- **断言**：active=编辑目标/暂停/清除；paused/blocked/needs-user=编辑目标/恢复/清除；complete/unknown=仅清除。
+- **负向**：waiting 必须有恢复入口（不得落 only-clear，P1-2 回归锁）；同一相位不同时出现暂停与恢复；菜单点外部关闭。
+- **证据 / 可自动化**：mock-backend，DOM 菜单项文本断言，可自动化。
+
+### GOAL-E2E-005 编辑目标（AC-CV-060，P1）
+
+- **前置 / 数据**：当前目标 `text` 含空格与换行。
+- **操作**：点「编辑目标」→ 观察输入框回填 → 直接 Enter → 观察命令通道。
+- **断言**：输入框回填 goal.text 全文（含空格换行不截断）；发送 `/goal edit <全文>`；随后编辑标记复位。
+- **负向**：mock 读不到 goal.text 时提示「读不到当前目标，无法编辑」且不发裸 `/goal edit`。
+- **证据 / 可自动化**：mock-backend，可自动化。
+
+### GOAL-E2E-006 暂停/恢复/清除与 cancelStream（AC-CV-061，P0）
+
+- **前置 / 数据**：active 目标 + 在途流进行中；spy 命令通道与 `conversation/cancelStream`。
+- **操作**：点暂停 → 点恢复 → 点清除。
+- **断言**：分别发 `/goal pause`、`/goal resume`、`/goal clear`；控制命令不在聊天留气泡；清除时 `conversation/cancelStream` 被调用一次。
+- **负向**：cancelStream 失败/迟到不复活已清除状态位；重复清除无副作用。
+- **证据 / 可自动化**：mock-backend，RPC spy + 时序断言，可自动化。
+
+### GOAL-E2E-007 用量摘要（AC-CV-062，P1）
+
+- **前置 / 数据**：fixture 含 tokensUsed/timeUsedSeconds/toolFreeRepeatCount 与全空两组。
+- **操作**：mock 状态串带用量字段 → 观察摘要区。
+- **断言**：有值时显示轮次/token/时长/熔断计数，不二次计算。
+- **负向**：字段零引用/Unlimited/无 token 数据时不显示 0 或假值。
+- **证据 / 可自动化**：mock-backend，可自动化。
+
+### GOAL-E2E-008 终局 details 卡片（AC-CV-064，P0）
+
+- **前置 / 数据**：mock `tool.completed` 的 `result.details`：`goal_complete={goal,goal_id,summary}`、`goal_blocked={...,reason,evidence,repeated_turns}`、`goal_wait={...,reason,resume_at}`。
+- **操作**：依次发三类终局事件 → 观察消息流工具卡片。
+- **断言**：卡片标题为「目标完成/目标受阻/等待外部事件」；证据行按 goalToolDetails 齐全（完成说明 / 受阻原因+证据+连续轮次 / 等待原因+唤醒时间）。
+- **负向**：details 缺字段时省略该行不崩、不渲染空行；非 goal 工具 details 不被本模块消费。
+- **证据 / 可自动化**：mock-backend，DOM 行断言，可自动化；details 透传链路见 A-CV-020。
+
+### SETTINGS-E2E-001 目标设置卡（AC-CV-063，P0）
+
+- **前置 / 数据**：打开设置→个性化；spy `goal/getSettings` 与 `goal/saveSettings` RPC；临时 `<agentDir>`。
+- **操作**：自动轮次留空保存 → 填 `30` 保存 → 无进展轮次改值 → 只改轮次不改无进展 → 填非法值 `-1`/`abc` → 观察。
+- **断言**：留空不写 `automaticTurns` 键（默认 25）、填值写入、noProgressTurns 默认 3、有「新开会话生效」提示、成功 toast。
+- **负向**：数字框（v-model number）保存不抛 `text.trim is not a function`（P1-6 回归锁）；非法值被拒且不落盘；只改一个字段不删另一字段（P1-3 回归锁）；mock-bridge 三方法齐全（P1-10）。
+- **证据 / 可自动化**：mock-backend，RPC spy + DOM 断言，可自动化。
+
 ## 覆盖汇总
 
 | 用例 | AC | 优先级 | 自动化等级 | 触发展开项 |
@@ -479,3 +597,13 @@
 | QC-003 | CV-S09 | P0 | mock-backend | 停止清队 + \n\n 回填（TUI ESC 同款） |
 | QC-004 | CV-S09 | P1 | mock-backend | 切走再切回徽标不丢（队列镜像按会话维护，v1.2） |
 | AC-IH-001~007 | CV-S10 | P1 | mock-backend | 空输入 ↑↓ 翻阅/隔离/持久化/去重/草稿态 |
+| GEOM-E2E-001~007 | CV-S14（AC-CV-065/066/067） | P1 | mock-backend | 浮窗几何：贴卡片外侧 / 不压输入区 / 对齐触发器 / 不出视口 / 拖高与自动增高后间隙不漂移 / 矮窗口不出视口 |
+| GOAL-E2E-001 | 056 | P0 | mock-backend | 「+」两项 + 附件零回归 + 目标模式进入 + 活跃/complete 门控 |
+| GOAL-E2E-002 | 057 | P0 | mock-backend | 空目标不发 + `/goal` 原样发送 + 编辑标记复位 |
+| GOAL-E2E-003 | 058 | P0 | mock-backend | 状态位轮次/状态词 + 完成清除不残留 + 多会话隔离 |
+| GOAL-E2E-004 | 059 | P0 | mock-backend | active/paused/blocked 菜单 + waiting 恢复入口 |
+| GOAL-E2E-005 | 060 | P1 | mock-backend | 编辑回填全文 + `/goal edit` + 读不到目标提示 |
+| GOAL-E2E-006 | 061 | P0 | mock-backend | pause/resume/clear + cancelStream 时序 + 竞态 |
+| GOAL-E2E-007 | 062 | P1 | mock-backend | 用量摘要显示/降级 |
+| GOAL-E2E-008 | 064 | P0 | mock-backend | 三类终局 details 证据卡渲染 |
+| SETTINGS-E2E-001 | 063 | P0 | mock-backend | 设置卡留空/写值/默认/非法/局部保存 + 数字框不崩 |

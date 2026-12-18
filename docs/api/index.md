@@ -55,6 +55,24 @@ forge-core 暴露 **方法（Method）+ 事件（Event）** 两类接口，**不
 | 09 | Skill 管理 | api/09_skill.md | 已确认 | 09 |
 | 11 | Git 提交与推送 | api/11_git_commit_push.md | 已确认 | 11 |
 
+### goal 通道（模块 03 内的 pi-goal 宿主适配）
+
+goal 不单列模块，挂在模块 03「对话与消息」下，完整契约见 `api/03_conversation.md` §goal 通道。
+索引如下（方法=请求-响应，事件=单向推送，命名与传输约定同上）：
+
+| 类型 | 名称 | 用途 |
+|---|---|---|
+| 事件 | `goal.statusChanged` | 状态徽标主数据源（active/paused/blocked/complete 等 + 用量） |
+| 事件 | `goal.notified` | 状态通知 → toast |
+| 事件 | `goal.uiRequested` | confirm/input/editor/select 四类裁决请求 |
+| 事件 | `goal.uiTimedOut` | 裁决超时（已按取消收敛） |
+| 方法 | `goal/uiReply` | 裁决回填唯一上行入口 |
+| 方法 | `goal/status` | 读当前目标全文 + 精确计数（数据源＝会话转录的 `goal-state` entry） |
+| 方法 | `goal/getSettings` | 读 `pi-goal.json`（automaticTurns / noProgressTurns） |
+| 方法 | `goal/saveSettings` | 读-改-写 `pi-goal.json`，保留未知键 |
+
+> 设计稿与实施记录：`docs/plan/goal-ui-completion-20261103095500.md`、`docs/plan/goal-integration-20261010101023.md`。
+
 ## 更新规则
 
 - 方法命名遵循方法与事件契约；PRD 变更时同步更新各文档与 `docs/changelog.md`。

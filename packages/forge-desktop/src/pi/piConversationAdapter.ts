@@ -13,11 +13,13 @@ import type {
   AskUserQuestionRequestPayload,
   AskUserQuestionReplyData,
   AskUserQuestionItem,
+  GoalStatusSnapshot,
 } from '@forge/core';
 // L3 传输契约的通道名以 forge-extensions 为唯一事实来源（extension ↔ bridge 同在
 // main 进程内），此处不复制字面量，避免两侧漂移（契约 §4.2）。
 import { ASK_USER_REQUEST_CHANNEL, askUserReplyChannel, GOAL_STATUS_CHANNEL, GOAL_UI_NOTIFY_CHANNEL, GOAL_UI_REQUEST_CHANNEL, GOAL_UI_TIMEOUT_CHANNEL, goalUiReplyChannel } from '@forge/extensions';
 import type { GoalUiReplyPayload as PiGoalUiReplyPayload, GoalUiRequestPayload as PiGoalUiRequestPayload, GoalStatusPayload as PiGoalStatusPayload, GoalUiNotifyPayload as PiGoalNotifyPayload } from '@forge/extensions';
+import { readLatestGoalState } from './readLatestGoalState.ts';
 import { stripThinkingContent } from './thinkingFilter.ts';
 import type { SubagentEventBus } from './createPiAgentSessionFactory.ts';
 
@@ -1230,6 +1232,21 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
       cancelled: payload.cancelled,
     });
     return true;
+  }
+
+  /**
+   * 读当前目标（goal 接入，2026-11-03）。
+   *
+   * 走磁盘转录而不是运行时 lease：目标状态是 pi-goal 持久在会话里的
+   * `goal-state` entry，**没有 lease 也要读得出来**（会话切走、重启后打开旧会话
+   * 都得看到目标）。这也让本方法与窗口/连接无关，天然多窗格一致。
+   *
+   * 无转录 / 无目标 / 读不出 → null（UI 当作无目标）。
+   */
+  getGoalStatus(sessionId: string): GoalStatusSnapshot | null {
+    const sessionFile = this.resolveSessionFile?.(sessionId);
+    if (sessionFile === undefined) return null;
+    return readLatestGoalState(sessionFile);
   }
 
   /**

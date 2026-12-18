@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 
-import { probePort, parseListenPid } from './dev.js';
+import { probePort, parseListenPid, buildElectronEnv } from './dev.js';
 
 /** 起一个只监听指定地址的服务，返回 { port, close }。 */
 function listen(host) {
@@ -80,4 +80,44 @@ test('parseListenPid：只认 LISTENING 行，同端口的 TIME_WAIT/连接行�
 test('parseListenPid：端口不匹配或无 netstat 输出时返回 undefined（不抛）', () => {
   assert.equal(parseListenPid('', 51731), undefined);
   assert.equal(parseListenPid('  TCP    [::1]:9999            [::]:0                 LISTENING       1', 51731), undefined);
+});
+
+/**
+ * ELECTRON_RUN_AS_NODE 守卫（2026-11-03 真机故障）。
+ *
+ * 故障现象：`npm run dev` 起 electron 时崩在
+ *   SyntaxError: The requested module 'electron' does not provide an export named 'BrowserWindow'
+ * 崩溃栈里是 `Node.js v24.14.1` —— 那是 **node** 的版本，而 electron 是 v40.9.3。
+ *
+ * 机制（已实测）：`ELECTRON_RUN_AS_NODE=1` 会让 electron 二进制以纯 node 模式跑，
+ * 此时 `require('electron')` 返回 exe 路径字符串，不是 API 对象，于是具名导入必崩。
+ * 同一个 electron cli：
+ *   带变量 → `v24.14.1`（node）   摘掉 → `v40.9.3`（electron）
+ *
+ * 变量来源是**父进程继承**（典型：从 Electron 宿主应用内建终端启动），
+ * 不是 User/Machine 级持久化 —— 所以只能在 spawn 时摘掉，不能靠"让用户去改系统设置"。
+ */
+test('buildElectronEnv：摘掉继承来的 ELECTRON_RUN_AS_NODE（否则 electron 退化成 node）', () => {
+  const env = buildElectronEnv('http://localhost:51731', {
+    ELECTRON_RUN_AS_NODE: '1',
+    PATH: '/usr/bin',
+    OTHER: 'keep-me',
+  });
+  assert.equal('ELECTRON_RUN_AS_NODE' in env, false, '必须摘掉，否则 electron 以 node 模式启动');
+  // 其余环境原样保留（PATH 之类丢了子进程会起不来）
+  assert.equal(env.PATH, '/usr/bin');
+  assert.equal(env.OTHER, 'keep-me');
+});
+
+test('buildElectronEnv：注入 dev server 地址；无该变量时也不出错', () => {
+  const env = buildElectronEnv('http://localhost:51731', { PATH: '/usr/bin' });
+  assert.equal(env.FORGE_DEV_SERVER_URL, 'http://localhost:51731');
+  assert.equal(env.FORGE_DEV_SERVER_ORIGIN, 'http://localhost:51731');
+  assert.equal('ELECTRON_RUN_AS_NODE' in env, false);
+});
+
+test('buildElectronEnv：不修改传入的原始环境对象（派生而非就地删除）', () => {
+  const base = { ELECTRON_RUN_AS_NODE: '1' };
+  buildElectronEnv('http://localhost:51731', base);
+  assert.equal(base.ELECTRON_RUN_AS_NODE, '1', '原始 process.env 不能被就地改写');
 });

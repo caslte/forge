@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import {
   detectSlashContext,
   buildInsertion,
+  shouldOpenPanelInsteadOfInsert,
   filterCommands,
   formatCommandLabel,
   extractCommandFromMessage,
@@ -160,6 +161,30 @@ test('buildInsertion：插入串绝不包含美化名（负向，AC-CV-029）', 
 test('buildInsertion：空串/非字符串防御不抛异常', () => {
   assert.equal(buildInsertion(''), '/ ');
   assert.equal(buildInsertion(undefined as unknown as string), '/ ');
+});
+
+// ===== goal 命令特例（2026-11-03 用户反馈「对话框直接显示」）=====
+
+/**
+ * 目标命令是唯一需要结构化输入的命令：目标可多行、对话框要显示当前全文与
+ * 用量摘要，塞进单行输入框再回车既容易踩「回车=换行不发送」，也看不到上下文。
+ * 因此选中 goal 改为弹对话框，不插 `/goal `。
+ */
+test('shouldOpenPanelInsteadOfInsert：goal 走弹面板（大小写不敏感、容忍空白）', () => {
+  assert.equal(shouldOpenPanelInsteadOfInsert('goal'), true);
+  assert.equal(shouldOpenPanelInsteadOfInsert('Goal'), true);
+  assert.equal(shouldOpenPanelInsteadOfInsert(' GOAL '), true);
+});
+
+test('shouldOpenPanelInsteadOfInsert：其它命令一律仍走插入（不能误伤通用路径）', () => {
+  for (const name of ['compact', 'clear', 'skill:review', 'prompt:fix', 'goalx', 'go', '']) {
+    assert.equal(shouldOpenPanelInsteadOfInsert(name), false, `${name} 不应弹面板`);
+  }
+});
+
+test('shouldOpenPanelInsteadOfInsert：非字符串防御不抛异常', () => {
+  assert.equal(shouldOpenPanelInsteadOfInsert(undefined as unknown as string), false);
+  assert.equal(shouldOpenPanelInsteadOfInsert(null as unknown as string), false);
 });
 
 test('插入区间语义：[lineStart, prefixEnd) 替换为插入串后为完整命令行（AC-CV-029）', () => {

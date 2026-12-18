@@ -2,8 +2,54 @@
 
 > 模块：03 对话与消息
 > 来源：PRD 03（docs/prd/03_conversation.md）
-> 状态：已确认（含扩展 CV-S06 会话历史导航、CV-S08 斜杠命令、CV-S11 Todo 面板、CV-S12 ask_user_question 内嵌问卷）
+> 状态：已确认（含扩展 CV-S06 会话历史导航、CV-S08 斜杠命令、CV-S11 Todo 面板、CV-S12 ask_user_question 内嵌问卷、CV-S14 目标可见面）
 > 层级映射：unit=纯渲染/校验逻辑；API=IPC 方法 + CanonicalEvent 流式事件契约；E2E=对话区 UI + 渲染；CV-S08 真实命令执行链路见 test/integration/pi-core.md PIC-007
+
+---
+
+## 业务关系网（第 0 步门禁，先于覆盖基线）
+
+> 对应 PRD 03 的 CV-S14 目标可见面（v6.36）。goal 可见面是 forge 对 pi-goal 扩展的只读镜像 + 命令注入，
+> forge **不复制** pi-goal 状态机、不自建目标存储；下列实体里「内存态 / 事件 / details」均为按 sessionId 隔离。
+
+### 数据关系网
+
+| 实体 | 类型 | 写入方（本模块） | 读取方（其他功能） | 汇总/展示方 | 影响说明 |
+|---|---|---|---|---|---|
+| 目标状态位视图 `GoalBadgeView`（含相位、轮次、等待原因） | 缓存（内存，按 sessionId） | `useSessionConversation` 收 `goal/statusChanged`（pi-goal 经适配器上抛）写入会话状态仓 | `GoalTools.vue` 状态位渲染、`goalChipLabel.ts` 文案、`InstructionInput.vue` 入口门控（有活跃目标则拒新建） | 对话区输入框上方状态位 | 一次状态变更同时改变「状态位显示 / 浮窗可用动作 / 新建入口」三处；任一处漏读即状态不一致（P1-1/P1-2 根因） |
+| 当前目标全文 `goal.text`（供编辑回填） | 缓存（内存） | `readLatestGoalState.ts` 从会话转录的 goal-state 读出后注入状态位 data | `GoalTools.vue`「编辑目标」动作回填输入框（拼 `/goal edit <全文>`） | 编辑态输入框 | 只读转录、不另存；全库检索无第二处读取方，读不到时提示「读不到当前目标，无法编辑」，不得发裸命令 |
+| 终局工具 `details`（`goal_complete`/`goal_blocked`/`goal_wait`） | 事件（CanonicalEvent `tool.completed`，随会话） | pi-goal 扩展写入 `result.details`；forge 在 `useSessionConversation.onToolCompleted` 把它存入会话消息 | `MessageListItem.toToolEvent` → `ToolCallCard.vue` → `goalToolDetails.ts` 派生证据行 | 消息流里的终局证据卡片 | details 断链三处（事件层只存 text / 列表层不转发 / 卡片层 hasDetail 不含 goalRows）任一处断则卡片无明细；共享 TE-S05 透传通道，回归 P1 |
+| 目标输入模式 `goalModeIsEdit` | 缓存（内存，输入组件本地） | `InstructionInput.vue`：点「目标」或「编辑目标」时置位，发送/取消/切会话时复位 | 发送链路（决定拼 `/goal <文本>` 还是 `/goal edit <全文>`） | 输入框 placeholder | 残留会让下一次**新建**目标被发成 `/goal edit`（P1-4）；一跳下游=发送命令文本，不向 pi-goal 再传递 |
+| `<agentDir>/pi-goal.json`（`automaticTurns`/`noProgressTurns`） | 文件 | 设置卡经 `goal/saveSettings` RPC + `piGoalSettings.ts` 写入（按 key 合并，保留其它配置项） | pi-goal 会话启动时读取；`goal/getSettings` 回填设置卡 | 设置→个性化目标卡 | 局部保存只改传入字段，多传一个字段会删掉另一字段（P1-3）；留空=不写该键（默认 25），写后需新开会话生效 |
+
+### 验证关系网
+
+| AC ID | 主操作 | 直接断言 | 连带验证（功能 / AC ID） | 关联类型 | 回归 | 反向断言 |
+|---|---|---|---|---|---|---|
+| AC-CV-056 | 点「目标」进入目标模式 | placeholder 切换、菜单两项、空目标不发 | 附件入口仍可选文件（CV-S01/附件）；活跃目标时被拒并提示 | 共享状态 | 是（CV-S01 发送链路，P1） | 已有活跃目标不得进入目标模式、不得发第二条 /goal |
+| AC-CV-057 | 目标模式 Enter 发 `/goal <文本>` | 命令文本原样、空/纯空白不发 | 状态位随后出现（AC-CV-058）；`goalModeIsEdit` 复位（AC-CV-060 反向） | 外部副作用（pi-goal 命令） | 否 | 空文本不发命令；编辑态残留时新建不得发成 `/goal edit` |
+| AC-CV-058 | `goal/statusChanged` 到达 | 状态位出现、active 显轮次、其它显状态词、完成态不残留 | 浮窗可用动作随相位变（AC-CV-059）；状态串解析（`goalStatus.test.ts`） | 下游读 | 否 | 清除后状态位不残留；无状态/未激活不渲染；迟到乱序取最后一条 |
+| AC-CV-059 | 点状态位开操作浮窗 | active=编辑/暂停/清除，paused/blocked/needs-user=编辑/恢复/清除，complete/unknown=仅清除 | 编辑→回填全文（AC-CV-060）、暂停/恢复/清除→命令与 cancelStream（AC-CV-061） | 下游读 | 否 | waiting 不得只给清除（无恢复入口）；不同时给暂停+恢复 |
+| AC-CV-060 | 点「编辑目标」发 `/goal edit <全文>` | 回填 goal.text 全文、命令含全文 | 发送后编辑标记复位（AC-CV-057 反向）；状态位刷新（AC-CV-058） | 外部副作用（pi-goal 命令） | 否 | 读不到目标时提示且不发裸 edit；下一次新建不受残留影响 |
+| AC-CV-061 | 暂停/恢复/清除命令 + 清除后取消流 | 三条命令文本、控制命令静默不留气泡、`conversation/cancelStream` 被调用 | 状态位相位切换（AC-CV-058）、浮窗动作更新（AC-CV-059） | 外部副作用（命令 + cancelStream RPC） | 是（CV-S04 取消响应共享 cancelStream，P1） | cancelStream 失败/迟到不得复活已清除状态位；重复 clear 无副作用 |
+| AC-CV-062 | 渲染用量摘要 | 轮次/token/时长/熔断计数来自 pi-goal，不在 forge 计算 | 与状态位同源（AC-CV-058）；字段零引用时该行不渲染 | 下游读 | 否 | 无数据时降级不显示，不显示 0/假值 |
+| AC-CV-063 | 设置卡保存 `pi-goal.json` | 留空不写键、填值写入、默认 3、非法值拒绝、只改传入字段 | `getSettings` 回填（AC-CV-063 自身读取）、新开会话生效提示 | 外部副作用（文件）+ 下游读 | 否 | 非法值不落盘；只保存一个字段不得删掉另一字段；保存失败提示且不破坏原配置 |
+| AC-CV-064 | 终局工具卡片渲染 details | 三类工具证据行齐全、details 断链修复 | TE-S05 details 透传（`test/04_tool`，回归）；无字段时省略该行 | 下游读 | 是（模块 04 TE-S05 透传，P1） | details 缺字段不崩、不渲染空行；非 goal 工具 details 不被 03 消费 |
+| AC-CV-065/066/067 | 目标浮窗几何（静息/变高/矮视口） | 贴卡片外侧、不压输入区、对齐触发、不出视口、间隙不漂移 | 浮窗所在卡片（`.compose-box`）为参照盒；多窗格取触发器所在卡片 | 共享状态 | 否 | 写死像素时反向必红（6/7 红，见 GEOM 反向验证） |
+
+> 连带验证覆盖率：验证关系网覆盖 AC-CV-056~064 共 9 条，其中写入类 AC 7 条（056/057/060/061/063 + 058/064 含状态写入），全部已挂连带验证或标明依据 = 100%。
+
+### 边界假设契约
+
+| 边界契约 ID | 判据来源（外部系统返回值） | 具体可证伪陈述 | 依据来源 | 关联 AC |
+|---|---|---|---|---|
+| BC-CV-005 | pi-goal `formatStatus` 状态串 | `automatic Unlimited` 是裸词（无斜杠），`active 18k/100k` 带 token 预算，`waiting <reason>` 带已 sanitize 的原因；未知串归 unknown 只给清除 | 单测/fixture（测试路径：`packages/forge-ui/test/goalStatus.test.ts`） | AC-CV-058/062 |
+| BC-CV-006 | pi-goal 相位枚举（`usage_limited`/`budget_limited`） | 额度/预算用尽=已停止终局，归 needs-user 与 blocked 同族，不是用户主动 paused | 单测/fixture（测试路径：`packages/forge-ui/test/goalPhase.test.ts`） | AC-CV-059 |
+| BC-CV-007 | pi-goal 终局工具 `details` 结构 | `goal_complete`={goal,goal_id,summary}；`goal_blocked` 多 reason/evidence/repeated_turns；`goal_wait` 多 reason/resume_after_ms?/resume_at? | 单测/fixture（测试路径：`packages/forge-ui/test/goalToolDetails.test.ts`） | AC-CV-064 |
+| BC-CV-008 | `<agentDir>/pi-goal.json` 读写语义 | 按 key 合并保留其它配置；`automaticTurns` 留空不写键（默认 25）、`noProgressTurns` 默认 3；数字框值为 number 需 toString 后 trim | 单测/fixture（测试路径：`packages/forge-desktop/test/pi/piGoalSettings.test.ts`） | AC-CV-063 |
+| BC-CV-009 | `conversation/cancelStream` RPC 时序 | 清除命令先发 `/goal clear` 再取消在途流；取消失败/迟到不复活状态位 | 单测/fixture（测试路径：`packages/forge-ui/test/goalStage2A.test.ts` + `goalStatusClearGuard.test.ts` 6 条 + `goalStage2AWiring.test.ts` 6 条，阶段4返工补；e2e 全路径用例见 GOAL-E2E-006） | AC-CV-061 |
+
+> 五条边界契约均标注真实测试路径（单测/fixture 或 e2e，非「真库实测」），无 `假设` 项，不产生边界缺口；fixture 仅用于构造 pi-goal 返回形态，断言的是 forge 侧解析/呈现行为。
 
 ---
 
@@ -115,6 +161,85 @@
 | AC-CV-050 | CV-S12 问卷面板 | 状态流转 / 展示正确性 | 正常流程：已答后自动收起；异常：空 payload 提交 | P1 | 是 | U-CV-022 | U-CV-025 | E-CV-026 | **答完即收**：摘要亮 `ASK_ANSWERED_AUTO_CLOSE_MS` 后面板折叠关闭（含 leave 动画），且该轮摘要（含迟到的 `tool.completed` 权威摘要）不再出现；收起只作用于本会话，新一轮问卷照常显示摘要；**唯一例外**是 `deliveryFailed`（用户点了提交但答案没送达）→ 保留摘要可见，且该标记**活过权威 details 覆盖**（`details` 不含这个本地判定）；**不得**用 `cancelled && answers 非空` 近似（超时归零同样满足，但那条路径答案已回填成功、必须收起）；`提交答案` 在 payload 为空（含只填备注未选任何选项）时**禁用**（空 payload 落到扩展侧是与「取消」完全相同的 DECLINE 信号） |
 
 ---
+
+### 覆盖基线（CV-S14 目标可见面 · 主流程 / 状态机 / 设置 / 终局，v6.36）
+
+> goal 可见面是 forge 对 pi-goal 扩展的只读镜像 + 斜杠命令注入（TD-CV-13 A）：forge 不复制状态机、不自建目标存储。
+> 12 条 AC 中 P0 断言由 unit/api 覆盖，浏览器交互与用户路径在 `e2e.md` 与 `goal.spec.ts` 展开。
+> 表中「关联验证 ID / 边界契约 ID」对应文首验证关系网与边界假设契约。
+
+| AC ID | PRD 功能点 | 风险维度 | 场景 | 优先级 | 必测 | Unit ID | API ID | E2E ID | 关联验证 ID | 边界契约 ID | 核心断言 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| AC-CV-056 | CV-S14「+」入口 | 交互与反馈 | 正常流程：点「+」开出附件/目标；点目标进模式 | P0 | 是 | U-CV-026 | - | GOAL-E2E-001 | AC-CV-001（附件） | - | 圆钮展开两项；附件仍触发选文件（CV-S01 零回归）；点目标 placeholder 切换；活跃目标被拒并提示、complete 态放行 |
+| AC-CV-057 | CV-S14 目标模式发送 | 状态流转 | 正常流程：Enter 发 `/goal <文本>`；空目标不发 | P0 | 是 | U-CV-027 | - | GOAL-E2E-002 | AC-CV-058（状态位）、AC-CV-060（编辑复位） | - | 非空原样发 `/goal `；空/纯空白不发送；进出目标模式（切会话/Esc）复位 goalModeIsEdit，下次新建不被发成 edit |
+| AC-CV-058 | CV-S14 状态位 | 状态渲染 | 正常流程：statusChanged 出现；完成清除不残留 | P0 | 是 | U-CV-028 | A-CV-017 | GOAL-E2E-003 | AC-CV-059（浮窗动作） | BC-CV-005 | 仅 active 显轮次、其余显状态词；无状态/未激活/清除后不渲染；多会话按 sessionId 隔离；迟到乱序取最后一条 |
+| AC-CV-059 | CV-S14 操作浮窗 | 状态流转 | 正常流程：active/paused/blocked 菜单动作 | P0 | 是 | U-CV-029 | - | GOAL-E2E-004 | AC-CV-060/061 | BC-CV-006 | active=编辑/暂停/清除；paused/blocked/needs-user=编辑/恢复/清除；complete/unknown=仅清除；waiting 有恢复入口；暂停与恢复不同时出现 |
+| AC-CV-060 | CV-S14 编辑目标 | 数据一致性 | 正常流程：回填全文发 `/goal edit <全文>` | P1 | 是 | U-CV-030 | - | GOAL-E2E-005 | AC-CV-057/058 | - | goal.text 全文回填（含空格换行）；发送 `/goal edit <全文>`；读不到目标提示且不发裸命令；编辑标记复位 |
+| AC-CV-061 | CV-S14 暂停/恢复/清除 | 跨模块协作 | 正常流程：三条命令 + cancelStream | P0 | 是 | U-CV-031 | A-CV-018 | GOAL-E2E-006 | AC-CV-058/059、CV-S04（AC-CV-009） | BC-CV-009 | 三条命令文本正确且静默不留气泡；清除后 `conversation/cancelStream` 被调用；失败/迟到不复活状态位；重复清除无副作用 |
+| AC-CV-062 | CV-S14 用量摘要 | 内容正确性 | 正常流程：轮次/token/时长/熔断计数 | P1 | 是 | U-CV-032 | - | GOAL-E2E-007 | AC-CV-058 | BC-CV-005 | 四项来自 pi-goal 不二次计算；零引用/无数据时不显示假值；Unlimited/无 token 数据降级正确 |
+| AC-CV-063 | CV-S14 设置卡 | 字段边界 | 正常流程：留空/写值/默认/非法/局部保存 | P0 | 是 | U-CV-033 | A-CV-019 | SETTINGS-E2E-001 | goal/getSettings 回填 | BC-CV-008 | 留空不写键(默认25)、写正整数、noProgress 默认3、非法值拒绝；只改传入字段不删另一字段；number 值不因 `.trim()` 崩；新开会话生效提示 |
+| AC-CV-064 | CV-S14 终局 details | 展示正确性 | 正常流程：三类终局工具证据行 | P0 | 是 | U-CV-034 | A-CV-020 | GOAL-E2E-008 | TE-S05（模块04 details 透传） | BC-CV-007 | goal_complete/blocked/wait 证据行齐全；details 三处断链修复；缺字段省略该行不崩、不渲染空行；非 goal 工具 details 不被 03 消费 |
+
+#### unit（CV-S14 主流程；实现见 forge-ui `test/goal*.test.ts` / desktop `test/pi/*.test.ts`）
+
+| 用例 ID | 关联 AC | 被测对象 | 风险维度 | 前置条件 | 输入 | 预期输出 | 断言点 / 反向断言 | 备注 |
+|---|---|---|---|---|---|---|---|---|
+| U-CV-026 | AC-CV-056 | `isSilentControlCommand`（`utils/commandInput.ts`） | 交互与反馈 | - | `/goal 写个需求`、`/goal edit 全文`、`/goal pause`、`/goal`、`/compact` | 新建/edit 保留气泡；pause/resume/clear/status/stop 与裸 `/goal` 静默；其它命令原样 | 控制命令不留气泡（不挂黄色思考提示）；带正文的 `/goal pause 顺手测试` 仍留气泡 | 现有 `commandInput.test.ts` 7 例，补 goal 入口联动 |
+| U-CV-027 | AC-CV-057 | 目标模式输入与发送（`InstructionInput.vue` 逻辑） | 状态流转 | 输入框可用 | 空串/纯空白/正常文本；编辑态残留后切会话 | 空不发；正常发 `/goal <文本>`；切会话/Esc 复位 `goalModeIsEdit` | 反向：残留编辑态时新建不得发成 `/goal edit` | 修复 P1-4 |
+| U-CV-028 | AC-CV-058 | `parseGoalStatus`（`utils/goalStatus.ts`） | 状态渲染 | - | 9 种状态串（active 带轮次/token、Unlimited、waiting、paused、blocked、usage、budget、complete、畸形串） | 拆出可高亮片段、usedTurns/limit/unlimited/budgetLabel/waitingReason 正确 | Unlimited 为裸词无斜杠；畸形串落 unknown；只解析不重拼 | 现有 `goalStatus.test.ts` 12 例，回归项 |
+| U-CV-029 | AC-CV-059 | `goalSlotPhase` + `goalMenuActions`（`utils/goalPhase.ts`） | 状态流转 | - | active/paused/blocked/complete/usage_limited/budget_limited/waiting/未知 | 相位与菜单动作表正确 | 反向：waiting 不落 only-clear；同一相位不出现 pause+resume；complete/unknown 仅 clear | 现有 `goalPhase.test.ts` 13 例，修 waiting 映射（P1-2） |
+| U-CV-030 | AC-CV-060 | `goalChipLabel`（`utils/goalChipLabel.ts`）+ 编辑回填 | 数据一致性 | GoalBadgeView fixture | active/暂停/受阻/完成/空视图 | active 显轮次、其它显状态词；编辑取 goal.text 全文 | 反向：读不到目标不发裸 edit；全文含空格换行不截断 | 现有 `goalChipLabel.test.ts` 6 例，回归项 |
+| U-CV-031 | AC-CV-061 | 清除命令文本 + cancelStream 时序门 | 跨模块协作 | mock 命令通道 | pause/resume/clear；clear 后 cancelStream resolve/reject/迟到 | 命令文本正确；clear 先发命令再取消流；失败/迟到不复活状态位 | 反向：重复 clear 无副作用；竞态不残留状态位 | 修复 P1-9，新用例 |
+| U-CV-032 | AC-CV-062 | 用量摘要选择器（`utils/goalStatus.ts` 字段） | 内容正确性 | fixture 含/不含 tokensUsed/timeUsedSeconds/toolFreeRepeatCount | 全量、部分、全空 | 有值才渲染；无值降级不显 0/假值 | 反向：字段零引用时对应行不出现 | 修复 P1-5，新用例 |
+| U-CV-033 | AC-CV-063 | `readGoalSettings`/`writeGoalSettings`（desktop `pi/piGoalSettings.ts`） | 字段边界 | 临时目录 fixture | 留空/正整数/非法值(number 与 string 两种)/只传一个字段 | 留空不写键、非法拒绝、按 key 合并保留另一字段；number 先 toString 再 trim | 反向：保存失败不破坏原配置；不得删另一字段 | 现有 `piGoalSettings.test.ts` 7 例，补 P1-3/P1-6 用例 |
+| U-CV-034 | AC-CV-064 | `goalToolRows`（`utils/goalToolDetails.ts`） | 展示正确性 | details fixture | goal_complete/blocked/wait 全字段、缺字段、非 goal 工具 | 三类证据行齐全；缺字段省略该行 | 反向：非 goal 工具 details 不被消费；不渲染空行 | 现有 `goalToolDetails.test.ts` 7 例，回归项；details 断链链路见 A-CV-020 |
+
+#### api（CV-S14；IPC / details 透传契约）
+
+| 用例 ID | 关联 AC | 接口 | 前置条件 | 请求数据 | 预期响应/错误码 | 数据落地/副作用 | 断言点 |
+|---|---|---|---|---|---|---|---|
+| A-CV-017 | AC-CV-058 | `goal/status`（事件，pi-goal→适配器→渲染层） | 会话已激活 | `status` 串（9 种）+ sessionId | 事件按 sessionId 推送 | 写入该会话状态仓 | 事件登记白名单；跨会话不串；迟到乱序取最后一条 |
+| A-CV-018 | AC-CV-061 | `conversation/cancelStream`（RPC） | 流进行中 | sessionId | 取消成功 | 在 `/goal clear` 之后调用 | 时序：先命令后取消；取消失败/迟到不复活状态位；重复调用无副作用 |
+| A-CV-019 | AC-CV-063 | `goal/getSettings` + `goal/saveSettings`（RPC） | 设置页已打开 | 空/单字段/双字段/非法值 | 读回一致；非法值拒绝 | 按 key 合并写 `<agentDir>/pi-goal.json` | mock-bridge 已接三方法（P1-10）；只传一字段不删另一字段；number 值不抛 TypeError |
+| A-CV-020 | AC-CV-064 | `tool.completed`（TE-S05 details 透传） | goal 终局工具完成 | `result.details={goal,goal_id,...}` | 事件正常推送 | onToolCompleted 存 details → toToolEvent 转发 → ToolCallCard 消费 | details 三处断链全部修复；非 goal 工具 details 不被 03 消费 |
+
+#### e2e（CV-S14 主流程；详见 e2e.md「目标可见面全路径」）
+
+| 用例 ID | 关联 AC | 优先级 | 自动化等级 | 场景 |
+|---|---|---|---|---|
+| GOAL-E2E-001 | AC-CV-056 | P0 | mock-backend | 「+」圆钮两项 + 附件零回归 + 目标模式进入 |
+| GOAL-E2E-002 | AC-CV-057 | P0 | mock-backend | 空目标不发 + Enter 发 `/goal` + 编辑标记复位 |
+| GOAL-E2E-003 | AC-CV-058 | P0 | mock-backend | 状态位出现/轮次/完成清除不残留/多会话隔离 |
+| GOAL-E2E-004 | AC-CV-059 | P0 | mock-backend | active/paused/blocked 菜单 + waiting 恢复入口 |
+| GOAL-E2E-005 | AC-CV-060 | P1 | mock-backend | 编辑回填全文 + `/goal edit` + 读不到目标提示 |
+| GOAL-E2E-006 | AC-CV-061 | P0 | mock-backend | pause/resume/clear + cancelStream 调用 + 竞态 |
+| GOAL-E2E-007 | AC-CV-062 | P1 | mock-backend | 用量摘要显示/降级 |
+| GOAL-E2E-008 | AC-CV-064 | P0 | mock-backend | 三类终局 details 卡片渲染 |
+| SETTINGS-E2E-001 | AC-CV-063 | P0 | mock-backend | 设置卡留空/写值/默认/非法/局部保存（数字框不崩） |
+
+### 覆盖基线（CV-S14 目标可见面 · 浮窗几何，v6.36）
+
+> 目标这一组控件的浮窗（`GoalTools.vue` 的 `.status-menu` 目标状态浮窗 + `.add-menu`「+」浮窗）
+> 的**垂直落位**必须相对输入框卡片，而不是相对某个像素值。
+>
+> 触发器（目标标记 / 「+」圆钮）钉在输入框**底边**，输入框高度一变（用户拖 `.cb-resize`、
+> 正文自动增高），「触发器底边 → 卡片上沿」这段距离跟着变 —— 写死的偏移必然漂：
+> 浮窗压进输入区、盖住正文（2026-11-03 第一轮就被用户否掉的错）。
+>
+> **AC 编号**：goal 可见面已在 PRD `docs/prd/03_conversation.md` 补齐为 **CV-S14**（CV-S12 归问卷、CV-S13 归选区复制），
+> 几何三条对应正式 AC-CV-065/066/067；原先的 `AC-GOAL-GEO-*` 占位编号已全部回填，不再自造编号。
+
+| AC ID | PRD 功能点 | 风险维度 | 场景 | 优先级 | 必测 | Unit ID | API ID | E2E ID | 关联验证 ID | 边界契约 ID | 核心断言 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| AC-CV-065 | CV-S14 浮窗落位 | 展示正确性 | 正常流程：静息态开浮窗 | P1 | 是 | U-GOAL-GEO-001 | - | GEOM-E2E-001 / GEOM-E2E-002 | 状态位出现（AC-CV-058） | - | 浮窗底边贴在输入框卡片上沿**外侧**（间隙 0~24px）；与输入区（textarea）矩形**零相交**；左沿与触发器左沿对齐（≤2px）；浮窗在触发器上方；完整落在视口内；深色主题同样成立 |
+| AC-CV-066 | CV-S14 浮窗落位 | 展示正确性 / 状态流转 | 边界：输入框变高（拖 `.cb-resize` / 正文 autoGrow） | P1 | 是 | U-GOAL-GEO-001 | - | GEOM-E2E-003 / GEOM-E2E-004 / GEOM-E2E-007 | 状态位出现（AC-CV-058） | - | 输入框确实变高（否则用例空跑）；浮窗跟着卡片上沿上移；**间隙不漂移**（前后差 ≤2px）；浮窗开着时也实时上移（`ResizeObserver`）；「+」浮窗同规则 |
+| AC-CV-067 | CV-S14 浮窗落位 | 展示正确性 / 异常 | 边界：矮视口（420px 高） | P1 | 是 | - | - | GEOM-E2E-006 | - | - | 浮窗完整落在视口内（不顶出上沿、不出左右）；位置契约不因视口变矮而破 |
+
+#### unit（目标浮窗几何；实现为 forge-ui `test/goalMenuGeometry.test.ts`）
+
+| 用例 ID | 关联 AC | 被测对象 | 风险维度 | 前置条件 | 输入 | 预期输出 | 断言点 | 备注 |
+|---|---|---|---|---|---|---|---|---|
+| U-GOAL-GEO-001 | AC-CV-065 / AC-CV-066 | 浮窗抬升量纯函数（`utils/goalMenuGeometry.ts`：`computeGoalMenuLift` / `goalMenuGap`） | 展示正确性 / 边界 | 视口坐标 fixture（触发器底边 482、卡片上沿 353） | 卡片上沿分别上移 0/30/60/90/120/200px；自定义间隙 12；布局异常（卡片上沿 500 > 触发器底边 300） | 抬升量 = 触发器底边 − 卡片上沿 + 间隙（静息态 137） | 卡片上沿每上移一次，抬升量同步变大而 `goalMenuGap` **恒等于 8**（间隙与输入框高度无关）；自定义间隙生效；布局异常时抬升量夹到 0（负值会把浮窗推到触发器下方） | 纯函数，不依赖 DOM / IPC；反向验证：抬升量改回写死常数后本组用例红 |
 
 ## 用例设计说明
 

@@ -107,6 +107,16 @@ UI 据此渲染输入框工具区的「待发送 N」徽标与只读浮窗（无
 响应末尾会额外包含一条**未完成 assistant 快照**（流式清洗后全文）；轮次结束后不再返回该快照，
 不会与已落盘的终态消息重复。这保证流式中切换会话再切回时，后续增量有正确的追加基点（界面不截断）。
 
+**pi-goal 注入提示词折叠（2026-11-03）**：pi-goal 启动目标时会把一段约 3200 字的英文提示词
+作为**普通 user 消息**写入转录（其 `sendUserMessage(buildGoalPrompt(goal))`），那条 entry
+**没有 source / customType**，只能靠内容特征识别：以 `Goal mode is active.` 开头 **且** 含
+`<goal_objective>` 标签。识别命中后，历史返回的 `content` 被折叠为一行
+`目标已启动：<objective>`（抽不到 objective 时为 `目标已启动`）。
+
+> 为什么折叠而不删除：删除会让历史出现断层（用户不知道那一轮为何开始）；折叠保留可审计痕迹又不占屏。
+> 识别规则刻意收窄（两个条件缺一不可），避免误伤用户自己写的类似文本。
+> 实现与用例：`packages/forge-desktop/src/pi/goalPromptFilter.ts` + `test/pi/goalPromptFilter.test.ts`。
+
 ### conversation/getLastError
 
 **参数**：`{ sessionId }`
@@ -623,6 +633,63 @@ pi-goal 对 `ctx.ui` 有 13 处依赖（`menu.ts` 9 处 + `settings-ui.ts`），
 | cancelled | boolean | 是 | 用户显式取消 / 超时 |
 
 响应 data：`{ "delivered": true }`（false = 该会话无 lease 或请求已超时收敛，属正常降级不报错）。
+
+### goal/status（RPC 方法，2026-11-03）
+
+**说明**：读取当前目标（目标全文 + 精确计数），供输入框状态位与「编辑目标」对话框使用。
+
+数据源是 **pi-goal 写在会话转录里的 `goal-state` custom entry**（其持久真源），
+不是 `setStatus` 状态串 —— 状态串只够画一行徽标，没有目标全文与 token 预算。
+读取走磁盘转录，**不依赖运行时 lease**：会话切走 / 重启后打开旧会话同样读得出来，
+天然多窗格一致。
+
+请求参数：
+
+| 参数名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| sessionId | string | 是 | 会话 ID |
+
+响应 data：`{ "goal": GoalStatusSnapshot | null }`。`goal = null` 表示当前无目标（**正常结果不是错误**）。
+
+`GoalStatusSnapshot` 字段名与 pi-goal 的 `ActiveGoal` 一致（forge 只做展示投影，不重新解释语义）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| text | string | 目标全文（可达 4000 字） |
+| status | string | pi-goal 状态原文：active / paused / blocked / complete / usage_limited / budget_limited |
+| id | string | 目标标识；pi-goal 在 resume / edit 时会换新的 |
+| iteration | number | 每轮自增的显示计数 |
+| automaticModelTurns | number | 已用自动轮次 |
+| tokenBudget | number? | token 预算；缺省 = 不限 |
+| tokensUsed | number | 已用 token |
+| timeUsedSeconds | number | 已跑秒数 |
+| toolFreeRepeatCount | number | 连续无进展计数（熔断依据） |
+| waiting | `{reason, resumeAt?}`? | 等待外部事件时的原因与唤醒时间 |
+
+**读取失败语义**：转录不存在 / 为空 / 损坏 / 无 goal-state → `goal: null`，不抛错
+（这是只读取数，一个坏转录不该把 RPC 打挂）。参数错误 1001，会话不存在 1002。
+
+### goal/getSettings · goal/saveSettings（RPC 方法，2026-11-03）
+
+**说明**：读写 pi-goal 自己的设置文件 `<agentDir>/pi-goal.json`。pi-goal 没有暴露设置写入的
+命令 / RPC，这是唯一入口，因此 forge 严格按其规矩「读-改-写」并**保留未知键**。
+
+`goal/getSettings`：无请求参数。响应 `{ "settings": { "automaticTurns"?: number, "noProgressTurns"?: number } }`，
+**缺失字段 = 沿用 pi-goal 默认**（automaticTurns 25 轮 / noProgressTurns 3 轮）。
+
+`goal/saveSettings` 请求参数：
+
+| 参数名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| automaticTurns | number \| null | 否 | 正整数；**null = 删除该键**（回落 pi-goal 默认 25 轮，不等于「不限」） |
+| noProgressTurns | number \| null | 否 | 正整数；null = 删除该键 |
+
+响应 data：`{ "settings": {...} }`（落盘后的回读值）。
+
+**校验**：只接受正整数；0 / 负数 / 小数 → 1001 且**文件保持原样**（写坏会让 pi-goal 把整个
+设置文件判 invalid，用户的配置全部失效）。
+
+**必须提示用户**：pi-goal 只在会话启动 / 重载时读设置（其 `lifecycle.ts:69`），改动需新开会话生效。
 
 ### 桥接约定（forge-desktop 内部）
 

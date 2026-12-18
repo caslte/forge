@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, watch, onMounted, onUnmounted, getCurrentInstance } from 'vue';
 import type {
   SessionStatus,
   ThinkingLevel,
@@ -8,11 +8,13 @@ import type {
   ProjectPickerDescriptor,
   ModelOption,
 } from '../types';
+import type { GoalStatusSnapshot } from '@forge/core';
 import { call, subscribe, type PendingAttachment, type ConversationCompactResult, type SlashCommand, type GetSlashCommandsResult } from '../bridge';
 import {
   detectSlashContext,
   filterCommands,
   buildInsertion,
+  shouldOpenPanelInsteadOfInsert,
   formatCommandLabel,
   SOURCE_LABELS,
 } from '../utils/slashCommand';
@@ -28,10 +30,14 @@ import { useToast } from '../composables/useToast';
 import { openGitCommitDialog } from '../composables/useGitCommitDialog';
 import { useI18n } from '../i18n/index.ts';
 import { useCompactBanner, compactReductionPct } from '../composables/useCompactBanner';
-import { goalStatusOf } from '../composables/useGoalState';
+import { goalStatusOf, markGoalClearing, markGoalStarting } from '../composables/useGoalState';
+import { isGoalEntryBlocked } from '../utils/goalChip';
+import { goalUsageItems, runGoalClearSequence } from '../utils/goalPhase';
+import { parseGoalStatus } from '../utils/goalStatus';
+import { isSilentControlCommand } from '../utils/commandInput';
 import ImageLightbox from './ImageLightbox.vue';
 import BranchBadge from './BranchBadge.vue';
-import GoalBadge from './GoalBadge.vue';
+import GoalTools from './GoalTools.vue';
 
 /**
  * 指令输入框。
@@ -75,6 +81,12 @@ const emit = defineEmits<{
   /** 移除项目（仅删 forge 元数据，不删源文件/会话） */
   (e: 'remove-project', path: string): void;
 }>();
+
+/**
+ * 当前组件实例：Vue 的 emit() 返回 void，拿不到父级 @send 监听（ConversationView.onSend）
+ * 的 Promise；vnode.props.onSend 就是那个监听器，直接调用可拿到它的 Promise（P1-6）。
+ */
+const currentInstance = getCurrentInstance();
 
 const text = ref('');
 /** 待发附件（统一给路径）：只存路径与嗅探标记 */
@@ -526,12 +538,41 @@ function moveHighlight(dir: number): void {
   highlightIndex.value = (highlightIndex.value + dir + n) % n;
 }
 
-/** 选中命令：用原始命令串（/name + 空格）替换 [lineStart, caret) 区间，美化名不入输入框 */
+/**
+ * 选中命令：用原始命令串（/name + 空格）替换 [lineStart, caret) 区间，美化名不入输入框。
+ *
+ * **目标命令特例**（2026-11-03 用户反馈"设定不目标，不应该这样，对话框直接显示"）：
+ * 选中 `goal` 不再往输入框插 `/goal `，而是**直接弹目标对话框**。
+ *
+ * 为什么只对 goal 开特例、不改通用逻辑：`applyCommand` 是所有命令共用的插入函数
+ * （skill / prompt / 其它扩展命令全靠它），改通用行为会波及全部命令。而 goal 是
+ * 唯一"需要一个结构化输入框"的命令 —— 目标动辄多行、要显示当前全文与用量摘要，
+ * 塞进单行文本再让用户回车，既容易踩"回车=换行不发送"，也看不到上下文。
+ */
 function applyCommand(cmd: SlashCommand): void {
   const el = textareaRef.value;
   const caret = el ? el.selectionStart : text.value.length;
   const ctx = detectSlashContext(text.value, caret);
   const lineStart = ctx.active ? ctx.lineStart : 0;
+
+  // 目标命令：清掉刚敲的 `/goal…` 前缀并**进入目标模式**（2026-11-03 用户定稿：
+  // 目标是模式开关，不是弹框）。清前缀是为了不在输入框里留下半截 `/go`。
+  if (shouldOpenPanelInsteadOfInsert(cmd.name)) {
+    text.value = text.value.slice(0, lineStart) + text.value.slice(caret);
+    commandPanelOpen.value = false;
+    autoGrow();
+    if (isGoalEntryBlocked(goalStatusText.value)) {
+      // 已有目标在跑：不静默忽略，明确告诉用户去状态位操作
+      toastError(t('input.goal.alreadyRunning'));
+    } else {
+      goalMode.value = true;
+      goalModeIsEdit.value = false; // 斜杠入口同样清编辑残留（P1-4）
+      goalSnapshot.value = null;
+      nextTick(() => textareaRef.value?.focus());
+    }
+    return;
+  }
+
   const insertion = buildInsertion(cmd.name);
   text.value = text.value.slice(0, lineStart) + insertion + text.value.slice(caret);
   commandPanelOpen.value = false;
@@ -806,6 +847,169 @@ function onKeydown(ev: KeyboardEvent): void {
   }
 }
 
+// ===== 目标（goal 接入，2026-11-03）=====
+/**
+ * 目标操作浮窗里的动作：直接发斜杠命令（暂停 / 恢复 / 清除）。
+ *
+ * **清除要额外中止当前轮**（2026-11-03 真机实测）：
+ * pi-goal 的 `clearGoal` 只清目标状态（`clearActiveGoalState` 里**没有** `abortCurrentTurn`，
+ * 而暂停用的 `stopActiveGoal` 有），所以清除后模型这一轮仍会继续跑到自然结束 ——
+ * 用户点「清除」却看到助手还在输出，体感就是"清除没生效"。
+ *
+ * pi-goal 的 README 也写明「只负责状态，不负责任务调度…不取消活跃轮次」，
+ * 所以中止当前轮是**宿主的职责**：这里补一次 `conversation/cancelStream`。
+ * 只对 clear 补，pause 由 pi-goal 自己 abort，重复调用没必要（也避免打断别的轮次）。
+ */
+async function sendGoalCommand(command: string): Promise<void> {
+  if (command === '/goal clear') {
+    // 先落清除抑制：cancelStream 未落定/失败或旧状态事件迟到时，状态位不得复活（AC-CV-061）
+    markGoalClearing(props.sessionId);
+    // P1-6：Vue 的 emit('send') 返回 void，await nextTick() 只等 DOM flush、等不到
+    // conversation/sendMessage 完成 → clear 的 cancelStream 会抢在落盘前跑。
+    // 这里改走父级 onSend 监听器（见 dispatchSendAwaitable）拿到它的 Promise，
+    // 等 /goal clear 的 sendMessage 真正落定后再 cancelStream。
+    await runGoalClearSequence(
+      () => dispatchSendAwaitable(command),
+      async () => {
+        try {
+          await call('conversation/cancelStream', { sessionId: props.sessionId });
+        } catch (e) {
+          // 当前没有在跑的轮次（cancelStream 幂等，但接口可能返回非 0）——
+          // 这不是错误，静默即可，不能让"清除"因为中止失败而报红。
+          console.warn('[goal] 清除后中止当前轮失败（通常是无活跃轮次）', e);
+        }
+      },
+    );
+    return;
+  }
+  emit('send', command);
+}
+
+/**
+ * 调父级 @send 监听器并拿回它的 Promise（P1-6）。
+ *
+ * emit() 是同步 void，拿不到 ConversationView.onSend 的 async 返回值；
+ * 模板 `@send="onSend"` 编译后就在 vnode.props.onSend 上，直接调用即可拿到
+ * 整条发送链（含 conversation/sendMessage）的 Promise。
+ */
+function dispatchSendAwaitable(text: string): void | Promise<unknown> {
+  const handler = currentInstance?.vnode.props?.onSend as unknown;
+  if (typeof handler === 'function') return (handler as (t: string) => void | Promise<unknown>)(text);
+  emit('send', text);
+  return undefined;
+}
+
+// ===== 目标模式（goal 接入，2026-11-03 第二轮）=====
+/**
+ * 是否处于「目标模式」（GPT 式模式开关，用户 2026-11-03 截图定稿）。
+ *
+ * 语义：开启后输入框里的内容**直接就是目标**，发送时自动包成 `/goal <目标>`；
+ * placeholder 同步切成目标提示，用户不需要记命令、也不弹任何对话框。
+ *
+ * 为什么是模式而不是弹框：用户在别处（弹框）写一遍目标，输入框的指引就白费了；
+ * 而且目标本质上就是"这一轮要对 AI 说什么"，天然属于输入框。
+ */
+const goalMode = ref(false);
+
+/** 本次目标模式承载的是「编辑已有目标」还是「新建目标」（决定发 /goal edit 还是 /goal） */
+const goalModeIsEdit = ref(false);
+
+/** 编辑目标时 goal/status 取回的快照：供用量摘要展示；离开目标模式即清（P1-5） */
+const goalSnapshot = ref<GoalStatusSnapshot | null>(null);
+
+/** 用量摘要（AC-CV-062）：轮次/token/时长/熔断计数，字段全部来自 pi-goal 快照 */
+const goalUsage = computed(() =>
+  goalMode.value ? goalUsageItems(goalSnapshot.value, parseGoalStatus(goalStatusText.value)?.turnLabel ?? null) : [],
+);
+
+/** 输入框占位：目标模式优先（用户看到的是"这里写目标"） */
+const placeholderText = computed<string>(() => {
+  if (isStreaming.value) return t('input.placeholder.streaming', { frame: spinnerFrame.value });
+  if (compacting.value || autoCompacting.value) return t('input.placeholder.compacting');
+  if (goalMode.value) return t('input.goal.placeholder');
+  return t('input.placeholder.default');
+});
+
+/**
+ * 进入目标模式（浮窗里选中「目标」）。
+ *
+ * 不弹任何对话框：标记出现 + placeholder 切换，用户**在输入框里直接写目标**，
+ * Enter 发送时自动包成 `/goal <目标>`。
+ */
+function enableGoalMode(): void {
+  // 已有目标在跑：不静默忽略，明确告诉用户去标记上操作
+  if (isGoalEntryBlocked(goalStatusText.value)) {
+    toastError(t('input.goal.alreadyRunning'));
+    return;
+  }
+  goalMode.value = true;
+  goalModeIsEdit.value = false; // 新建入口不能继承上一次编辑态的残留（P1-4）
+  goalSnapshot.value = null;
+  nextTick(() => textareaRef.value?.focus());
+}
+
+/** 点标记的 × 退出目标模式（此时还没有目标在跑，不产生任何会话动作） */
+function cancelGoalMode(): void {
+  goalMode.value = false;
+  goalModeIsEdit.value = false; // 退出编辑态必须一起复位（P1-4）
+  goalSnapshot.value = null;
+}
+
+/**
+ * 目标快照（编辑场景预留）：`goal/status` 读 pi-goal 写在会话转录里的 goal-state。
+ * 目前主链路（新建目标）不需要它；保留给「编辑目标」这类需要回填全文的动作。
+ */
+async function loadGoalSnapshot(): Promise<GoalStatusSnapshot | null> {
+  try {
+    const res = await call<{ goal: GoalStatusSnapshot | null }>('goal/status', {
+      sessionId: props.sessionId,
+    });
+    return res.goal ?? null;
+  } catch (e) {
+    console.warn('[goal] 读取目标失败', e);
+    return null;
+  }
+}
+
+/**
+ * 编辑目标：把当前目标全文回填进输入框并进入目标模式，由用户改完按 Enter 发送。
+ *
+ * 为什么不直接发 `/goal edit`：pi-goal 的 edit 命令**必须自带目标全文**
+ * （`Usage: /goal edit <goal_to_complete>`），它不会从已有状态里回填。
+ * 直接发裸命令只会得到一行 Usage 提示 —— 这就是用户截图里的那个故障。
+ *
+ * 也不走弹框：用户在输入框里改目标，和其他消息一致；Enter 直接提交
+ * （发送时会被包成 `/goal edit <全文>`）。
+ */
+async function editGoal(): Promise<void> {
+  const goal = await loadGoalSnapshot();
+  if (goal === null) {
+    toastError(t('input.goal.editUnavailable'));
+    return;
+  }
+  text.value = goal.text;
+  goalSnapshot.value = goal; // 用量摘要的数据源（P1-5）
+  goalMode.value = true;
+  // 标记「这次的目标模式承载的是一次 edit」，发送时用 /goal edit 而不是 /goal
+  goalModeIsEdit.value = true;
+  nextTick(() => {
+    const el = textareaRef.value;
+    if (el === null) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    autoGrow();
+  });
+}
+
+/**
+ * `/goal <正文>` 才是「启动新目标」：裸 /goal、控制子命令（pause/resume/clear/status/stop）
+ * 与 /goal edit 都不算 —— 前两类不能解除清除抑制，edit 改的是已有目标而不是新目标。
+ */
+function isNewGoalText(input: string): boolean {
+  const trimmed = input.trim();
+  return trimmed.startsWith('/goal ') && !isSilentControlCommand(trimmed);
+}
+
 function onSend(): void {
   if (!canSend.value) return;
   const trimmed = text.value.trim();
@@ -831,7 +1035,26 @@ function onSend(): void {
   nextTick(autoGrow);
   // 附件行追加在正文后（换行分隔），@ 前缀是附件协议标记：@开头=附件，
   // 手敲裸路径=正文，展示层零歧义；模型据此自行 read，纯附件消息就是纯附件行
-  emit('send', paths.length > 0 ? `${trimmed}\n${paths.map((p) => `@${p}`).join('\n')}` : trimmed);
+  const payload = paths.length > 0 ? `${trimmed}\n${paths.map((p) => `@${p}`).join('\n')}` : trimmed;
+
+  // 目标模式：把这段文本包成 `/goal <目标>` 交给 pi-goal（它自己启动目标并续跑）。
+  // 编辑场景用 `/goal edit <目标>` —— 裸 `/goal edit` 不带全文会被 pi-goal 拒（Usage）。
+  // 附件行不参与目标文本 —— 附件是 @路径 协议标记，不是目标内容的一部分。
+  if (goalMode.value) {
+    const isEdit = goalModeIsEdit.value;
+    goalMode.value = false;
+    goalModeIsEdit.value = false;
+    goalSnapshot.value = null;
+    // 新建目标：解除上一轮 clear 的抑制（AC-CV-061；编辑不是新目标，不解）
+    if (!isEdit) markGoalStarting(props.sessionId);
+    emit('send', isEdit ? `/goal edit ${trimmed}` : `/goal ${trimmed}`);
+    return;
+  }
+
+  // 普通输入里手敲的 /goal 命令同样要走状态守卫：清除抑制 / 新目标解除抑制。
+  if (isNewGoalText(trimmed)) markGoalStarting(props.sessionId);
+  else if (trimmed === '/goal clear') markGoalClearing(props.sessionId);
+  emit('send', payload);
 }
 
 // ===== CV-S09 队列编辑：删除 / 「↵立即」（打断当前轮并直发该条） =====
@@ -1458,6 +1681,12 @@ watch(
     attachments.value = d.attachments;
     pendingDraft = '';
     historyCursor.value = -1;
+    // 目标模式是**会话内**的临时输入状态，不跨会话存续（2026-11-03）。
+    // 不复位的话：在 A 会话开了目标模式没提交，切到 B 会话后 placeholder
+    // 还提示「描述你的目标…」，用户一按回车就把普通消息发成了 /goal。
+    goalMode.value = false;
+    goalModeIsEdit.value = false;
+    goalSnapshot.value = null;
     if (changed) {
       // 切到新会话：textarea 自然回落（autoGrow 已处理）+ 手动拖高过的 compose-box 也回到自然高度，
       // 否则下次打开会按上次拖的高度撑开。border / 抬升投影（v6.4 的 --elev-*）不用清：
@@ -1569,11 +1798,7 @@ watch(
       ref="textareaRef"
       v-model="text"
       class="compose-input"
-      :placeholder="isStreaming
-        ? t('input.placeholder.streaming', { frame: spinnerFrame })
-        : compacting || autoCompacting
-          ? t('input.placeholder.compacting')
-          : t('input.placeholder.default')"
+      :placeholder="placeholderText"
       :disabled="inputLocked"
       :rows="3"
       spellcheck="false"
@@ -1585,6 +1810,11 @@ watch(
       @focus="focused = true"
       @blur="onBlur"
     ></textarea>
+
+    <!-- 用量摘要（AC-CV-062 / P1-5）：目标模式里展示 pi-goal 快照的 轮次/token/时长/熔断 -->
+    <div v-if="goalMode && goalUsage.length > 0" class="goal-usage" aria-label="目标用量">
+      <span v-for="item in goalUsage" :key="item.key" class="goal-usage-item">{{ item.label }} {{ item.value }}</span>
+    </div>
 
     <!-- 斜杠命令浮窗（CV-S08，AC-CV-026~030/032/033）：向上弹出、行首 / 触发，命令=原始串替换 -->
     <div
@@ -1648,19 +1878,19 @@ watch(
 
     <div class="compose-bar">
       <div class="compose-links">
-        <!-- 附件 -->
-        <button
-          class="meta-link"
-          :disabled="inputLocked"
-          :data-tooltip="t('input.attach.tooltip')"
-          :aria-label="t('input.attach.label')"
-          @click="pickAttachments"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-          </svg>
-          <span>{{ t('input.attach.label') }}</span>
-        </button>
+        <!-- 「+」浮窗（附件 / 目标）+ 可取消的目标标记（goal 接入，2026-11-03 第三版）。
+             形态按用户给的 GPT 截图：Goal 是浮窗里的一项，选中后工具行出现
+             `[⊗ 目标]` 标记，× 可取消；目标跑起来后同一标记显示轮次。 -->
+        <GoalTools
+          :status-text="goalStatusText"
+          :busy="isStreaming"
+          :goal-mode="goalMode"
+          @pick-attachment="pickAttachments"
+          @enable-goal-mode="enableGoalMode"
+          @cancel-goal-mode="cancelGoalMode"
+          @edit-goal="editGoal"
+          @command="sendGoalCommand"
+        />
 
         <!-- 模型：点击字样弹浮窗切换。触发器与选项只显示别名——这一行很窄，
              「别名 · 模型 ID」会把触发器撑到 190px 以上（原型实测），别名足以指认配置 -->
@@ -1914,11 +2144,8 @@ watch(
         :session-id="sessionId"
         @git-repo="gitIsRepo = $event"
       />
-      <!-- goal 接入（pi-goal）：目标状态徽标。与分支徽标同排同形态（pill）。
-           无目标时组件内部不渲染，故这里无条件挂载。
-           徽标内容来自 pi-goal 的 setStatus 状态行（徽标主数据源），此前被
-           pi 的 noOpUIContext 空实现吞掉 ⇒ 用户看不到目标是否在跑、烧了多少轮。 -->
-      <GoalBadge :status-text="goalStatusText" />
+      <!-- goal 接入：目标状态位由 compose-bar 里的 GoalTools 承载（2026-11-03 移到工具行，
+           与「+」圆钮同一组件），状态行不再重复挂载。 -->
       <!-- 提交或推送入口（GC-S11）：与分支徽标同排，busy 禁用同款灰置；hero 空态隐藏 -->
       <button
         v-if="gitProjectPath && gitIsRepo && commitEntry !== false"
@@ -2234,6 +2461,21 @@ watch(
 .compose-input:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* 用量摘要（AC-CV-062）：目标模式里一行只读摘要，与输入框同语言 */
+.goal-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 2px 4px 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+.goal-usage-item {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .compose-input:focus {

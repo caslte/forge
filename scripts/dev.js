@@ -196,6 +196,38 @@ async function ensureDevPortFree() {
   process.exit(1);
 }
 
+/**
+ * 构造 electron 子进程的环境变量。
+ *
+ * **必须摘掉 `ELECTRON_RUN_AS_NODE`**（2026-11-03 实测踩到）。
+ *
+ * 该变量会让 electron 二进制**以纯 node 模式**启动：此时 `require('electron')`
+ * 返回的是一个路径字符串而不是 API 对象，于是主进程里
+ * `import { BrowserWindow } from 'electron'` 直接抛
+ *
+ *     SyntaxError: The requested module 'electron' does not provide an export named 'BrowserWindow'
+ *
+ * 崩溃栈里出现的 `Node.js v24.14.1` 就是破案关键 —— 那是 node 的版本，而 electron
+ * 实际是 v40.9.3。同一个 `dev.js`，带变量跑报 v24（node），摘掉报 v40（electron）。
+ *
+ * 变量从哪来：**父进程继承**，不是 forge 写的（User/Machine 级都没设）。典型来源是
+ * 从 Electron 应用（如 DSH 这类宿主 IDE）内开的终端 —— 宿主给 CLI 子进程设该变量
+ * 以便 `spawn('node', …)` 走 node，代价是同一 shell 里所有 electron 也被改写语义。
+ * 用户在独立 cmd 里跑 dev 不会遇到，从宿主内建终端跑就必崩。
+ *
+ * 派生（不用 delete）：不能直接 `delete process.env.X` —— 那会污染 dev.js 自己
+ * 进程的后续行为，也让测试无法断言原始环境。返回新对象，只影响这一个子进程。
+ */
+export function buildElectronEnv(devUrl, baseEnv = process.env) {
+  const env = { ...baseEnv };
+  delete env.ELECTRON_RUN_AS_NODE;
+  return {
+    ...env,
+    FORGE_DEV_SERVER_URL: devUrl,
+    FORGE_DEV_SERVER_ORIGIN: devUrl,
+  };
+}
+
 async function main() {
   // 端口预检放在构建之前：占用了就没必要让用户等 90 秒构建再失败
   await ensureDevPortFree();
@@ -246,11 +278,7 @@ async function main() {
   console.log(`[dev] ${DEV_BUILD_WORKSPACES.length + 2}/${DEV_BUILD_WORKSPACES.length + 2} 启动 electron（加载`, DEV_URL, '）');
   const electron = spawn('node', [electronCli, mainPath], {
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      FORGE_DEV_SERVER_URL: DEV_URL,
-      FORGE_DEV_SERVER_ORIGIN: DEV_URL,
-    },
+    env: buildElectronEnv(DEV_URL),
   });
   electron.on('close', (code) => {
     vite.kill();

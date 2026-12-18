@@ -134,6 +134,8 @@ export class ConversationApi {
       'askUserQuestion/reply': (params) => this.replyAskUserQuestion(params),
       // goal 接入：pi-goal 确认/输入弹窗的回填，同理必须是方法调用。
       'goal/uiReply': (params) => this.replyGoalUi(params),
+      // goal 接入（2026-11-03）：读当前目标（目标全文 + 精确计数），供状态位与编辑对话框
+      'goal/status': (params) => this.getGoalStatus(params),
     };
   }
 
@@ -350,6 +352,18 @@ export class ConversationApi {
       value: value as string | boolean | null,
     };
     return this.call('goal/uiReply', () => this.service.replyGoalUi(request));
+  }
+
+  /**
+   * goal/status：读取当前目标（goal 接入，2026-11-03）。
+   *
+   * 数据源是 pi-goal 写在会话转录里的 `goal-state`（含目标全文与精确计数）。
+   * 返回 `{ goal: null }` 表示无目标 —— 这是**正常结果不是错误**：
+   * 绝大多数会话本来就没有目标，报错会让 UI 把常态当异常处理。
+   */
+  private getGoalStatus(params: unknown): Promise<RpcResult> {
+    const sessionId = isRecord(params) ? params.sessionId : undefined;
+    return this.call('goal/status', () => this.service.getGoalStatus({ sessionId }));
   }
 
   /**

@@ -70,6 +70,20 @@ export function buildInsertion(commandName: string): string {
 }
 
 /**
+ * 选中命令后是否走「弹面板」而非「插入命令文本」（2026-11-03）。
+ *
+ * 目前只有 `goal` 一个：目标动辄多行，且对话框要显示当前全文与用量摘要 ——
+ * 塞进单行输入框再让用户回车，既容易踩「回车=换行不发送」，用户也看不到上下文。
+ *
+ * 抽成纯函数是为了可单测：这条特例挂在所有命令共用的 `applyCommand` 上，
+ * 判断写错会把别的命令也拖去弹面板（或反过来，goal 仍被插成 `/goal `）。
+ * 判据大小写不敏感 —— 扩展上报的命令名大小写不受 forge 控制。
+ */
+export function shouldOpenPanelInsteadOfInsert(commandName: string): boolean {
+  return typeof commandName === 'string' && commandName.trim().toLowerCase() === 'goal';
+}
+
+/**
  * 按过滤串模糊匹配命令（AC-CV-028，用户裁定 2026-09-03：由前缀匹配放宽为包含
  * 匹配——只记得命令名中间文字或描述关键词时也能命中）：匹配键为原始 name
  * （含 `skill:` 前缀）或描述，大小写不敏感；空串返回全量副本；无匹配返回空
