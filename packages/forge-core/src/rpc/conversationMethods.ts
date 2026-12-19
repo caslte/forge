@@ -136,6 +136,8 @@ export class ConversationApi {
       'goal/uiReply': (params) => this.replyGoalUi(params),
       // goal 接入（2026-11-03）：读当前目标（目标全文 + 精确计数），供状态位与编辑对话框
       'goal/status': (params) => this.getGoalStatus(params),
+      // CV-S15（2026-12-18）：读当前会话步骤快照（rpiv-todo 转录 last-write-wins）
+      'conversation/getTodoSnapshot': (params) => this.getTodoSnapshot(params),
     };
   }
 
@@ -364,6 +366,16 @@ export class ConversationApi {
   private getGoalStatus(params: unknown): Promise<RpcResult> {
     const sessionId = isRecord(params) ? params.sessionId : undefined;
     return this.call('goal/status', () => this.service.getGoalStatus({ sessionId }));
+  }
+
+  /**
+   * conversation/getTodoSnapshot：读取当前会话步骤快照（CV-S15）。
+   * 数据源是 rpiv-todo 写在会话转录里的 `rpiv-todo-state`（last-write-wins）。
+   * 返回 `{ snapshot: null }` 表示无步骤 —— 正常结果，不是错误。
+   */
+  private getTodoSnapshot(params: unknown): Promise<RpcResult> {
+    const sessionId = isRecord(params) ? params.sessionId : undefined;
+    return this.call('conversation/getTodoSnapshot', () => this.service.getTodoSnapshot({ sessionId }));
   }
 
   /**

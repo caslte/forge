@@ -142,6 +142,14 @@ export function parseGoalStatus(text: string | null | undefined): GoalBadgeView 
       limit = Number.parseInt(limitOnly[2]!, 10);
     }
   }
+  // pi-goal 0.58.3：`paused auto 25/25` 把轮次直接写在 head 里（没有 automatic 段）
+  if (used === null) {
+    const pausedAuto = /^paused\s+auto\s+(\d+)\s*\/\s*(\d+)$/i.exec(head);
+    if (pausedAuto !== null) {
+      used = Number.parseInt(pausedAuto[1]!, 10);
+      limit = Number.parseInt(pausedAuto[2]!, 10);
+    }
+  }
 
   // pi-goal 的 Unlimited 形态是裸的 `automatic Unlimited`，**不带已用轮数**
   // （runtime.ts:1398：只有有限上限才拼 `${used}/${limit}`）。故此时 turnLabel
@@ -224,6 +232,40 @@ export function parseGoalStatus(text: string | null | undefined): GoalBadgeView 
       turnLabel,
       // `budget 100k/100k` → `100k/100k`
       budgetLabel: head.slice('budget'.length).trim() || null,
+      waitingReason: null,
+      raw,
+    };
+  }
+
+  // ===== pi-goal 0.58.3 的预算形态（runtime.ts:1526-1548，QA 实测）=====
+  // `token limit`：预算恰好耗尽（或已 budget_limited 且无超出额）
+  if (head === 'token limit') {
+    return {
+      label: '预算用尽',
+      state: 'budget',
+      usedTurns: used,
+      limitTurns: limit,
+      unlimited,
+      turnLabel,
+      budgetLabel: null,
+      waitingReason: null,
+      raw,
+    };
+  }
+
+  // `82k tok left`（有预算且仍有剩余）/ `20k tok over`（已超出预算）
+  const tokMatch = /^(\d+(?:\.\d+)?[km]?)\s+tok\s+(left|over)$/i.exec(head);
+  if (tokMatch !== null) {
+    const amount = tokMatch[1]!;
+    const left = tokMatch[2]!.toLowerCase() === 'left';
+    return {
+      label: left ? '进行中' : '预算用尽',
+      state: left ? 'active' : 'budget',
+      usedTurns: used,
+      limitTurns: limit,
+      unlimited,
+      turnLabel,
+      budgetLabel: left ? `剩余 ${amount}` : `超出 ${amount}`,
       waitingReason: null,
       raw,
     };

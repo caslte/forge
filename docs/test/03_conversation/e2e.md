@@ -2,7 +2,7 @@
 
 > 模块：03 对话与消息
 > 来源：`coverage-matrix.md` + PRD 03
-> 状态：已确认（含扩展 CV-S06 E-CV-007~011、扩展 CV-S08 E-CV-014~018、扩展 CV-S11 E-CV-020~025、扩展 CV-S12 E-CV-026~028）
+> 状态：已确认（含扩展 CV-S06 E-CV-007~011、扩展 CV-S08 E-CV-014~018、扩展 CV-S11 E-CV-020~025、扩展 CV-S12 E-CV-026~028、CV-S14 GOAL-E2E/GEOM-E2E/SETTINGS-E2E、CV-S15 TRACK-E2E-001~007）
 > 触发：流式 mock 事件序列/时序、XSS fixtures、断流/取消时序复杂，按 contract §D 客观触发展开。
 
 ---
@@ -442,26 +442,26 @@
 
 ---
 
-## 目标浮窗几何（GEOM-E2E-001~007 · v6.36 goal 可见面）
+## 目标浮窗 / 抽屉几何（GEOM-E2E-001~007 · v6.36 goal 可见面，CV-S15 起口径更新）
 
-> **契约**：目标状态位浮窗（`.status-menu`）与「+」浮窗（`.add-menu`）的垂直落位
-> **相对输入框卡片**（`.compose-box`），不写死像素。
-> 触发器（目标标记 / 「+」圆钮）钉在输入框**底边**，输入框高度一变
-> （用户拖 `.cb-resize`、正文自动增高），「触发器底边 → 卡片上沿」这段距离跟着变，
-> 写死的偏移必然漂 —— 浮窗压进输入区、盖住正文（2026-11-03 第一轮就被用户否掉的错）。
+> **CV-S15 实现后**：状态位不再弹小型操作浮窗，改为打开右侧抽屉（`.tracker`）。
+> 因此本组用例拆分：**GEOM-E2E-001~004/006** 断言**抽屉**几何不变量（归 AC-CV-068 / CV-S15）；
+> **GEOM-E2E-005/007** 仍断言「+」浮窗（`.add-menu`）几何（归 AC-CV-065/066 / CV-S14）。
+> 「+」浮窗的垂直落位仍**相对输入框卡片**（`.compose-box`）、不写死像素：触发器钉在输入框底边，
+> 输入框变高时写死的偏移必然漂（2026-11-03 第一轮被否掉的错）。
 
-- **关联 AC**：CV-S14 目标可见面（AC-CV-065/066/067） | **优先级**：P1 | **自动化等级**：mock-backend
-- **实现**：`packages/forge-ui/src/utils/goalMenuGeometry.ts`（纯函数）+ `GoalTools.vue`（打开时实测 + `ResizeObserver` 重量；CSS 写死值降级为兜底）
-- **用例**：`packages/forge-ui/e2e/goalFloatingMenuGeometry.spec.ts`
+- **关联 AC**：CV-S15 目标跟踪（AC-CV-068，抽屉 001~004/006）+ CV-S14 目标可见面（AC-CV-065/066，005/007） | **优先级**：P1 | **自动化等级**：mock-backend
+- **实现**：`GoalTrackerPanel.vue`（抽屉布局不变量）；`packages/forge-ui/src/utils/goalMenuGeometry.ts`（「+」浮窗纯函数）+ `GoalTools.vue`（打开时实测 + `ResizeObserver`；CSS 写死值降级为兜底）
+- **用例**：`packages/forge-ui/e2e/goalFloatingMenuGeometry.spec.ts`（7 条，实测 14 passed / 重复 2 轮）
 
 | 用例 | 场景 | 断言 |
 | --- | --- | --- |
-| GEOM-E2E-001 | 静息态 | 浮窗底边贴在卡片上沿**外侧**（间隙 0~24px）；与输入区（textarea）矩形**零相交**；左沿与触发器左沿对齐（≤2px）；浮窗在触发器上方；完整落在视口内 |
-| GEOM-E2E-002 | 深色主题 | 同 GEOM-E2E-001（几何与主题无关，但深色是默认主题之一，要钉一条） |
-| GEOM-E2E-003 | 用户拖高输入框（`.cb-resize` 上拖 120px） | 卡片确实变高（否则用例无意义）；浮窗跟着卡片上沿上移；**间隙不漂移**（前后差 ≤2px）；其余不变量仍成立 |
-| GEOM-E2E-004 | 浮窗开着时正文自动增高（autoGrow） | 卡片被撑高；浮窗**实时**上移（`ResizeObserver`）；间隙不漂移；不压正文 |
-| GEOM-E2E-005 | 「+」浮窗（附件 / 目标） | 同样贴卡片外侧 / 不压输入区 / 对齐 + 钮 / 不出视口；两项都在 |
-| GEOM-E2E-006 | 矮窗口（视口高 420px） | 浮窗完整落在视口内（不顶出上沿 / 不出左右）；位置契约不因视口变矮而破 |
+| GEOM-E2E-001 | 静息态（抽屉） | 抽屉不压输入区（与 compose 卡片矩形不相交）；完整落在视口内；无横向溢出 |
+| GEOM-E2E-002 | 深色主题（抽屉） | 同 GEOM-E2E-001（几何与主题无关，但深色是默认主题之一，要钉一条） |
+| GEOM-E2E-003 | 用户拖高输入框（`.cb-resize` 上拖） | 卡片确实变高（否则用例无意义）；抽屉仍不压输入区 |
+| GEOM-E2E-004 | 抽屉开着时正文自动增高（autoGrow） | 卡片被撑高；抽屉仍不压正文 |
+| GEOM-E2E-005 | 「+」浮窗（附件 / 目标） | 贴卡片外侧 / 不压输入区 / 对齐 + 钮 / 不出视口；两项都在 |
+| GEOM-E2E-006 | 矮窗口（视口高 420px） | 抽屉完整落在视口内（不顶出上沿 / 不出左右）；位置契约不因视口变矮而破 |
 | GEOM-E2E-007 | 「+」浮窗 + 输入框拖高 | 卡片被拖高；「+」浮窗间隙**不漂移**（前后差 ≤2px）；其余不变量仍成立（补 GEOM-E2E-005 的盲区：写死像素实现在静息高度下恰好是对的） |
 
 - **为什么必须自动化**：浮窗落位是用户拿截图**逐轮盯出来的**（前三轮分别被否：盖住正文 / 飘太高 / 硬编码像素只在静息高度成立）。
@@ -470,11 +470,11 @@
 - **测参照盒的取法**：参照盒取**触发器所在的那张卡片**（`trigger.closest('.compose-box')`），
   不能用 `document.querySelector('.compose-box')` —— 多窗格并排时页面里有多个输入框卡片，
   取全局第一个会量到别的窗格，几何断言就成了假账。
-- **反向验证（改动前必红）**：把落位改回写死像素（去掉 inline style，回落 `calc(100% + 105px)`）后，
+- **反向验证（历史，v6.36 浮窗版）**：把落位改回写死像素（去掉 inline style，回落 `calc(100% + 105px)`）后，
   **7 条里 6 条红** —— 静息态间隙 **−0.2px**（浮窗下沿已压进卡片上沿）、拖高后 **−120px**、
   开着自动增高后 **−157px**、矮窗口浮窗顶出视口、「+」浮窗拖高后间隙漂移；
   只有 GEOM-E2E-005 仍绿（静息高度下「+」浮窗本来就没漂）—— 正因如此补了 GEOM-E2E-007 堵这个盲区。
-  这条"改动前必红"是本组用例存在的意义。
+  这条"改动前必红"是本组用例存在的意义。**CV-S15 起 001~004/006 改为抽屉不变量**，上述反向验证只适用于当时的浮窗实现（GEOM-E2E-005/007 仍适用）。
 
 ---
 
@@ -507,18 +507,20 @@
 ### GOAL-E2E-003 状态位出现与清除（AC-CV-058，P0）
 
 - **前置 / 数据**：mock `goal/statusChanged` 事件通道。
-- **操作**：依次发 active 带轮次 `active 3m · automatic 12/25`、paused、blocked、waiting、complete 状态串 → 观察状态位 → 发清除。
-- **断言**：状态位出现；active 显示 `12/25`、其它显示状态词；waiting 显示等待原因；complete 后点清除状态位消失。
+- **操作**：依次发 active 带轮次 `active 3m · automatic 12/25`（0.58.3 前的旧格式，仍兼容）、paused、blocked、waiting、complete 状态串 → 观察状态位 → 发清除。
+- **断言**：状态位出现；所有相位显示状态词（active 显示「进行中」），界面任何位置不出现 `12/25` / `∞` 等轮次计数；active 状态位悬停 title 不含 `automatic` 与轮次；waiting 状态位悬停 title 仍显示等待原因；浮窗标题为「进行中」不带「自动 x/y」；complete 后点清除状态位消失。0.58.3 新格式（`82k tok left`→进行中+剩余、`20k tok over`→预算用尽+超出、`token limit`→预算用尽、`usage limit`→额度用尽）由 `goalStatus.test.ts` 表驱动覆盖。
 - **负向**：无状态/未激活会话不渲染；迟到的旧状态串不覆盖新状态（取最后一条）；多会话并排时 A 的状态不出现在 B。
 - **证据 / 可自动化**：mock-backend，DOM + 事件通道，可自动化。
 
-### GOAL-E2E-004 操作浮窗（AC-CV-059，P0）
+### GOAL-E2E-004 抽屉底部操作区（AC-CV-059，P0）
+
+> CV-S15 起：点状态位打开右侧抽屉，原操作浮窗的动作移到抽屉底部；命令语义与相位规则不变。
 
 - **前置 / 数据**：状态位已出现。
-- **操作**：分别在 active、paused、blocked、waiting、complete 相位点状态位 → 观察菜单项。
+- **操作**：分别在 active、paused、blocked、waiting、complete 相位点状态位开抽屉 → 观察底部操作项。
 - **断言**：active=编辑目标/暂停/清除；paused/blocked/needs-user=编辑目标/恢复/清除；complete/unknown=仅清除。
-- **负向**：waiting 必须有恢复入口（不得落 only-clear，P1-2 回归锁）；同一相位不同时出现暂停与恢复；菜单点外部关闭。
-- **证据 / 可自动化**：mock-backend，DOM 菜单项文本断言，可自动化。
+- **负向**：waiting 必须有恢复入口（不得落 only-clear，P1-2 回归锁）；同一相位不同时出现暂停与恢复；点遮罩关闭抽屉。
+- **证据 / 可自动化**：mock-backend，DOM 操作项文本断言，可自动化（`goalVisibleSurface.spec.ts` GOAL-E2E-004 已改为抽屉底部操作区）。
 
 ### GOAL-E2E-005 编辑目标（AC-CV-060，P1）
 
@@ -546,11 +548,11 @@
 
 ### GOAL-E2E-008 终局 details 卡片（AC-CV-064，P0）
 
-- **前置 / 数据**：mock `tool.completed` 的 `result.details`：`goal_complete={goal,goal_id,summary}`、`goal_blocked={...,reason,evidence,repeated_turns}`、`goal_wait={...,reason,resume_at}`。
+- **前置 / 数据**：mock `tool.completed` 的 `result.details`：`goal_complete={goal,goal_id,summary}`、`goal_blocked={...,reason,evidence,repeated_turns}`、`goal_wait={...,reason,resume_at}`；三个工具的摘要分别带 `Goal complete:` / `Goal blocked:` / `Goal waiting:` 英文前缀（`emitTool` 可选 `summary` 参数走 `result.text`）。
 - **操作**：依次发三类终局事件 → 观察消息流工具卡片。
-- **断言**：卡片标题为「目标完成/目标受阻/等待外部事件」；证据行按 goalToolDetails 齐全（完成说明 / 受阻原因+证据+连续轮次 / 等待原因+唤醒时间）。
-- **负向**：details 缺字段时省略该行不崩、不渲染空行；非 goal 工具 details 不被本模块消费。
-- **证据 / 可自动化**：mock-backend，DOM 行断言，可自动化；details 透传链路见 A-CV-020。
+- **断言**：卡片标题为「目标完成/目标受阻/等待外部事件」；证据行按 goalToolDetails 齐全（完成说明 / 受阻原因+证据+连续轮次 / 等待原因+唤醒时间）；**三个终局工具的行摘要与展开正文都不出现对应英文前缀**（`not.toContainText('Goal complete:' / 'Goal blocked:' / 'Goal waiting:')`），中文摘要仍在。
+- **负向**：details 缺字段时省略该行不崩、不渲染空行；非 goal 工具 details 不被本模块消费、摘要不处理。
+- **证据 / 可自动化**：mock-backend，DOM 行断言，可自动化；details 透传链路见 A-CV-020；英文前缀剥离的 RED 证据见 `_pm/forge/goal-completion-zh-evidence/red-e2e-008.txt`（改前卡片段落同时出现两处 `Goal complete:`），GREEN 见同目录 `green-e2e-008.txt`。中文模板配置文件写入为 desktop 单测（U-CV-039），非本 e2e 范围。
 
 ### SETTINGS-E2E-001 目标设置卡（AC-CV-063，P0）
 
@@ -559,6 +561,93 @@
 - **断言**：留空不写 `automaticTurns` 键（默认 25）、填值写入、noProgressTurns 默认 3、有「新开会话生效」提示、成功 toast。
 - **负向**：数字框（v-model number）保存不抛 `text.trim is not a function`（P1-6 回归锁）；非法值被拒且不落盘；只改一个字段不删另一字段（P1-3 回归锁）；mock-bridge 三方法齐全（P1-10）。
 - **证据 / 可自动化**：mock-backend，RPC spy + DOM 断言，可自动化。
+
+---
+
+## CV-S15 目标跟踪面板（步骤级 · 右侧抽屉）
+
+> 用例 ID 前缀 `TRACK-E2E-`，关联 AC-CV-068~076（PRD 03 CV-S15）。方向 B（步骤级）+ 右侧抽屉为用户已定。
+> 步骤真源是 rpiv-todo 写进会话转录的 `rpiv-todo-state`，forge 只读、不自建存储。数据形状见 `coverage-matrix.md` §CV-S15 关系网。
+> **已实现**：`packages/forge-ui/e2e/trackGoalPanel.spec.ts`，TRACK-E2E-001~007 **7 passed**（`FORGE_E2E_PORT=51732`）；五 spec 合并 **48 passed**。
+> **pi-goal 0.58.3**：状态串解析已适配 `tok left` / `tok over` / `token limit` / `paused*` / `usage limit` 等新格式（旧格式兼容），引导注入仅对 `active …` / `… tok left`，详见 PRD CV-S14 状态位。
+
+### 数据/控制流程图（谁发起 → 谁执行 → 看什么 → 数据往哪走）
+
+```mermaid
+flowchart TD
+  U[用户点状态位] -->|发起| P[右侧跟踪抽屉]
+  M[模型在目标轮推理] -->|before_agent_start 钩子注入引导| G[goalBridge 扩展]
+  G -->|系统提示加一句 先拆3-8步| M
+  M -->|调用 todo 工具拆步/标步| R[rpiv-todo 扩展]
+  R -->|写 rpiv-todo-state custom entry| T[(会话转录 JSONL)]
+  P -->|conversation/getTodoSnapshot sessionId| S[forge-core 读转录最后一条]
+  T -->|last-write-wins| S
+  S -->|snapshot 全量 tasks| P
+  GS[pi-goal goal/status 转录] -->|全文/状态/用量| P
+  P -->|展示| V[完成数/进度条/当前高亮/状态词]
+  O[用户点编辑/暂停/恢复/清除] -->|斜杠命令| GS
+```
+
+- **谁发起**：用户（点状态位看跟踪 / 点底部操作）、模型（目标轮被引导后调 todo 工具）。
+- **谁执行**：forge 的 goalBridge 钩子（注入引导）、forge-core（getTodoSnapshot 读转录）、rpiv-todo/pi-goal（写步骤与目标状态）。
+- **看什么**：右侧抽屉的目标全文/状态/用量（来自 `goal/status`）+ 全量步骤（来自 `rpiv-todo-state`）。
+- **数据往哪走**：步骤与状态各写各的会话转录 custom entry；forge 只读两条转录流并投影到抽屉；操作经斜杠命令回流 pi-goal，不写步骤转录。
+
+### TRACK-E2E-001 打开/关闭右侧抽屉（AC-CV-068，P0）
+
+- **前置 / 数据**：seed 目标活跃（状态位可见），本轮不带 todo，用于同时验证无步骤空态；1366×768 与 1920×1080 各一遍。
+- **操作**：点状态位 → 观察抽屉 → 长文点「展开全文」再「收起」→ 点遮罩关闭 → 再点状态位 → 点 `.tk-close` 关闭 → 复开。
+- **断言**：抽屉从右侧滑入，头部状态/目标全文/用量/操作区四区可见，**无 todo 时整块步骤区不渲染**（`.empty-hint` 与 `.step-bar` 均为 0）；>240 字符或 6 行才出现「展开全文/收起」原生按钮且 `aria-expanded` 同步、短文不显示；关键元素不重叠、无横向溢出（scrollWidth==clientWidth）；输入框仍可见不被遮挡；开关幂等，关闭后展开态复位；**头部关闭按钮为 26×26 正方形**（`getBoundingClientRect()` 宽高均 26 且相等），`scrollWidth <= clientWidth`、`scrollHeight <= clientHeight`（× 不溢出；防全局 `button { padding }` 把固定图标按钮挤成胶囊）。
+- **负向**：关闭后无残留遮罩；状态位文案/相位未被打开动作修改。
+- **证据 / 可自动化**：mock-backend（emit goal.statusChanged + 种子快照），DOM+几何断言，可自动化。
+
+### TRACK-E2E-002 步骤全量展示与跨轮保留（AC-CV-069，P0）
+
+- **前置 / 数据**：seed `todoSnapshot.tasks` 含 2 completed + 1 in_progress + 1 pending + 1 deleted 墓碑，id 乱序，其中 1 个 completed 是「上一轮」完成的。
+- **操作**：打开抽屉观察步骤区。
+- **断言**：deleted 被过滤；其余按 id 排序；completed 显 ✓、in_progress 显 ● 且当前步高亮、pending 显 ○；完成数 `2/4`、进度条宽度与完成比一致；**上一轮已完成的项仍显示**（不套 selectVisibleTasks 隐藏）。
+- **负向**：不得因跨轮隐藏而少显示已完成项；不渲染空进度条。
+- **证据 / 可自动化**：mock-backend，fixture 数据固定，可自动化。
+
+### TRACK-E2E-003 步骤归属：新建/编辑/恢复/清除（AC-CV-071，P0）
+
+- **前置 / 数据**：mock 目标状态序列（新建→编辑换 id `g-track-2`→恢复换 id `g-track-3`→清除）；每阶段配 todo 快照。
+- **操作**：新建目标后看步骤 → 编辑目标（goal id 真实轮换）后看步骤 → 实际点「恢复」后看步骤 → 清除后看步骤。
+- **断言**：新建清空步骤；编辑/恢复保留步骤（同一目标延续）；清除立即清空；换目标阶段不闪现旧步骤。
+- **负向**：goal id 读取失败时保守保留、不误删步骤；切目标后不串旧目标步骤。
+- **证据 / 可自动化**：mock-backend（emit 多段 goal/status + 快照），可自动化。
+
+### TRACK-E2E-004 重启与历史会话恢复（AC-CV-072，P1）
+
+- **前置 / 数据**：会话转录写入 2 条 `rpiv-todo-state`（取最后一条）；另一会话有不同步骤；mock RPC 支持延迟响应。
+- **操作**：打开抽屉记下步骤 → reload 页面 → 再打开 → 切到历史会话再切回打开 → 在 RPC 延迟返回期间切会话 → 让 RPC 返回 `snapshot:null`。
+- **断言**：重启后步骤与 reload 前一致（读转录最后一条）；切回历史会话步骤按该会话转录恢复；两会话步骤不串；切会话后在途迟到响应不污染新会话；`null` 显式清零旧步骤。
+- **负向**：转录缺失时降级为不渲染步骤区（见 TRACK-E2E-005）、不崩；判别性验证：临时删掉守卫后本用例复红。
+- **证据 / 可自动化**：mock-backend（mock 转录 entry），可自动化。
+
+### TRACK-E2E-005 无 todo / RPC 失败降级（AC-CV-073，P1）
+
+- **前置 / 数据**：三种场景分别 seed——空 snapshot、getTodoSnapshot mock 返回失败、响应 `snapshot:null`。
+- **操作**：目标活跃时分别打开抽屉观察。
+- **断言**：三种场景都只显示目标全文/状态/用量；步骤区、引导文案、进度条整块不渲染（`.empty-hint` / `.steps` / `.step-bar` 均为 `toHaveCount(0)`）；不崩。
+- **负向**：错误态不弹 error toast、不留半成品进度条。
+- **证据 / 可自动化**：mock-backend（mock RPC 失败/null），可自动化。
+
+### TRACK-E2E-006 抽屉操作区兼容（AC-CV-074，P0）
+
+- **前置 / 数据**：目标活跃 + 抽屉打开。
+- **操作**：点底部「编辑目标 / 暂停 / 恢复 / 清除」，与 CV-S14 相位动作规则逐项对照（原状态位浮窗已并入抽屉）。
+- **断言**：编辑回填全文发 `/goal edit <全文>`；暂停/恢复发 `/goal pause`/`resume`；清除发 `/goal clear` 且调 cancelStream；控制命令静默不留气泡。
+- **负向**：清除后迟到的 statusChanged 不复活状态位（AC-CV-061 回归）；抽屉操作沿用 CV-S14 命令语义，不新增写通道。
+- **证据 / 可自动化**：mock-backend（spy 发送与 cancelStream），可自动化。
+
+### TRACK-E2E-007 状态位只显状态词 / 完成隐藏（AC-CV-075，P0）
+
+- **前置 / 数据**：依次 emit active/paused/blocked/complete 状态串。
+- **操作**：各相位观察输入框状态位文案。
+- **断言**：文案为状态词（进行中/已暂停/受阻/…），**不出现 `0/25` 或任何轮次分数**；complete 后 chip 隐藏（R04）。
+- **负向**：任何相位文案不含 `automatic`、`/`+数字 组合。
+- **证据 / 可自动化**：mock-backend，可自动化。
 
 ## 覆盖汇总
 
@@ -597,13 +686,20 @@
 | QC-003 | CV-S09 | P0 | mock-backend | 停止清队 + \n\n 回填（TUI ESC 同款） |
 | QC-004 | CV-S09 | P1 | mock-backend | 切走再切回徽标不丢（队列镜像按会话维护，v1.2） |
 | AC-IH-001~007 | CV-S10 | P1 | mock-backend | 空输入 ↑↓ 翻阅/隔离/持久化/去重/草稿态 |
-| GEOM-E2E-001~007 | CV-S14（AC-CV-065/066/067） | P1 | mock-backend | 浮窗几何：贴卡片外侧 / 不压输入区 / 对齐触发器 / 不出视口 / 拖高与自动增高后间隙不漂移 / 矮窗口不出视口 |
+| GEOM-E2E-001~007 | CV-S15（068，抽屉 001~004/006）+ CV-S14（065/066，「+」浮窗 005/007） | P1 | mock-backend | 几何：抽屉不压输入区 / 不出视口 / 无横向溢出 / 拖高与自动增高后仍不压 / 矮窗口不出视口；「+」浮窗贴卡片外侧、拖高后间隙不漂移 |
 | GOAL-E2E-001 | 056 | P0 | mock-backend | 「+」两项 + 附件零回归 + 目标模式进入 + 活跃/complete 门控 |
 | GOAL-E2E-002 | 057 | P0 | mock-backend | 空目标不发 + `/goal` 原样发送 + 编辑标记复位 |
-| GOAL-E2E-003 | 058 | P0 | mock-backend | 状态位轮次/状态词 + 完成清除不残留 + 多会话隔离 |
-| GOAL-E2E-004 | 059 | P0 | mock-backend | active/paused/blocked 菜单 + waiting 恢复入口 |
+| GOAL-E2E-003 | 058 | P0 | mock-backend | 状态位状态词（不显轮次）/悬停无 automatic/完成清除不残留 + 多会话隔离 |
+| GOAL-E2E-004 | 059 | P0 | mock-backend | 抽屉底部操作：active/paused/blocked 相位动作 + waiting 恢复入口 |
 | GOAL-E2E-005 | 060 | P1 | mock-backend | 编辑回填全文 + `/goal edit` + 读不到目标提示 |
 | GOAL-E2E-006 | 061 | P0 | mock-backend | pause/resume/clear + cancelStream 时序 + 竞态 |
 | GOAL-E2E-007 | 062 | P1 | mock-backend | 用量摘要显示/降级 |
-| GOAL-E2E-008 | 064 | P0 | mock-backend | 三类终局 details 证据卡渲染 |
+| GOAL-E2E-008 | 064 | P0 | mock-backend | 三类终局 details 证据卡渲染 + 三个工具行摘要/展开正文英文前缀不出现、中文保留（9 passed 组） |
 | SETTINGS-E2E-001 | 063 | P0 | mock-backend | 设置卡留空/写值/默认/非法/局部保存 + 数字框不崩 |
+| TRACK-E2E-001 | 068 | P0 | mock-backend | 右侧抽屉四区/无步骤不渲染/开关幂等/不遮挡/无溢出/关闭按钮 26×26 正方形不溢出 |
+| TRACK-E2E-002 | 069 | P0 | mock-backend | 步骤全量(过滤 deleted、按 id 排序)/跨轮已完成仍显示/完成数进度条 |
+| TRACK-E2E-003 | 071 | P0 | mock-backend | 新建清空/编辑恢复保留/换目标不串/读 id 失败保守 |
+| TRACK-E2E-004 | 072 | P1 | mock-backend | 重启与历史会话恢复(转录最后一条)/按 session 隔离 |
+| TRACK-E2E-005 | 073 | P1 | mock-backend | 无 todo/RPC 失败/null 降级不渲染步骤区/引导文案/进度条 |
+| TRACK-E2E-006 | 074 | P0 | mock-backend | 抽屉操作区命令与浮窗一致/清除不复活状态位 |
+| TRACK-E2E-007 | 075 | P0 | mock-backend | 状态位只显状态词无 0/25/complete 隐藏 chip |

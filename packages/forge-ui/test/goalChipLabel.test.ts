@@ -15,10 +15,20 @@ test('无目标 → 显示「目标」入口文案', () => {
   assert.equal(goalChipLabel(null, '目标'), '目标');
 });
 
-test('运行中 → 显示轮次（进度值得看）', () => {
+test('运行中 → 显示状态词「进行中」，不再显示轮次 3/25（用户裁定：后台计数即可）', () => {
   const v = parseGoalStatus('active 27s · automatic 3/25');
   assert.ok(v);
-  assert.equal(goalChipLabel(v, '目标'), '3/25');
+  assert.equal(goalChipLabel(v, '目标'), '进行中');
+  assert.equal(goalChipLabel(v, '目标').includes('3/25'), false);
+});
+
+test('运行中 · 无限轮次 / 无轮次 → 仍显示「进行中」，不出现 ∞', () => {
+  for (const status of ['active 3m · automatic Unlimited', 'active 27s']) {
+    const v = parseGoalStatus(status);
+    assert.ok(v);
+    assert.equal(goalChipLabel(v, '目标'), '进行中');
+    assert.equal(goalChipLabel(v, '目标').includes('∞'), false);
+  }
 });
 
 test('已暂停 → 显示「已暂停」而不是轮次（关键回归）', () => {
@@ -42,5 +52,5 @@ test('已完成 → 显示「已完成」', () => {
 test('运行中但解析不出轮次 → 回落状态词（不能显示空）', () => {
   const v = parseGoalStatus('active 27s');
   assert.ok(v);
-  assert.equal(goalChipLabel(v, '目标'), v.label);
+  assert.equal(goalChipLabel(v, '目标'), '进行中');
 });

@@ -28,6 +28,7 @@ import {
 import { SafeStorageKeychainAdapter } from './pi/keychainAdapter.ts';
 import { ensurePiShellPath } from './pi/shellProbe.ts';
 import { createStartupUpdate, touchLastUpdateCheckAt } from './pi/startupUpdate.ts';
+import { applyForgeAgentEnv } from './pi/piRuntime.ts';
 import { defaultUpdaterStatePath, readUpdaterState } from './pi/updaterState.ts';
 import { scanAttachments, savePasteImage, savePastedText, readImageDataUrl, listProjectFiles } from './attachments.ts';
 import { backgroundFor, isThemeMode, readThemeSync, writeTheme, type ThemeMode } from './theme.ts';
@@ -872,6 +873,11 @@ app.whenReady().then(async () => {
   // 产品上与终端 pi 的 ~/.pi/agent 隔离，落 forge userData，卸载即随目录清理。
   // 单一注入点——createForgeCore/预热/预装更新共用，内置 CLI 子进程经 PI_CODING_AGENT_DIR 同根。
   const forgeAgentDir = path.join(app.getPath('userData'), 'agent');
+  // in-process pi-goal 的 getAgentDir() 只认 PI_CODING_AGENT_DIR（pi-coding-agent
+  // dist/config.js:517），不设就回落 ~/.pi/agent —— 读不到上面 userData 里的中文完成
+  // 模板与设置页保存的轮次配置。必须在 createForgeCore / 首个 pi 会话之前钉根；
+  // CLI 子进程本来已由 buildPiCliEnv 指向同一根。??= 保留外部覆盖口子。
+  applyForgeAgentEnv(forgeAgentDir);
   // pi-memory 钉根：该扩展记忆根只认 PI_MEMORY_DIR、不读 PI_CODING_AGENT_DIR，
   // 不钉则记忆文件写回 ~/.pi/agent/memory、破坏上方与终端 pi 的隔离。in-process 扩展
   // 直接读 process.env；内置 CLI 子进程经 buildPiCliEnv 展开 process.env 同源继承。

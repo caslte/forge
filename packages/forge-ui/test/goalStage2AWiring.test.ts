@@ -61,3 +61,12 @@ test('AC-CV-061 接线：clear 前标记抑制；新目标发送前解除抑制�
   // 双入口：目标模式发送 1 处 + 普通输入里手敲 /goal 正文 1 处
   assert.ok((inputSrc.match(/markGoalStarting\(/g) ?? []).length >= 2, '新目标启动没有解除抑制');
 });
+
+test('CV-S15 接线：手敲 /goal edit 的判定先于「新目标」，步骤不会被误清', () => {
+  const body = functionBody(inputSrc, 'function onSend');
+  const editAt = body.indexOf('isGoalEditOrResume(trimmed)');
+  const newAt = body.indexOf('isNewGoalText(trimmed)');
+  assert.ok(editAt >= 0, 'onSend 没处理 /goal edit|resume');
+  assert.ok(newAt >= 0);
+  assert.ok(editAt < newAt, '/goal edit 也以 "/goal " 开头，必须先判编辑/恢复再判新目标');
+});

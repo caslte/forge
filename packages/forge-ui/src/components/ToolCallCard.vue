@@ -7,7 +7,7 @@
 import { computed, ref } from 'vue';
 import type { ToolEvent } from '../types';
 import { parseFileToolInput } from '../composables/useChangedFiles';
-import { goalToolRows } from '../utils/goalToolDetails';
+import { goalToolRows, stripGoalToolResultPrefix } from '../utils/goalToolDetails';
 import { useI18n, type MessageKey } from '../i18n/index.ts';
 import DiffView from './DiffView.vue';
 
@@ -109,7 +109,12 @@ const arg = computed<{ text: string; plain: boolean } | null>(() => {
     }
   }
   const s = props.event.summary;
-  if (s) return { text: s.replace(/\s+/g, ' ').trim(), plain: true };
+  if (s) {
+    return {
+      text: stripGoalToolResultPrefix(props.event.toolName ?? '', s).replace(/\s+/g, ' ').trim(),
+      plain: true,
+    };
+  }
   return null;
 });
 
@@ -153,11 +158,14 @@ const fileIcon = computed(() => {
   return m ? (FILE_TYPE_ICONS[m[1]!.toLowerCase()] ?? null) : null;
 });
 
-/** 展开正文的结果文本：问卷回包英文前缀换成本地化文案，其余原样展示 */
+/** 展开正文的结果文本：问卷回包英文前缀换成本地化文案，goal 终局前缀去掉，其余原样展示 */
 const displaySummary = computed(() => {
   const s = props.event.summary;
   if (!s) return '';
-  return s.replace(/^User has answered your questions:/, t('tool.answeredPrefix'));
+  return stripGoalToolResultPrefix(props.event.toolName ?? '', s).replace(
+    /^User has answered your questions:/,
+    t('tool.answeredPrefix'),
+  );
 });
 
 /** 修改文件类工具的 diff 列表（pi edit 多 hunk 逐块一项；形状判定共享 parseFileToolInput，

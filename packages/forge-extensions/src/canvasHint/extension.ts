@@ -38,9 +38,13 @@ export function applyCanvasHint(systemPrompt: string, prompt: string): string {
 
 /** 注册 before_agent_start 钩子。 */
 export function registerCanvasHint(pi: ExtensionAPI): void {
-  pi.on('before_agent_start', async (event) => ({
-    systemPrompt: applyCanvasHint(event.systemPrompt, event.prompt),
-  }));
+  // pi 1.2 起 before_agent_start 是 user / custom 联合事件：custom 事件（由
+  // pi.sendMessage({triggerTurn:true}) 触发）没有 prompt 字段。canvas hint 只针对
+  // 用户原始提问做意图判断，custom 轮次原样放过，避免把画图约束注入到内部轮次。
+  pi.on('before_agent_start', async (event) => {
+    if (event.messageType !== 'user') return {};
+    return { systemPrompt: applyCanvasHint(event.systemPrompt, event.prompt) };
+  });
 }
 
 /** InlineExtension 形态（`DefaultResourceLoaderOptions.extensionFactories` 直装）。 */

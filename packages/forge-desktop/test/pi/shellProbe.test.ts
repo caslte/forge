@@ -113,12 +113,15 @@ test('ensurePiShellPath：shell 已可用 → 直接返回，不触发候选解�
 test('ensurePiShellPath：不可用且解析不到 Git Bash → 保留原异常，不改配置', async () => {
   const { agentDir, cleanup } = makeTmpAgentDir();
   try {
-    writeSettings(agentDir, { packages: ['npm:pi-memory'] });
+    // pi 1.6+ 未设 shellPath 时会自动找到本机 Git Bash，不再抛 no-shell；
+    // 显式指向不存在的路径才能确定性进入修复分支。
+    const broken = path.join(agentDir, 'missing', 'bash.exe');
+    writeSettings(agentDir, { shellPath: broken, packages: ['npm:pi-memory'] });
     const r = await ensurePiShellPath(agentDir, agentDir, () => null);
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.reason, 'no-shell');
     // 没找到候选就不该写任何东西（原配置原样）
-    assert.deepEqual(readSettings(agentDir), { packages: ['npm:pi-memory'] });
+    assert.deepEqual(readSettings(agentDir), { shellPath: broken, packages: ['npm:pi-memory'] });
   } finally {
     cleanup();
   }
@@ -131,7 +134,9 @@ test('ensurePiShellPath：不可用时自动写入 shellPath 并复探通过（a
     const bash = path.join(agentDir, 'auto', 'bin', 'bash.exe');
     fs.mkdirSync(path.dirname(bash), { recursive: true });
     fs.writeFileSync(bash, '', 'utf-8');
-    writeSettings(agentDir, { packages: ['npm:pi-memory', 'npm:pi-mcp-adapter'] });
+    // 显式坏路径触发修复分支（pi 1.6+ 未设 shellPath 会自动找到 Git Bash，不再算坏）
+    const broken = path.join(agentDir, 'missing', 'bash.exe');
+    writeSettings(agentDir, { shellPath: broken, packages: ['npm:pi-memory', 'npm:pi-mcp-adapter'] });
     const r = await ensurePiShellPath(agentDir, agentDir, () => bash);
     assert.equal(r.ok, true);
     if (r.ok) {
@@ -153,6 +158,8 @@ test('ensurePiShellPath：候选路径形态不规范（重复分隔符）→ �
     const bash = path.join(agentDir, 'auto', 'bin', 'bash.exe');
     fs.mkdirSync(path.dirname(bash), { recursive: true });
     fs.writeFileSync(bash, '', 'utf-8');
+    // 显式坏路径触发修复分支（pi 1.6+ 未设 shellPath 会自动找到 Git Bash）
+    writeSettings(agentDir, { shellPath: path.join(agentDir, 'missing', 'bash.exe') });
     // `C://a//b//bash.exe`：Windows 视作合法路径，但落盘成这种值 spawn 行为不稳
     const sloppy = bash.replace(/[\\/]/g, '//');
     await ensurePiShellPath(agentDir, agentDir, () => sloppy);
@@ -166,6 +173,8 @@ test('ensurePiShellPath：候选路径形态不规范（重复分隔符）→ �
 test('ensurePiShellPath：写入的候选其实用不了（复探不过）→ 回原异常，不谎报修复成功', async () => {
   const { agentDir, cleanup } = makeTmpAgentDir();
   try {
+    // 显式坏路径触发修复分支（pi 1.6+ 未设 shellPath 会自动找到 Git Bash）
+    writeSettings(agentDir, { shellPath: path.join(agentDir, 'broken', 'bash.exe') });
     // 解析器回的路径不存在：persistShellPath 照写，但复探必须失败 → 返回原异常
     const ghost = path.join(agentDir, 'ghost', 'bash.exe');
     const r = await ensurePiShellPath(agentDir, agentDir, () => ghost);

@@ -43,6 +43,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 三个 goal 终局工具（目标完成输出中文化，2026-12-19） */
+const GOAL_TERMINAL_TOOLS = new Set(['goal_complete', 'goal_blocked', 'goal_wait']);
+
+/** 工具行摘要里的英文结果前缀（大小写不敏感，允许多空格） */
+const GOAL_RESULT_PREFIX_RE = /^\s*Goal\s+(?:complete|blocked|waiting)\s*:\s*/i;
+
+/**
+ * 去掉工具行摘要的英文结果前缀（Goal complete:/blocked:/waiting:），只留中文内容。
+ * 只对三个 goal 终局工具生效；非 goal 工具原样返回，避免误伤别人的摘要。
+ */
+export function stripGoalToolResultPrefix(toolName: string, summary: string): string {
+  if (!GOAL_TERMINAL_TOOLS.has(toolName.toLowerCase())) return summary;
+  return summary.replace(GOAL_RESULT_PREFIX_RE, '').trim();
+}
+
 function str(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }

@@ -23,6 +23,7 @@ import {
   type GoalStatePayload,
   type GoalStatePayloadStatus,
 } from './channels.ts';
+import { registerGoalTodoHint } from './goalTodoPrompt.ts';
 
 export const GOAL_RUN_START_CHANNEL = 'pi-goal:start';
 export const GOAL_RUN_CANCEL_CHANNEL = 'pi-goal:cancel';
@@ -94,7 +95,7 @@ export function createGoalStateForwarder(pi: ExtensionAPI): GoalStateForwarder {
  */
 export const goalBridgeExtension: InlineExtension = {
   name: 'forge-goal-bridge',
-  factory: () => {
-    // 无副作用：goal 的交互与状态转发都不依赖扩展注册，见 createGoalStateForwarder。
-  },
+  // CV-S15：挂 before_agent_start，在活跃目标轮注入 todo 拆步引导（不改 pi-goal 源码）。
+  // 与状态转发一样是每会话一份实例，goal 活跃态按会话总线隔离。
+  factory: (pi: ExtensionAPI) => registerGoalTodoHint(pi),
 };

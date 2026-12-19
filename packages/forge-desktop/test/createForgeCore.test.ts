@@ -1567,3 +1567,24 @@ test('已有会话热切换模型经注入的 modelsPath 解析（不回退 ~/.p
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ===== 目标完成报告中文模板的启动接线（2026-12-19）=====
+
+test('createForgeCore 启动时在显式注入的 agentDir 维护中文模板，不写 ~/.pi 兜底目录', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-goal-zh-wiring-'));
+  try {
+    const agentDir = path.join(root, 'agent');
+    const storeFile = path.join(root, 'forge-store.json');
+    createForgeCore(storeFile, { ...mockDeps(), piAgentDir: agentDir });
+    const templatePath = path.join(agentDir, 'forge-goal-summary.zh-CN.md');
+    const settingsPath = path.join(agentDir, 'pi-goal.json');
+    assert.equal(fs.existsSync(templatePath), true, '模板文件应落在注入的 agentDir');
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as {
+      completionSummary?: { template?: string };
+    };
+    assert.equal(settings.completionSummary?.template, 'forge-goal-summary.zh-CN.md');
+    assert.equal(fs.existsSync(path.join(agentDir, 'pi-goal.json.tmp-1')), false, '原子写不留临时文件');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

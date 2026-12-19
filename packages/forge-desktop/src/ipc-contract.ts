@@ -130,6 +130,8 @@ export type ForgeMethod =
   | 'goal/uiReply'
   // goal 接入（2026-11-03）：读当前目标（目标全文 + 精确计数），供状态位与编辑对话框
   | 'goal/status'
+  // CV-S15（2026-12-18）：读当前会话步骤快照（rpiv-todo 转录 last-write-wins），供目标跟踪抽屉
+  | 'conversation/getTodoSnapshot'
   // goal 接入（2026-11-03）：pi-goal 设置（自动轮次上限 / 无进展熔断）读写
   | 'goal/getSettings'
   | 'goal/saveSettings';

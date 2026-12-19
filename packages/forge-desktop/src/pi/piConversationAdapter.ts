@@ -14,12 +14,14 @@ import type {
   AskUserQuestionReplyData,
   AskUserQuestionItem,
   GoalStatusSnapshot,
+  TodoSnapshot,
 } from '@forge/core';
 // L3 传输契约的通道名以 forge-extensions 为唯一事实来源（extension ↔ bridge 同在
 // main 进程内），此处不复制字面量，避免两侧漂移（契约 §4.2）。
 import { ASK_USER_REQUEST_CHANNEL, askUserReplyChannel, GOAL_STATUS_CHANNEL, GOAL_UI_NOTIFY_CHANNEL, GOAL_UI_REQUEST_CHANNEL, GOAL_UI_TIMEOUT_CHANNEL, goalUiReplyChannel } from '@forge/extensions';
 import type { GoalUiReplyPayload as PiGoalUiReplyPayload, GoalUiRequestPayload as PiGoalUiRequestPayload, GoalStatusPayload as PiGoalStatusPayload, GoalUiNotifyPayload as PiGoalNotifyPayload } from '@forge/extensions';
 import { readLatestGoalState } from './readLatestGoalState.ts';
+import { readLatestTodoState } from './readLatestTodoState.ts';
 import { stripThinkingContent } from './thinkingFilter.ts';
 import type { SubagentEventBus } from './createPiAgentSessionFactory.ts';
 
@@ -67,9 +69,11 @@ export type MinimalPiSession = {
    * steer/followUp 直入队（CV-S09 队列编辑用）：真实 AgentSession 支持——内部为同步
    * push + queue_update，入队动作在首个 await 前完成；fake 可选，缺失时经
    * prompt + streamingBehavior 降级（仅 streaming 中可用）。
+   * pi 1.x 起返回值是 QueuedInputDisposition（字符串）；forge 只 await 完成、不用返回值，
+   * 故放宽为 unknown，让真实 AgentSession 继续满足这个最小接口（0.84 时为 Promise<void>）。
    */
-  steer?(text: string): Promise<void>;
-  followUp?(text: string): Promise<void>;
+  steer?(text: string): Promise<unknown>;
+  followUp?(text: string): Promise<unknown>;
   /** 运行中热切换模型（真实 AgentSession 支持；fake 可选实现） */
   setModel?(model: unknown): Promise<void>;
   /** 上下文用量查询（P3-A）；真实 AgentSession 支持，fake 可选；结构兼容 ContextUsage */
@@ -1247,6 +1251,18 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
     const sessionFile = this.resolveSessionFile?.(sessionId);
     if (sessionFile === undefined) return null;
     return readLatestGoalState(sessionFile);
+  }
+
+  /**
+   * 读当前会话的步骤快照（CV-S15）。
+   *
+   * 与 getGoalStatus 同款：走磁盘转录而不是 lease（无 lease 也要读得出，重启/切回历史会话
+   * 都能恢复步骤），按 sessionId 隔离。转录缺失 / 损坏 / 无 rpiv-todo-state → null（UI 降级）。
+   */
+  getTodoSnapshot(sessionId: string): TodoSnapshot | null {
+    const sessionFile = this.resolveSessionFile?.(sessionId);
+    if (sessionFile === undefined) return null;
+    return readLatestTodoState(sessionFile);
   }
 
   /**

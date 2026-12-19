@@ -29,6 +29,15 @@ interface GoalSessionState {
    * 已清除的状态位复活。直到新目标启动（markGoalStarting）才解除（AC-CV-061）。
    */
   statusSuppressed: boolean;
+  /**
+   * 步骤视图的清空代次（CV-S15）：用户发起新建 / 清除目标时自增，UI 看到变化
+   * 立刻清空步骤，防止新目标串旧步骤。编辑 / 恢复不自增（同一目标延续，步骤保留）。
+   */
+  stepsEpoch: number;
+  /** 编辑 / 恢复已发出、下次读到轮换的 goal id 时应保留步骤（一次性，消费即清） */
+  preserveStepsOnce: boolean;
+  /** 上次从 goal/status 转录读到的 goal id（读取失败时保留，不误删） */
+  goalId: string | null;
   /** 待裁决请求；null 表示当前无请求 */
   request: GoalUiRequestedPayload | null;
   /** 倒计时截止时间戳（Date.now() 口径） */
@@ -44,7 +53,15 @@ const tick = ref(0);
 function ensure(sessionId: string): GoalSessionState {
   const existing = sessions.value.get(sessionId);
   if (existing !== undefined) return existing;
-  const created: GoalSessionState = { statusText: null, statusSuppressed: false, request: null, deadline: 0 };
+  const created: GoalSessionState = {
+    statusText: null,
+    statusSuppressed: false,
+    stepsEpoch: 0,
+    preserveStepsOnce: false,
+    goalId: null,
+    request: null,
+    deadline: 0,
+  };
   sessions.value.set(sessionId, created);
   return created;
 }
@@ -65,6 +82,44 @@ export function markGoalClearing(sessionId: string | null | undefined): void {
   const state = ensure(sessionId);
   state.statusText = null;
   state.statusSuppressed = true;
+  // CV-S15：清除目标立即清空步骤视图（防串旧目标，AC-CV-071）
+  state.stepsEpoch += 1;
+  state.preserveStepsOnce = false;
+  state.goalId = null;
+}
+
+/**
+ * 编辑 / 恢复同一目标（goal id 会轮换）：不清空步骤，标记下次读到新 id 时保留（AC-CV-071）。
+ */
+export function markGoalEditResume(sessionId: string | null | undefined): void {
+  if (!sessionId) return;
+  ensure(sessionId).preserveStepsOnce = true;
+}
+
+/** 步骤视图的清空代次（ConversationView 监听其变化即清空步骤） */
+export function goalStepsEpochOf(sessionId: string | null | undefined): number {
+  if (!sessionId) return 0;
+  return sessions.value.get(sessionId)?.stepsEpoch ?? 0;
+}
+
+/** 消费一次性的「编辑/恢复保留步骤」标记 */
+export function consumeGoalStepsPreserve(sessionId: string | null | undefined): boolean {
+  if (!sessionId) return false;
+  const state = sessions.value.get(sessionId);
+  if (state === undefined || !state.preserveStepsOnce) return false;
+  state.preserveStepsOnce = false;
+  return true;
+}
+
+/** 记住 / 读取上次从 goal/status 转录读到的 goal id（读失败时保守保留旧值） */
+export function setGoalId(sessionId: string | null | undefined, goalId: string | null): void {
+  if (!sessionId) return;
+  ensure(sessionId).goalId = goalId;
+}
+
+export function goalIdOf(sessionId: string | null | undefined): string | null {
+  if (!sessionId) return null;
+  return sessions.value.get(sessionId)?.goalId ?? null;
 }
 
 /**
@@ -73,7 +128,12 @@ export function markGoalClearing(sessionId: string | null | undefined): void {
  */
 export function markGoalStarting(sessionId: string | null | undefined): void {
   if (!sessionId) return;
-  ensure(sessionId).statusSuppressed = false;
+  const state = ensure(sessionId);
+  state.statusSuppressed = false;
+  // CV-S15：新建目标清空步骤视图（AC-CV-071）
+  state.stepsEpoch += 1;
+  state.preserveStepsOnce = false;
+  state.goalId = null;
 }
 
 /** 某会话的待裁决请求 */

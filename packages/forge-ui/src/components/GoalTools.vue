@@ -20,16 +20,13 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { shouldShowGoalChip } from '../utils/goalChip';
 import { goalChipLabel } from '../utils/goalChipLabel';
 import { computeGoalMenuLift, GOAL_MENU_GAP } from '../utils/goalMenuGeometry.ts';
-import { goalBadgeStatePhase, goalMenuActions, type GoalMenuAction, type GoalSlotPhase } from '../utils/goalPhase';
-import { goalMenuTitle } from '../utils/goalMenuTitle';
+import { goalBadgeStatePhase, type GoalSlotPhase } from '../utils/goalPhase';
 import { parseGoalStatus } from '../utils/goalStatus';
 import { useI18n } from '../i18n/index.ts';
 
 const props = defineProps<{
   /** pi-goal 的紧凑状态串原文（null = 无目标在跑） */
   statusText: string | null;
-  /** 已在跑一轮时禁用写入类动作（暂停/清除仍可用，它们本来就是打断语义） */
-  busy?: boolean;
   /** 目标模式已开启（已从浮窗选中「目标」，等待在输入框写目标并发送） */
   goalMode: boolean;
 }>();
@@ -45,14 +42,14 @@ const emit = defineEmits<{
   (e: 'edit-goal'): void;
   /** 注入斜杠命令（父级负责下发到会话） */
   (e: 'command', command: string): void;
+  /** CV-S15：点状态位正文 → 打开右侧目标跟踪抽屉（旧操作浮窗由抽屉底部操作区取代） */
+  (e: 'open-tracker'): void;
 }>();
 
 const { t } = useI18n();
 
 /** 加号浮窗开关 */
 const addOpen = ref(false);
-/** 运行态标记的操作浮窗开关 */
-const statusOpen = ref(false);
 
 /** 当前目标的状态串解析结果（null = 无目标） */
 const view = computed(() => parseGoalStatus(props.statusText));
@@ -69,19 +66,18 @@ const phase = computed<GoalSlotPhase>(() => goalBadgeStatePhase(view.value?.stat
  */
 const chipLabel = computed<string>(() => goalChipLabel(view.value, t('input.goal.menuLabel')));
 
-/** 运行态 tooltip：pi-goal 原文，任何加工都可能丢信息 */
-const chipTitle = computed<string>(() =>
-  view.value === null ? t('input.goal.clearTooltip') : (view.value.raw ?? ''),
-);
-
 /**
- * 浮窗标题（人话版）。
- *
- * 原来直接放 pi-goal 原文 `active 27s · automatic 0/25` —— 用户看到的第一行是一串
- * 机器状态，既不像标题也不像说明。改为「进行中 · 自动 0/25」这种可读摘要；
- * 原文仍留在按钮的 title（悬停提示）里，需要排障时看得到。
+ * 运行态 tooltip：pi-goal 原文里剥掉 `automatic x/y` 段（用户 2026-12-18 起不看轮次），
+ * 其余排障信息（等待原因 / 耗时 / token 预算）保留，避免为了隐藏一个数字丢掉上下文。
  */
-const menuTitle = computed<string>(() => goalMenuTitle(view.value, t));
+const chipTitle = computed<string>(() => {
+  if (view.value === null) return t('input.goal.clearTooltip');
+  return (view.value.raw ?? '')
+    .split('·')
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && !part.startsWith('automatic'))
+    .join(' · ');
+});
 
 /**
  * 是否有可展示的标记 —— 规则统一在 `utils/goalChip.ts`（有单测）。
@@ -91,31 +87,11 @@ const menuTitle = computed<string>(() => goalMenuTitle(view.value, t));
  */
 const showChip = computed(() => shouldShowGoalChip(props.statusText, props.goalMode));
 
-/** 运行态的操作条目（随相位变） */
-const actions = computed(() => goalMenuActions(phase.value));
-
-/**
- * 某条目是否禁用（仅"正在跑一轮"时禁用会开启新轮的编辑）。
- *
- * 2026-11-03 真机实测：暂停后点「恢复」按钮是灰的、点不动 ——
- * 旧判据 `busy && kind !== 'pause' && kind !== 'clear'` 把 **resume 也挡了**，
- * 而 resume 恰恰是暂停态唯一该能点的动作。
- *
- * 正确口径：**暂停 / 恢复 / 清除都是打断或收敛语义**，任何时候都该可用；
- * 只有「编辑目标」会在流式中改写目标文本（下一轮以新目标继续），流式期间才禁。
- */
-function isActionDisabled(kind: GoalMenuAction['kind']): boolean {
-  if (props.busy !== true) return false;
-  return kind === 'edit';
-}
-
 function closeAll(): void {
   addOpen.value = false;
-  statusOpen.value = false;
 }
 
 function toggleAdd(): void {
-  statusOpen.value = false;
   const next = !addOpen.value;
   // 先量再开：首帧就是正确位置，不闪一下再跳
   if (next) measureLift(addAnchorRef.value);
@@ -148,24 +124,11 @@ function onClearChip(): void {
   emit('command', '/goal clear');
 }
 
-/** 点标记正文（不是 ×）：运行态开操作浮窗；模式态无动作（就是提示"当前是目标模式"） */
+/** 点标记正文（不是 ×）：打开右侧目标跟踪抽屉（CV-S15；旧操作浮窗由抽屉底部操作区取代） */
 function onChipBody(): void {
   if (view.value === null) return;
   addOpen.value = false;
-  const next = !statusOpen.value;
-  if (next) measureLift(chipAnchorRef.value);
-  statusOpen.value = next;
-}
-
-function runAction(action: GoalMenuAction): void {
-  closeAll();
-  // 编辑目标不能直接发 `/goal edit`（裸命令只会得到 Usage 提示）：
-  // 交给父级把当前目标全文回填进输入框，由用户改完再发。
-  if (action.kind === 'edit') {
-    emit('edit-goal');
-    return;
-  }
-  emit('command', action.command);
+  emit('open-tracker');
 }
 
 function onBackdrop(): void {
@@ -197,8 +160,6 @@ const menuLift = ref<number | null>(null);
 
 /** 「+」浮窗的定位参照盒 */
 const addAnchorRef = ref<HTMLElement | null>(null);
-/** 状态浮窗的定位参照盒 */
-const chipAnchorRef = ref<HTMLElement | null>(null);
 /** 组件根（用于往上找输入框卡片） */
 const rootRef = ref<HTMLElement | null>(null);
 
@@ -229,11 +190,9 @@ function measureLift(anchor: HTMLElement | null): void {
   menuLift.value = computeGoalMenuLift(a.bottom, b.top, MENU_GAP);
 }
 
-/** 当前打开的浮窗用哪个参照盒（两个浮窗互斥，同时只有一个开着） */
+/** 当前打开的浮窗用哪个参照盒（只剩「+」浮窗） */
 function anchorOfOpenMenu(): HTMLElement | null {
-  if (addOpen.value) return addAnchorRef.value;
-  if (statusOpen.value) return chipAnchorRef.value;
-  return null;
+  return addOpen.value ? addAnchorRef.value : null;
 }
 
 /** 输入框尺寸变化时重算抬升量（拖 .cb-resize / 正文自动增高都会改高度） */
@@ -299,7 +258,7 @@ onBeforeUnmount(() => {
          悬停：胶囊底浮出，**左侧图标原地换成 × **，并给出「清除目标」提示。
          用户原话："他是鼠标移动不移动不一样的" —— 所以差异必须由 hover 驱动，
          且图标与 × 共用一个 15px 槽位（不是新增按钮），避免悬停时布局跳动。 -->
-    <div v-if="showChip" ref="chipAnchorRef" class="goal-chip" :class="`is-${phase}`">
+    <div v-if="showChip" class="goal-chip" :class="`is-${phase}`">
       <button
         class="chip-icon"
         type="button"
@@ -328,24 +287,9 @@ onBeforeUnmount(() => {
         <span v-if="view !== null" class="chip-dot" aria-hidden="true"></span>
         <span class="chip-text">{{ chipLabel }}</span>
       </button>
-
-      <div v-if="statusOpen" class="model-menu status-menu" role="menu" :style="menuStyle">
-        <div class="menu-hint">{{ menuTitle }}</div>
-        <button
-          v-for="action in actions"
-          :key="action.kind"
-          class="menu-item"
-          type="button"
-          role="menuitem"
-          :disabled="isActionDisabled(action.kind)"
-          @click="runAction(action)"
-        >
-          <span class="mi-label">{{ t(action.labelKey) }}</span>
-        </button>
-      </div>
     </div>
 
-    <div v-if="addOpen || statusOpen" class="goal-backdrop" @click="onBackdrop"></div>
+    <div v-if="addOpen" class="goal-backdrop" @click="onBackdrop"></div>
   </div>
 </template>
 

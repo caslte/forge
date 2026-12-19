@@ -30,7 +30,7 @@ import { useToast } from '../composables/useToast';
 import { openGitCommitDialog } from '../composables/useGitCommitDialog';
 import { useI18n } from '../i18n/index.ts';
 import { useCompactBanner, compactReductionPct } from '../composables/useCompactBanner';
-import { goalStatusOf, markGoalClearing, markGoalStarting } from '../composables/useGoalState';
+import { goalStatusOf, markGoalClearing, markGoalStarting, markGoalEditResume } from '../composables/useGoalState';
 import { isGoalEntryBlocked } from '../utils/goalChip';
 import { goalUsageItems, runGoalClearSequence } from '../utils/goalPhase';
 import { parseGoalStatus } from '../utils/goalStatus';
@@ -80,6 +80,8 @@ const emit = defineEmits<{
   (e: 'open-project-picker'): void;
   /** 移除项目（仅删 forge 元数据，不删源文件/会话） */
   (e: 'remove-project', path: string): void;
+  /** CV-S15：点状态位请求打开目标跟踪抽屉 */
+  (e: 'open-goal-tracker'): void;
 }>();
 
 /**
@@ -882,6 +884,10 @@ async function sendGoalCommand(command: string): Promise<void> {
     );
     return;
   }
+  if (command === '/goal resume') {
+    // CV-S15：恢复同一目标会轮换 goal id，但步骤延续，保留步骤视图
+    markGoalEditResume(props.sessionId);
+  }
   emit('send', command);
 }
 
@@ -1010,6 +1016,15 @@ function isNewGoalText(input: string): boolean {
   return trimmed.startsWith('/goal ') && !isSilentControlCommand(trimmed);
 }
 
+/**
+ * 编辑 / 恢复同一目标（CV-S15）：`/goal edit <全文>`、`/goal resume` 会轮换 goal id，
+ * 但语义是同一目标延续，步骤视图必须保留（与「新建清空」区分开）。
+ */
+function isGoalEditOrResume(input: string): boolean {
+  const trimmed = input.trim();
+  return trimmed === '/goal resume' || trimmed.startsWith('/goal edit');
+}
+
 function onSend(): void {
   if (!canSend.value) return;
   const trimmed = text.value.trim();
@@ -1046,13 +1061,17 @@ function onSend(): void {
     goalModeIsEdit.value = false;
     goalSnapshot.value = null;
     // 新建目标：解除上一轮 clear 的抑制（AC-CV-061；编辑不是新目标，不解）
-    if (!isEdit) markGoalStarting(props.sessionId);
+    if (isEdit) markGoalEditResume(props.sessionId); // CV-S15：编辑是同一目标延续，步骤保留
+    else markGoalStarting(props.sessionId);
     emit('send', isEdit ? `/goal edit ${trimmed}` : `/goal ${trimmed}`);
     return;
   }
 
   // 普通输入里手敲的 /goal 命令同样要走状态守卫：清除抑制 / 新目标解除抑制。
-  if (isNewGoalText(trimmed)) markGoalStarting(props.sessionId);
+  // 编辑/恢复必须排在「新目标」之前：`/goal edit <全文>` 也以 `'/goal '` 开头，
+  // 但它是同一目标延续，步骤必须保留（CV-S15）。
+  if (isGoalEditOrResume(trimmed)) markGoalEditResume(props.sessionId);
+  else if (isNewGoalText(trimmed)) markGoalStarting(props.sessionId);
   else if (trimmed === '/goal clear') markGoalClearing(props.sessionId);
   emit('send', payload);
 }
@@ -1555,7 +1574,9 @@ function resetHeightIfEmpty(): void {
 }
 
 // currentLevel 供父组件读取：草稿态发送首条消息时随新会话写入（见 ConversationView.onSend）
-defineExpose({ focus, currentLevel, restoreQueuedText, resetHeightIfEmpty });
+// CV-S15：editGoal / sendGoalCommand 供目标跟踪抽屉底部操作区复用同一套行为
+// （编辑回填全文、清除走取消流时序守卫 AC-CV-061），不另写一份命令逻辑。
+defineExpose({ focus, currentLevel, restoreQueuedText, resetHeightIfEmpty, editGoal, sendGoalCommand });
 
 // 压缩事件订阅的卸载句柄（onMounted 内赋值）
 let unsubCompacted: (() => void) | null = null;
@@ -1883,13 +1904,13 @@ watch(
              `[⊗ 目标]` 标记，× 可取消；目标跑起来后同一标记显示轮次。 -->
         <GoalTools
           :status-text="goalStatusText"
-          :busy="isStreaming"
           :goal-mode="goalMode"
           @pick-attachment="pickAttachments"
           @enable-goal-mode="enableGoalMode"
           @cancel-goal-mode="cancelGoalMode"
           @edit-goal="editGoal"
           @command="sendGoalCommand"
+          @open-tracker="emit('open-goal-tracker')"
         />
 
         <!-- 模型：点击字样弹浮窗切换。触发器与选项只显示别名——这一行很窄，

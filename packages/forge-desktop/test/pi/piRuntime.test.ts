@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildPiCliEnv, readPiExtensionList } from '../../src/pi/piRuntime.ts';
+import { applyForgeAgentEnv, buildPiCliEnv, readPiExtensionList } from '../../src/pi/piRuntime.ts';
 import { createForgeCore, invoke } from '../../src/createForgeCore.ts';
 
 /** 建临时 agent 目录并写入 settings.json + 可选 npm 实体 */
@@ -102,4 +102,26 @@ test('buildPiCliEnv：PI_CODING_AGENT_DIR 钉到入参 agent 根，覆盖继承�
   } finally {
     delete process.env.PI_CODING_AGENT_DIR;
   }
+});
+
+// 完成报告中文化根因修复（2026-12-19）：in-process pi-goal 的 getAgentDir() 读这个 env，
+// 不设就回落 ~/.pi/agent，读不到 Forge 自己 userData 下的中文模板/设置。
+test('applyForgeAgentEnv：未设置时把 agent 根写入 PI_CODING_AGENT_DIR', () => {
+  const env: NodeJS.ProcessEnv = {};
+  applyForgeAgentEnv('C:\\fake\\userData\\agent', env);
+  assert.equal(env.PI_CODING_AGENT_DIR, 'C:\\fake\\userData\\agent');
+});
+
+test('applyForgeAgentEnv：外部已设置时保留原值（??= 调试口子）', () => {
+  const env: NodeJS.ProcessEnv = { PI_CODING_AGENT_DIR: 'D:\\custom\\agent' };
+  applyForgeAgentEnv('C:\\fake\\userData\\agent', env);
+  assert.equal(env.PI_CODING_AGENT_DIR, 'D:\\custom\\agent');
+});
+
+test('applyForgeAgentEnv：路径原样写入（含空格中文不改写），不动其它键', () => {
+  const env: NodeJS.ProcessEnv = { PI_MEMORY_DIR: 'C:\\fake\\userData\\agent\\memory' };
+  const agentDir = 'C:\\Users\\测试 用户\\AppData\\Roaming\\Electron\\agent';
+  applyForgeAgentEnv(agentDir, env);
+  assert.equal(env.PI_CODING_AGENT_DIR, agentDir);
+  assert.equal(env.PI_MEMORY_DIR, 'C:\\fake\\userData\\agent\\memory', '不得影响 PI_MEMORY_DIR 既有行为');
 });

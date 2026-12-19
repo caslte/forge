@@ -512,10 +512,15 @@ interface MockCancelOpts {
 }
 
 interface MockControl {
-  /** 覆盖/追加方法处理器（返回 { code, message, data } 信封或 null 走默认） */
+  /**
+   * 覆盖/追加方法处理器（返回 { code, message, data } 信封或 null 走默认）。
+   * 可返回 Promise：E2E 用它模拟真实 RPC 延迟（迟到响应的跨会话竞态）。
+   */
   seed(
     method: string,
-    handler: (params: Record<string, unknown>) => Record<string, unknown> | null,
+    handler: (
+      params: Record<string, unknown>,
+    ) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>,
   ): void;
   /** 配置会话的发送脚本；pending 时发送挂起等待脚本绪 */
   onSend(sessionId: string, script: MockScriptItem[]): void;
@@ -582,7 +587,10 @@ const COMPACT_SHRINK_RATIO = 0.4;
 /** 每会话当前上下文用量（支持压缩后回落，默认 DEFAULT_USAGE_TOKENS） */
 const mockUsage = new Map<string, number>();
 
-const seedHandlers = new Map<string, (params: Record<string, unknown>) => Record<string, unknown> | null>();
+const seedHandlers = new Map<
+  string,
+  (params: Record<string, unknown>) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>
+>();
 const sendScripts = new Map<string, MockScriptItem[]>();
 const sendInFlight = new Map<string, Promise<void>>();
 /** CV-S09 待发队列（模拟 pi followUp）：sessionId -> FIFO 文本；流式中入队，脚本结束后派发 */
@@ -1077,6 +1085,9 @@ export const bridge: ForgeBridge = {
       // 默认无目标；E2E 用 __forgeMock.seed 注入具体目标快照。
       case 'goal/status':
         return { code: 0, message: 'ok', data: { goal: null } };
+      // CV-S15：浏览器 mock 没有会话转录，默认无步骤；E2E 用 __forgeMock.seed 注入快照。
+      case 'conversation/getTodoSnapshot':
+        return { code: 0, message: 'ok', data: { snapshot: null } };
       // goal 设置（设置页）：与真实 goalSettingsMethods 同语义——缺省=不改，
       // null=删除该键，正整数=写入（mock 下让 GoalSettings.load/save 走得通）。
       case 'goal/getSettings':

@@ -7,16 +7,20 @@ import SuggestionChips from './SuggestionChips.vue';
 import TodoPanel from './TodoPanel.vue';
 import AskUserQuestionPanel from './AskUserQuestionPanel.vue';
 import GoalDialog from './GoalDialog.vue';
+import GoalTrackerPanel from './GoalTrackerPanel.vue';
 import MessageListItem from './MessageListItem.vue';
 import ConversationTimelineRail from './ConversationTimelineRail.vue';
 import ConversationHistoryPopover from './ConversationHistoryPopover.vue';
 import SubagentTabBar from './SubagentTabBar.vue';
 import SubagentResultView from './SubagentResultView.vue';
 import { useCompactBanner } from '../composables/useCompactBanner';
-import { goalRemainingOf, goalRequestOf, replyGoalUi } from '../composables/useGoalState';import { useShellHealth } from '../composables/useShellHealth';
+import { goalRemainingOf, goalRequestOf, replyGoalUi, goalStatusOf, goalStepsEpochOf, consumeGoalStepsPreserve, goalIdOf, setGoalId } from '../composables/useGoalState';import { useShellHealth } from '../composables/useShellHealth';
 import { usePreferences } from '../composables/usePreferences';
 import { useSessionConversation } from '../composables/useSessionConversation';
 import { buildRoundSnapshot, type RoundSnapshot } from '../utils/conversationTimeline';
+import { decideGoalStepOwnership, mergeGoalTodoSnapshots } from '../utils/goalTodoTracker';
+import type { TodoSnapshot } from '../utils/todoPanel';
+import type { GoalStatusSnapshot } from '@forge/core';
 import { solvePopoverPosition, type Rect } from '../utils/popoverPosition';
 import { createReviewModeController, type ReviewModeState } from '../utils/reviewMode';
 import { createFollowGate, isScrollIntentKey } from '../utils/followGate';
@@ -144,6 +148,135 @@ const {
 const activeSessionId = computed(() => props.sessionId ?? createdSessionId);
 const goalRequest = computed(() => goalRequestOf(activeSessionId.value));
 const goalRemaining = computed(() => goalRemainingOf(activeSessionId.value));
+/** 当前会话的状态串（CV-S15 抽屉与状态位同源） */
+const goalStatusText = computed(() => goalStatusOf(activeSessionId.value));
+
+// ===== CV-S15 目标跟踪抽屉 =====
+/** 抽屉开关（点状态位打开；点遮罩/关闭按钮收起） */
+const trackerOpen = ref(false);
+/** 抽屉的目标快照（goal/status：全文 + 用量）；null = 读不到（降级） */
+const trackerGoal = ref<GoalStatusSnapshot | null>(null);
+/** 从转录恢复的步骤快照（RPC）；实时快照更新鲜，合并时实时优先 */
+const rpcTodo = ref<TodoSnapshot | null>(null);
+/** 代次清空标记：新建/清除目标后，旧实时快照与旧转录都不许再填回来 */
+const rpcBlocked = ref(false);
+/** 标记时的实时快照引用：实时快照换成新对象才解除清空标记 */
+let blockAnchor: TodoSnapshot | null = null;
+/**
+ * 请求序号（AC-CV-072 竞态守卫）：切会话 / 再次打开都会自增，
+ * await 回来序号不是最新或会话已变 → 丢弃，迟到响应不得回填当前会话。
+ */
+let trackerGoalSeq = 0;
+let todoSnapshotSeq = 0;
+
+/** 抽屉展示的步骤 = 实时快照优先，其次 RPC 恢复；代次清空期间一律为空 */
+const trackerTodo = computed<TodoSnapshot | null>(() =>
+  mergeGoalTodoSnapshots(todoSnapshot.value, rpcTodo.value, rpcBlocked.value),
+);
+
+function blockSteps(): void {
+  rpcTodo.value = null;
+  rpcBlocked.value = true;
+  blockAnchor = todoSnapshot.value;
+}
+
+/** 新建 / 清除目标 → 立即清空步骤（AC-CV-071）；编辑 / 恢复不自增代次，步骤保留 */
+watch(
+  () => goalStepsEpochOf(activeSessionId.value),
+  () => {
+    blockSteps();
+    trackerGoal.value = null;
+  },
+);
+
+/** 有新的实时 todo 快照到达 → 解除代次清空（只认变化后的新对象） */
+watch(todoSnapshot, (next) => {
+  if (!rpcBlocked.value || next === blockAnchor) return;
+  rpcBlocked.value = false;
+});
+
+/** 目标状态消失（清除）或完成 → 收起抽屉（PRD：清除立即关；完成态终局看工具卡） */
+watch(goalStatusText, (next) => {
+  if (!trackerOpen.value) return;
+  if (next === null || next === '' || next.trim() === 'complete') trackerOpen.value = false;
+});
+
+/** 切会话：抽屉收起，恢复态按新会话重来（步骤本就按 sessionId 隔离） */
+watch(activeSessionId, () => {
+  trackerOpen.value = false;
+  trackerGoal.value = null;
+  rpcTodo.value = null;
+  rpcBlocked.value = false;
+  blockAnchor = null;
+  // 作废所有在途请求：切回来时旧响应也不能算数
+  trackerGoalSeq += 1;
+  todoSnapshotSeq += 1;
+});
+
+/**
+ * 读目标快照并做步骤归属判定（AC-CV-071）。
+ * goal id 读失败（goal=null 且非明确清除）保守保留，不清步骤。
+ */
+async function refreshTrackerGoal(): Promise<void> {
+  const sid = activeSessionId.value;
+  if (sid === null) return;
+  const seq = ++trackerGoalSeq;
+  try {
+    const res = await call<{ goal: GoalStatusSnapshot | null }>('goal/status', { sessionId: sid });
+    // 迟到响应守卫：会话已切走或已有更新的请求 → 丢弃，不写另一个会话的目标
+    if (sid !== activeSessionId.value || seq !== trackerGoalSeq) return;
+    trackerGoal.value = res.goal ?? null;
+    const nextId = res.goal?.id ?? null;
+    const preserve = consumeGoalStepsPreserve(sid);
+    // 新建/清除的清空已由 markGoalStarting / markGoalClearing 的代次完成；
+    // 这里只处理 id 轮换：编辑/恢复保留，未知轮换（如续跑换实例 id）保守保留，
+    // 绝不在正在跑的目标中途把步骤清掉。
+    const decision = decideGoalStepOwnership({
+      prevGoalId: goalIdOf(sid),
+      nextGoalId: nextId,
+      intent: preserve ? 'edit-resume' : 'unknown',
+    });
+    if (decision.reset) blockSteps();
+    if (nextId !== null) setGoalId(sid, decision.goalId);
+  } catch (e) {
+    // 读取失败：保守保留现有步骤与快照，只记日志（降级不弹错）
+    console.warn('[goal-tracker] 读取目标快照失败，保留现有步骤', e);
+  }
+}
+
+/** 从会话转录恢复步骤（重启 / 历史会话）；实时快照存在时合并不覆盖它 */
+async function loadTodoSnapshot(): Promise<void> {
+  const sid = activeSessionId.value;
+  if (sid === null) return;
+  const seq = ++todoSnapshotSeq;
+  try {
+    const res = await call<{ snapshot: TodoSnapshot | null }>('conversation/getTodoSnapshot', { sessionId: sid });
+    // 迟到响应守卫：会话已切走或已有更新的请求 → 丢弃
+    if (sid !== activeSessionId.value || seq !== todoSnapshotSeq) return;
+    // null 也要写：转录已清空时显式清掉旧值，否则残留上一条 RPC 的步骤
+    rpcTodo.value = res.snapshot;
+  } catch (e) {
+    // RPC 失败 → 降级为「暂无步骤」，不弹错误
+    console.warn('[goal-tracker] 读取步骤快照失败，降级为空', e);
+  }
+}
+
+/** 点状态位：打开抽屉并刷新目标/步骤（先实时后转录，合并顺序由 trackerTodo 保证） */
+async function openGoalTracker(): Promise<void> {
+  trackerOpen.value = true;
+  await refreshTrackerGoal();
+  await loadTodoSnapshot();
+}
+
+/** 抽屉底部操作：复用输入框同一套命令逻辑（编辑回填 / 清除时序守卫），不另写一份 */
+function onTrackerEditGoal(): void {
+  trackerOpen.value = false;
+  void inputRef.value?.editGoal();
+}
+
+function onTrackerCommand(command: string): void {
+  void inputRef.value?.sendGoalCommand(command);
+}
 
 async function replyGoalDialog(payload: { value: string | boolean | null; cancelled: boolean }): Promise<void> {
   const req = goalRequest.value;
@@ -1137,8 +1270,19 @@ onMounted(() => {
           <span>{{ t('chat.backToBottom') }}</span>
         </button>
       </Transition>
-    </div>
 
+      <!-- CV-S15 目标跟踪抽屉：覆盖消息区（不遮挡输入框），点状态位打开；
+           编辑/暂停/恢复/清除复用输入框同一套命令逻辑（AC-CV-074） -->
+      <GoalTrackerPanel
+        :open="trackerOpen"
+        :status-text="goalStatusText"
+        :goal="trackerGoal"
+        :todo-snapshot="trackerTodo"
+        @close="trackerOpen = false"
+        @edit-goal="onTrackerEditGoal"
+        @command="onTrackerCommand"
+      />
+    </div>
     <!-- 结果视图：占据消息区位置（与消息区 v-show 互斥） -->
     <SubagentResultView
       v-if="showResultView && activeSubagent"
@@ -1222,6 +1366,7 @@ onMounted(() => {
         @pick-project="emit('pick-project', $event)"
         @open-project-picker="emit('open-project-picker')"
         @remove-project="emit('remove-project', $event)"
+        @open-goal-tracker="openGoalTracker"
       />
     </div>
 

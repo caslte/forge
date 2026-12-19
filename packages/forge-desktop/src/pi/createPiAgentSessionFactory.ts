@@ -192,6 +192,10 @@ export function createPiAgentSessionFactory(
         timestamp: new Date().toISOString(),
         cwd,
       };
+      // pi 1.8 起 SessionManager.open/create 不再代建 session 目录（改到 pi 自己首次
+      // 写会话文件时）。这里仍由 forge 手写 header，必须先确保父目录存在，否则
+      // writeFileSync 直接 ENOENT，建会话整条链路断掉（0.84 无此问题）。
+      fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, 'utf8');
     }
     manager.setSessionFile(sessionFile);

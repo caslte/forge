@@ -709,5 +709,36 @@ pi-goal 内置受管运行协议（`pi.events` 上的 `pi-goal:start`/`cancel`/`
 用户控制目标的手段是斜杠命令：`/goal <目标>` 启动、`/goal pause` / `resume` / `clear` / `status` 控制。
 **裸 `/goal` 的 TUI 菜单在 GUI 下不可达**，UI 不提供该入口。
 
+**完成报告口径**：终局工具 `goal_complete` / `goal_blocked` / `goal_wait` 的摘要在工具卡上行摘要与展开正文两处都剥离 `Goal complete:` / `Goal blocked:` / `Goal waiting:` 英文前缀（`goalToolDetails.ts` 的 `stripGoalToolResultPrefix`，非 goal 工具不动）；完成报告标题默认中文——forge 启动时在显式注入的 agentDir 写 `forge-goal-summary.zh-CN.md` 并在 `<agentDir>/pi-goal.json` 写 `completionSummary.template`，**仅在用户未自定义该键时写入**（用户配置优先、不覆盖，保留未知键、损坏 JSON 不动）。模板交给 pi-goal 由模型生成最终文案，forge 不改写模型输出。无新增 RPC；模板落盘是主进程启动行为，不经过本模块的对话 RPC。
+
 > 设计与实施记录见 `docs/plan/goal-integration-20261010101023.md`。
+
+## conversation/getTodoSnapshot（RPC 方法，CV-S15 目标跟踪）
+
+**说明**：读取当前会话的步骤快照，供右侧「目标跟踪」抽屉展示。数据源是 rpiv-todo 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），**forge 只读**、不写转录、不自建步骤存储，不改 rpiv-todo 源码。转录缺失 / 损坏 / 空数组视为「暂无步骤」，返回 `snapshot: null`，不抛错。与 CV-S14 的 `goal/status` 一样走磁盘转录、不依赖运行时 lease，故应用重启 / 切回历史会话同样读得出。
+
+请求参数：
+
+| 参数名 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| sessionId | string | 是 | 会话 ID |
+
+响应 data：`{ "snapshot": TodoSnapshot | null }`。`TodoSnapshot` 形状对齐现有 `todoSnapshot` 事件载荷：`{ tasks: Array<{ id: number, subject: string, status: 'pending' | 'in_progress' | 'completed' | 'deleted', activeForm?: string, blockedBy?: number[], owner?: string }>, nextId: number }`。**删除态是 `status: 'deleted'`，没有独立的 `deleted` 字段**；`snapshot = null` 表示当前会话无步骤（**正常结果不是错误**）。
+
+| 错误码 | 含义 |
+|---|---|
+| 1001 | 参数错误（sessionId 非字符串 / 缺失 / 空白） |
+| 1002 | 会话不存在 |
+| 5000 | adapter 读盘抛错（错误被包住，不抛穿到调用方） |
+
+**语义要点**：
+- 多条 `rpiv-todo-state` entry 取**最后写入**的一条（last-write-wins），与 rpiv-todo 的追加语义一致。
+- forge 只做展示投影：抽屉以 `tasks` **全量**渲染（过滤 `status === 'deleted'`、按 id 排序），**不套 `selectVisibleTasks`** —— 后者会隐藏上一轮已完成的项，正是「重启后步骤消失」的根因（见 PRD CV-S15 / AC-CV-069）。
+- 实时快照优先：抽屉同时接收 `todoSnapshot` 实时事件，RPC 结果不反覆盖更新的实时快照（`mergeGoalTodoSnapshots`）。
+- 只读：调用不产生任何转录写入或副作用，重复调用同值幂等。
+- adapter 未实现该能力时降级为 `snapshot:null`（不报错）。
+- mock-bridge 已实现此方法供 e2e（CV-S15 TRACK-E2E-004/005）。
+- 测试路径：`packages/forge-core/test/conversation/goalTodoSnapshot.test.ts`（7 条，A-CV-021/022 + 错误码）与 `packages/forge-desktop/test/pi/readLatestTodoState.test.ts`（4 条，转录读取）。
+
+> 步骤级跟踪的产品决策与边界见 PRD `03_conversation.md` CV-S15；数据与验证关系网见 `docs/test/03_conversation/coverage-matrix.md` §CV-S15。
 

@@ -115,10 +115,22 @@ test('全部形态都能抽出目标全文', () => {
   }
 });
 
-test('折叠后统一成一行摘要', () => {
+test('折叠后统一成 /goal 命令形态（历史回放走 Goal 气泡，与实时一致）', () => {
   for (const prompt of Object.values(PROMPTS)) {
-    assert.equal(collapseGoalPrompt(prompt), '目标已启动：写一个for循环 1-5');
+    assert.equal(collapseGoalPrompt(prompt), '/goal 写一个for循环 1-5');
   }
+});
+
+test('折叠输出能被现有命令识别为 goal（走 Goal 命令气泡渲染）', () => {
+  const collapsed = collapseGoalPrompt(PROMPTS.initial);
+  // 不跨包 import forge-ui 的 extractCommandFromMessage：会把 UI 包的 i18n 依赖带进
+  // forge-desktop 测试（脆弱）。这里用与其完全同源的判据断言输出形态：
+  // 行首 / + 无空白 token（[A-Za-z][\w:-]*）+ 空白 + 正文。
+  const parsed = /^\/([A-Za-z][\w:-]*)(?:[ \t]+([\s\S]*))?$/.exec(collapsed);
+  assert.deepEqual(
+    { name: parsed?.[1], rest: (parsed?.[2] ?? '').trim() },
+    { name: 'goal', rest: '写一个for循环 1-5' },
+  );
 });
 
 test('普通用户消息 → 不识别（不能误伤正常聊天）', () => {
@@ -139,9 +151,9 @@ test('前导空白不影响识别（转录可能带换行）', () => {
   assert.equal(isGoalInjectedPrompt(`\n\n  ${PROMPTS.initial}`), true);
 });
 
-test('抽不到目标时折叠成通用文案（不能变空白）', () => {
+test('抽不到目标时折叠成安全占位（仍是 /goal 命令，不能变空白）', () => {
   const noObjective = 'Goal mode is active.\n\n<goal_objective>\n\n</goal_objective>';
-  assert.equal(collapseGoalPrompt(noObjective), '目标已启动');
+  assert.equal(collapseGoalPrompt(noObjective), '/goal （目标内容未记录）');
 });
 
 test('非字符串输入不抛异常', () => {

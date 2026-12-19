@@ -51,6 +51,7 @@ import {
   tryResolveForgeSessionFile,
 } from './pi/piSessionPaths.ts';
 import { createPiAgentSessionFactory } from './pi/createPiAgentSessionFactory.ts';
+import { ensureGoalSummaryTemplate } from './pi/piGoalSummaryTemplate.ts';
 import { createSlashCommandResources } from './pi/slashCommandResources.ts';
 import { PiModelsFileAdapter } from './pi/piModelsFileAdapter.ts';
 import {
@@ -168,6 +169,10 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   // agentDir 单点解析（生产 = <userData>/agent，main.ts 注入）：trust store、会话转录、
   // models.json、skill 写入根全部从这一根派生，杜绝多处各自缺省造成读写裂脑。
   const agentDir = resolvePiAgentDir(deps.piAgentDir);
+  // 目标完成报告默认中文模板：启动时维护一次（模板文件 / pi-goal.json 都只写一次，
+  // 不覆盖用户自定义），不在会话/请求路径里写盘。仅在显式注入 agentDir 时执行
+  // （生产 main.ts 必注入）：测试/未注入不得用 ~/.pi 兜底写盘。写盘失败内部吞掉。
+  if (deps.piAgentDir !== undefined) ensureGoalSummaryTemplate(agentDir);
   const piModelsPath = deps.piModelsPath ?? path.join(agentDir, 'models.json');
   const projectService = new ProjectService(
     store,

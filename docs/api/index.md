@@ -70,8 +70,9 @@ goal 不单列模块，挂在模块 03「对话与消息」下，完整契约见
 | 方法 | `goal/status` | 读当前目标全文 + 精确计数（数据源＝会话转录的 `goal-state` entry） |
 | 方法 | `goal/getSettings` | 读 `pi-goal.json`（automaticTurns / noProgressTurns） |
 | 方法 | `goal/saveSettings` | 读-改-写 `pi-goal.json`，保留未知键 |
+| 方法 | `conversation/getTodoSnapshot` | CV-S15 目标跟踪：读会话转录 `rpiv-todo-state`（last-write-wins）返回 TodoSnapshot，供右侧抽屉展示步骤 |
 
-> 设计稿与实施记录：`docs/plan/goal-ui-completion-20261103095500.md`、`docs/plan/goal-integration-20261010101023.md`。
+> 设计稿与实施记录：`docs/plan/goal-ui-completion-20261103095500.md`、`docs/plan/goal-integration-20261010101023.md`；目标跟踪见 PRD `03_conversation.md` CV-S15。
 
 ## 更新规则
 

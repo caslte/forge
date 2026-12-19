@@ -66,12 +66,15 @@ export function extractGoalObjective(content: string): string | null {
 }
 
 /**
- * 把注入提示词折叠成一行摘要。
+ * 把注入提示词折叠成 `/goal <objective>` 命令形态。
  *
- * 形如 `目标已启动：写一个for循环 1-5`。
- * 抽不到目标时用固定文案 —— 至少要让人知道"这里有一条目标指令"，不能显示成空白。
+ * 历史回放走 MessageCard → extractCommandFromMessage 的命令气泡渲染：只有行首
+ * `/goal` 才会被识别成 Goal 命令并渲染图标/Goal 标签，与实时发送保持一致。
+ * 旧的 `目标已启动：<objective>` 是普通文案，切回会话时样式会退化成普通气泡。
+ * 抽不到目标时给安全占位 `/goal （目标内容未记录）` —— 仍是合法 /goal 命令，
+ * 既有 Goal 图标又不显示英文长提示词，不能变空白。
  */
 export function collapseGoalPrompt(content: string): string {
   const objective = extractGoalObjective(content);
-  return objective === null ? '目标已启动' : `目标已启动：${objective}`;
+  return objective === null ? '/goal （目标内容未记录）' : `/goal ${objective}`;
 }

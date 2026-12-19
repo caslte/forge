@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | 01 | 项目管理 | test/01_project/coverage-matrix.md | 已确认 | unit/api/e2e 内嵌矩阵 | 01 |
 | 02 | 会话管理 | test/02_session/coverage-matrix.md | 已确认 | e2e.md（多窗口）| 02 |
-| 03 | 对话与消息 | test/03_conversation/coverage-matrix.md | 已确认（含 CV-S14 目标可见面） | e2e.md（流式/XSS/会话历史导航/斜杠命令/Todo 面板/ask_user_question 问卷/目标可见面全路径）；test-cases-change-log.md（本次变更说明） | 03 |
+| 03 | 对话与消息 | test/03_conversation/coverage-matrix.md | 已确认（含 CV-S14 目标可见面、CV-S15 目标跟踪面板） | e2e.md（流式/XSS/会话历史导航/斜杠命令/Todo 面板/ask_user_question 问卷/目标可见面全路径/目标跟踪全路径含流程图）；test-cases-change-log.md（本次变更说明） | 03 |
 | 04 | 工具执行展示 | test/04_tool/coverage-matrix.md | 已确认 | e2e.md（Diff）| 04 |
 | 05 | 模型与 Provider | test/05_model/coverage-matrix.md | 已确认 | api.md（keychain）+ 扩展 MP-S05/MP-S06（思考级别/上下文 1M）| 05 |
 | 06 | 子 Agent 管理 | test/06_subagent/coverage-matrix.md | 已确认 | unit.md（状态机/门控/兜底）+ e2e.md（Tab 栏/结果视图/停止级联）| 06 |
@@ -28,7 +28,7 @@
 |---|---|---|---|---|---|---|
 | 01 | 4/4 (100%) | 9/10 适用 (90%) | 100% | 100% | 100% | 查询组合不适用 |
 | 02 | 8/8 (100%) | 10/10 (100%) | 100% | 100% | 100% | 扩展 SM-S08 导出会话交接包（AC-SM-031~041，U-SM-008~010 + A-SM-012/013 + E-SM-012）。**关键断言 AC-SM-033（转录逐字节一致）由 desktop 单测承担** —— 浏览器环境拿不到真实盘，e2e 测打包必然自证，故本组只覆盖入口与编排 |
-| 03 | 8/8 (100%) | 9/10 适用 (90%) | 100% | 100% | 100% | 查询组合不适用；E-CV-004 为 manual 补充（安全）但 P0 断言已覆盖；扩展 CV-S06 已确认（AC-CV-014~019，U-CV-006~008 + E-CV-007~011）；CV-S07 压缩（AC-CV-020~025，A-CV-008~010 + E-CV-012/013）；扩展 CV-S08 已确认（AC-CV-026~033，U-CV-011/012 + A-CV-011~013 + E-CV-014~018 + PIC-007，mock 之外含真实集成层）；扩展 CV-S11 Todo 面板（AC-CV-037~042，U-CV-016~021 + A-CV-015 + E-CV-020~025）；扩展 CV-S12 ask_user_question（AC-CV-043~050，U-CV-022~025 + A-CV-016 + E-CV-026~027）；扩展 CV-S14 目标可见面（AC-CV-056~067，U-CV-026~034 + U-GOAL-GEO-001 + A-CV-017~020 + GOAL-E2E-001~008 + SETTINGS-E2E-001 + GEOM-E2E-001~007，5 条边界契约 BC-CV-005~009）。**注：本行「功能点覆盖」计数（8/8）未随后续扩展更新，与 PRD 03 现有 14 个功能点（CV-S01~S14）不一致，待整理** |
+| 03 | 8/8 (100%) | 9/10 适用 (90%) | 100% | 100% | 100% | 查询组合不适用；E-CV-004 为 manual 补充（安全）但 P0 断言已覆盖；扩展 CV-S06 已确认（AC-CV-014~019，U-CV-006~008 + E-CV-007~011）；CV-S07 压缩（AC-CV-020~025，A-CV-008~010 + E-CV-012/013）；扩展 CV-S08 已确认（AC-CV-026~033，U-CV-011/012 + A-CV-011~013 + E-CV-014~018 + PIC-007，mock 之外含真实集成层）；扩展 CV-S11 Todo 面板（AC-CV-037~042，U-CV-016~021 + A-CV-015 + E-CV-020~025）；扩展 CV-S12 ask_user_question（AC-CV-043~050，U-CV-022~025 + A-CV-016 + E-CV-026~027）；扩展 CV-S14 目标可见面（AC-CV-056~067，U-CV-026~034 + U-GOAL-GEO-001 + A-CV-017~020 + GOAL-E2E-001~008 + SETTINGS-E2E-001 + GEOM-E2E-001~007，5 条边界契约 BC-CV-005~009）；CV-S15 目标跟踪面板（AC-CV-068~076，U-CV-035~038 + A-CV-021/022 + TRACK-E2E-001~007，2 条边界契约 BC-CV-010/011）。**注：本行「功能点覆盖」计数（8/8）未随后续扩展更新，与 PRD 03 现有 15 个功能点（CV-S01~S15）不一致，待整理** |
 | 04 | 4/4 (100%) | 9/10 适用 (90%) | 100% | 100% | 100% | 查询组合不适用；E-TE-004 manual 属补充 |
 | 05 | 6/6 (100%) | 17/17 适用 (100%) | 100% | 100% | 100% | MP-S05/MP-S06 已全量覆盖；E-MP-008 max 动画为 visual 补充，P0 断言由 U-MP-008 覆盖 |
 | 06 | 8/8 (100%) | 21/24 适用 (87.5%) | 100% | 100% | 100% | 权限角色/查询组合/持久化完整性 3 项不适用有据（单用户无角色、单维查询、列表明确不持久化）；真实链路由 PIC-006 承接 |
@@ -49,7 +49,20 @@
 
 - **①改了哪些用例**：`03_conversation/coverage-matrix.md` 新增第 0 步数据关系网（5 实体）/验证关系网（AC-CV-056~064 共 9 条，其中写入类 7 条）/边界契约表（BC-CV-005~009，均标注单测/fixture 或 e2e 测试路径）；新增「CV-S14 主流程」覆盖基线 9 条 AC（056~064）+ unit（U-CV-026~034）+ api（A-CV-017~020）+ e2e 索引（GOAL-E2E-001~008 / SETTINGS-E2E-001）；几何段占位 `AC-GOAL-GEO-001~003` 回填为正式 `AC-CV-065~067`。`e2e.md` 新增「CV-S14 全路径」9 条用例正文 + 覆盖汇总。
 - **②为什么改**：QA 评审 P0-1（测试设计缺档、无关系网/变更说明）、R02 配套（PRD 补 CV-S14 后 AC 需回填正式编号）；把 v6.36 已实现的 goal 可见面纳入可核验的测试设计，覆盖 3 个 P0（状态机/设置/终局 details）与相关 P1。
-- **③哪些是回归项**：U-CV-028（goalStatus 12 例）、U-CV-029（goalPhase 13 例，含 waiting 映射修复）、U-CV-030（goalChipLabel 6 例）、U-CV-034（goalToolDetails 7 例）、U-CV-033（piGoalSettings 7 例）、U-GOAL-GEO-001（几何 6 例）、GEOM-E2E-001~007、E-CV-001 发送链路、AC-CV-009（CV-S04 cancelStream）、TE-S05 details 透传；以上均为既有功能，共享同一份数据/通道，优先级不低于 P1。新增项：GOAL-E2E-001~008、SETTINGS-E2E-001、U-CV-027/031/032、A-CV-017~020；阶段4返工补 AC-CV-061 取消流保护用例（`goalStatusClearGuard.test.ts` 6 条 + `goalStage2AWiring.test.ts` 6 条），forge-ui 单测由 602 升至 609。
+- **③哪些是回归项**：U-CV-028（goalStatus 14 例）、U-CV-029（goalPhase 13 例，含 waiting 映射修复）、U-CV-030（goalChipLabel 6 例）、U-CV-034（goalToolDetails 9 例，含英文前缀剥离）、U-CV-033（piGoalSettings 7 例）、U-GOAL-GEO-001（几何 6 例）、GEOM-E2E-001~007、E-CV-001 发送链路、AC-CV-009（CV-S04 cancelStream）、TE-S05 details 透传；以上均为既有功能，共享同一份数据/通道，优先级不低于 P1。新增项：GOAL-E2E-001~008、SETTINGS-E2E-001、U-CV-027/031/032/039、A-CV-017~020、BC-CV-012；阶段4返工补 AC-CV-061 取消流保护用例（`goalStatusClearGuard.test.ts` 6 条 + `goalStage2AWiring.test.ts` 6 条）。forge-ui 单测最新终值见下方（629）。
+- **追加（2026-12-18，状态位隐藏轮次）**：AC-CV-058 口径改为「所有相位显示状态词、不显示自动轮次/∞」，悬停 title 剥掉 automatic 段但保留等待原因；`goalChipLabel.test.ts` / `goalMenuTitle.test.ts` 各 +1 条断言用例（forge-ui 单测 609 → **611**，实跑 611/611）；`goal.spec.ts` E-GOAL-001 与 `goalVisibleSurface.spec.ts` GOAL-E2E-003/004 断言同步；用量摘要（GOAL-E2E-007）与终局卡片（GOAL-E2E-008）不在本次范围、复跑通过。详见 `test/03_conversation/test-cases-change-log.md`。
+
+## 本次测试用例变更说明（CV-S15 目标跟踪面板，2026-12-18，已实现并有实测数字）
+
+> 对应 PRD 03 CV-S15（AC-CV-068~076），完整版见 `test/03_conversation/test-cases-change-log.md`。实现已交付（未提交），实测数字如下。
+
+- **①改了哪些用例**：`coverage-matrix.md` 新增 CV-S15 第 0 步数据关系网（3 实体）+ 验证关系网（9 条 AC、写入类 6 条全挂一跳连带）+ 边界契约表（BC-CV-010/011）；新增覆盖基线 9 条 AC（068~076，含必测/关联验证/边界契约列）+ unit（U-CV-035~038）+ api（A-CV-021/022）+ e2e 索引（TRACK-E2E-001~007）。`e2e.md` 新增 §CV-S15：数据/控制流程图（谁发起→谁执行→看什么→数据往哪走）+ 7 条用例正文 + 覆盖汇总 7 行。`api/03_conversation.md` + `api/index.md` 补 `conversation/getTodoSnapshot` 契约。
+- **②为什么改**：用户从 demo 选定方向 B（步骤级）+ 右侧抽屉；产品调研确认复用 rpiv-todo 转录可零改插件源码实现步骤跟踪与重启恢复。需把 CV-S15 的 9 条 AC 纳入可核验的测试设计，重点覆盖步骤全量不隐藏、跨目标归属、重启恢复、降级空态与状态位只显状态词口径。
+- **③哪些是回归项**：CV-S14 状态位/操作浮窗（AC-CV-058/059/061）、CV-S11 TodoPanel 可见子集过滤（AC-CV-039）、CV-S05 历史装载（AC-CV-011）、模块 04 IPC 契约、canvasHint 注入、终局卡片与用量摘要（不在本次范围）——均共享同一份数据/通道，优先级不低于 P1，设计断言未改。新增项：TRACK-E2E-001~007、U-CV-035~038、A-CV-021/022、AC-CV-068~076、CV-S15、BC-CV-010/011（均经 grep 确认未占用）。
+
+**实测数字（QA 返工 + 中文化 + env 钉根后）**：forge-ui **629/629**、forge-core 609/609、forge-extensions 109/109、forge-desktop **484 tests / 478 pass / 3 fail / 3 skipped**（3 条存量）；typecheck exit 0；E2E TRACK-E2E-001~007 7 passed、`goalVisibleSurface` **9 passed**、五 spec 合并 48 passed。实现口径变化：状态位操作浮窗并入抽屉底部，完成/清除后抽屉自动收起；已适配 pi-goal 0.58.3 状态串（`tok left`/`tok over`/`token limit`/`paused*` 等，旧格式兼容），引导仅对 active/tok left 注入；无 todo 时不渲染步骤区/引导文案；终局工具摘要去 `Goal complete:` 等英文前缀、完成报告默认中文模板（用户自定义 template 优先）；主进程启动钉根 `PI_CODING_AGENT_DIR` 使模板与 `continuationLimits` 与 pi-goal 同根（路径已打通，真实报告待真机验收）。历史数字：625/472（返工前）、627/472（QA 返工后）、629/481·475（中文化后）均为旧快照，当前为 629/484·478。
+
+**追加（2026-12-19，启动 env 钉根修复）**：新增用例 U-CV-040（`piRuntime.test.ts` +3 条 `applyForgeAgentEnv`：未设置写入 / 已设置保留 / 路径原样且不碰 `PI_MEMORY_DIR`），挂 AC-CV-064；回归项 `piRuntime.test.ts` 原 6 条、desktop 全量 484、typecheck、`git diff --check`；本轮改的是主进程 env 接线，mock e2e 不经 `main.ts`、不纳入验证。详见 `test/03_conversation/test-cases-change-log.md`。
 
 ## 指标口径
 

@@ -9,7 +9,7 @@
  * 用量、终局证据、设置卡九条全路径。
  */
 import { test, expect, type Page } from '@playwright/test';
-import { attachHealthGuards, waitForMock, seedSessions, expandAllProjects } from './helpers/index';
+import { attachHealthGuards, waitForMock, seedSessions, seedHistory, expandAllProjects } from './helpers/index';
 
 declare global {
   interface Window {
@@ -43,6 +43,10 @@ async function openSession(page: Page): Promise<void> {
     mkSession(SESSION_ID, 'goal 会话'),
     mkSession(OTHER_SESSION_ID, '其它会话'),
   ]);
+  // 一条历史消息：避免空会话的 hero 态把输入框浮到消息区中央，挡住抽屉底部操作区。
+  const opener = [{ id: 'm1', role: 'user', content: '开始一个目标', ts: '2026-12-18T01:00:00.000Z' }];
+  await seedHistory(page, SESSION_ID, opener);
+  await seedHistory(page, OTHER_SESSION_ID, opener);
   await page.reload();
   await waitForMock(page);
   await expect(page.locator('.tree-panel')).toBeVisible();
@@ -112,31 +116,43 @@ async function enterGoalMode(page: Page): Promise<void> {
   await page.locator('.add-menu .menu-item').nth(1).click();
 }
 
-/** 打开目标标记的操作浮窗 */
+/** 打开目标跟踪抽屉（CV-S15：点状态位正文；底部操作区沿用 CV-S14 语义） */
 async function openStatusMenu(page: Page): Promise<void> {
   await expect(page.locator('.goal-chip')).toBeVisible();
   await page.locator('.goal-chip .chip-label').click();
-  await expect(page.locator('.status-menu')).toBeVisible();
+  await expect(page.locator('.tracker')).toBeVisible();
 }
 
 async function menuLabels(page: Page): Promise<string[]> {
-  return page.locator('.status-menu .menu-item .mi-label').allTextContents();
+  return page.locator('.tracker .tk-foot .btn').allTextContents();
 }
 
-/** 注入终局工具事件（先 started 建索引，再 completed 带 details） */
-async function emitTool(page: Page, name: string, details: Record<string, unknown>, sid = SESSION_ID): Promise<void> {
+/** 点遮罩收起抽屉 */
+async function closeTracker(page: Page): Promise<void> {
+  await page.locator('.tracker-backdrop').click();
+  await expect(page.locator('.tracker')).toHaveCount(0);
+}
+
+/** 注入终局工具事件（先 started 建索引，再 completed 带 details）；summary 走 result.text，即卡片行摘要 */
+async function emitTool(
+  page: Page,
+  name: string,
+  details: Record<string, unknown>,
+  sid = SESSION_ID,
+  summary = '',
+): Promise<void> {
   await page.evaluate(
-    ({ name: n, details: d, sessionId }) => {
+    ({ name: n, details: d, sessionId, text }) => {
       const id = 'goal-' + n + '-' + Math.random().toString(36).slice(2);
       const tool = { name: n, input: {} };
       window.__forgeMock!.emit(sessionId, 'tool.started', { toolEventId: id, tool });
       window.__forgeMock!.emit(sessionId, 'tool.completed', {
         toolEventId: id,
         tool,
-        result: { text: '', image: null, details: d },
+        result: { text, image: null, details: d },
       });
     },
-    { name, details, sessionId: sid },
+    { name, details, sessionId: sid, text: summary },
   );
 }
 
@@ -211,12 +227,13 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     await expect(page.locator('.compose-input')).not.toHaveAttribute('placeholder', GOAL_PLACEHOLDER);
   });
 
-  test('GOAL-E2E-003：状态位随状态串出现；active 显轮次、其它显状态词；waiting 显等待原因；complete 不残留；多会话隔离', async ({ page }) => {
+  test('GOAL-E2E-003：状态位随状态串出现；active 显状态词不显轮次、其它显状态词；waiting 显等待原因；complete 不残留；多会话隔离', async ({ page }) => {
     await expect(page.locator('.goal-chip')).toHaveCount(0);
 
     await emitStatus(page, 'active 3m · automatic 12/25');
     await expect(page.locator('.goal-chip')).toBeVisible();
-    await expect(page.locator('.goal-chip .chip-text')).toHaveText('12/25');
+    await expect(page.locator('.goal-chip .chip-text')).toHaveText('进行中');
+    await expect(page.locator('.goal-chip .chip-label')).not.toHaveAttribute('title', /automatic/);
 
     await emitStatus(page, 'paused · automatic 12/25');
     await expect(page.locator('.goal-chip .chip-text')).toHaveText('已暂停');
@@ -246,32 +263,33 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     await expect(page.locator('.goal-chip')).toBeVisible();
   });
 
-  test('GOAL-E2E-004：操作浮窗按相位给动作；active=编辑/暂停/清除，paused/blocked/needs-user=编辑/恢复/清除，unknown=仅清除，点遮罩关闭', async ({ page }) => {
+  test('GOAL-E2E-004：抽屉底部操作按相位给动作；active=编辑/暂停/清除，paused/blocked/needs-user=编辑/恢复/清除，unknown=仅清除，点遮罩关闭', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 12/25');
     await openStatusMenu(page);
+    await expect(page.locator('.tracker .state-badge')).toHaveText('进行中');
     expect(await menuLabels(page)).toEqual(['编辑目标', '暂停', '清除']);
     // 同相位不同时暂停+恢复
     expect(await menuLabels(page)).not.toContain('恢复');
-    await page.locator('.goal-backdrop').click();
-    await expect(page.locator('.status-menu')).toHaveCount(0);
+    await closeTracker(page);
 
     for (const s of ['paused · automatic 12/25', 'blocked · automatic 12/25']) {
       await emitStatus(page, s);
       await openStatusMenu(page);
       expect(await menuLabels(page)).toEqual(['编辑目标', '恢复', '清除']);
-      await page.locator('.goal-backdrop').click();
+      await closeTracker(page);
     }
 
     // waiting → needs-user，必须有恢复入口（P1-2）
     await emitStatus(page, 'waiting review monitor · automatic 12/25');
     await openStatusMenu(page);
     expect(await menuLabels(page)).toEqual(['编辑目标', '恢复', '清除']);
-    await page.locator('.goal-backdrop').click();
+    await closeTracker(page);
 
     // unknown → 仅清除
     await emitStatus(page, 'weird-unknown-state');
     await openStatusMenu(page);
     expect(await menuLabels(page)).toEqual(['清除']);
+    await closeTracker(page);
   });
 
   test('GOAL-E2E-005：编辑目标回填 goal.text 全文并发送 /goal edit <全文>；读不到目标则提示且不发裸命令', async ({ page }) => {
@@ -289,7 +307,7 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     });
     await emitStatus(page, 'active 3m · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(0).click(); // 编辑目标
+    await page.locator('.tracker .tk-foot .btn').nth(0).click(); // 编辑目标
     // 全文回填（含空格换行不截断）
     await expect(page.locator('.compose-input')).toHaveValue(fullText);
     await expect(page.locator('.compose-input')).toHaveAttribute('placeholder', GOAL_PLACEHOLDER);
@@ -303,7 +321,7 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     await seedGoal(page, null);
     await emitStatus(page, 'active 3m · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(0).click();
+    await page.locator('.tracker .tk-foot .btn').nth(0).click();
     await expect(page.locator('.toast')).toContainText('读不到当前目标，无法编辑');
     expect(await sentCommands(page)).toHaveLength(1); // 未新增
   });
@@ -315,21 +333,21 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     // 暂停
     await emitStatus(page, 'active 3m · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(1).click(); // 暂停
+    await page.locator('.tracker .tk-foot .btn').nth(1).click(); // 暂停
     expect(await sentCommands(page)).toEqual([{ sid: SESSION_ID, content: '/goal pause' }]);
     await expect(page.locator('.conv-messages-inner')).not.toContainText('/goal pause');
 
     // 恢复
     await emitStatus(page, 'paused · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(1).click(); // 恢复
+    await page.locator('.tracker .tk-foot .btn').nth(1).click(); // 恢复
     expect((await sentCommands(page)).map((x) => x.content)).toEqual(['/goal pause', '/goal resume']);
     await expect(page.locator('.conv-messages-inner')).not.toContainText('/goal resume');
 
     // 清除 + cancelStream
     await emitStatus(page, 'active 3m · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(2).click(); // 清除
+    await page.locator('.tracker .tk-foot .btn').nth(2).click(); // 清除
     expect((await sentCommands(page)).map((x) => x.content)).toEqual(['/goal pause', '/goal resume', '/goal clear']);
     await expect.poll(() => page.evaluate(() => (window as any).__goalCancels)).toBe(1);
     await expect(page.locator('.conv-messages-inner')).not.toContainText('/goal clear');
@@ -353,7 +371,7 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     });
     await emitStatus(page, 'active 3m · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(0).click(); // 编辑 → 进入目标模式展示用量
+    await page.locator('.tracker .tk-foot .btn').nth(0).click(); // 编辑 → 进入目标模式展示用量
     const usage = page.locator('.goal-usage');
     await expect(usage).toBeVisible();
     const items = await usage.locator('.goal-usage-item').allTextContents();
@@ -375,7 +393,7 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
     });
     await emitStatus(page, 'paused · automatic 12/25');
     await openStatusMenu(page);
-    await page.locator('.status-menu .menu-item').nth(0).click();
+    await page.locator('.tracker .tk-foot .btn').nth(0).click();
     const items2 = await page.locator('.goal-usage .goal-usage-item').allTextContents();
     expect(items2).not.toContain('token 0');
     expect(items2).not.toContain('已运行时长 0 秒');
@@ -384,39 +402,60 @@ test.describe('goal 可见面全路径（GOAL-E2E-001~008 + SETTINGS-E2E-001）'
 
   test('GOAL-E2E-008：goal_complete/blocked/wait 卡片标题与证据行齐全；缺字段省略行；非 goal 工具 details 不被消费', async ({ page }) => {
     // 完成
-    await emitTool(page, 'goal_complete', {
-      goal: { text: '开发登录模块', automaticModelTurns: 12, tokenBudget: 100000, tokensUsed: 42000 },
-      goal_id: 'g1',
-      summary: '已交付',
-    });
+    await emitTool(
+      page,
+      'goal_complete',
+      {
+        goal: { text: '开发登录模块', automaticModelTurns: 12, tokenBudget: 100000, tokensUsed: 42000 },
+        goal_id: 'g1',
+        summary: '已交付',
+      },
+      SESSION_ID,
+      'Goal complete: 已交付',
+    );
     const complete = page.locator('.tool-calls').filter({ hasText: '目标完成' });
     await expect(complete).toContainText('开发登录模块');
     await expect(complete).toContainText('已交付');
+    await expect(complete).not.toContainText('Goal complete:');
     await expect(complete.locator('.goal-detail-row')).toHaveCount(4);
 
     // 受阻（含 reason/evidence/repeated）
-    await emitTool(page, 'goal_blocked', {
-      goal: { text: '接入支付', automaticModelTurns: 3 },
-      goal_id: 'g2',
-      reason: '接口变更',
-      evidence: '日志出现 401',
-      repeated_turns: 3,
-    });
+    await emitTool(
+      page,
+      'goal_blocked',
+      {
+        goal: { text: '接入支付', automaticModelTurns: 3 },
+        goal_id: 'g2',
+        reason: '接口变更',
+        evidence: '日志出现 401',
+        repeated_turns: 3,
+      },
+      SESSION_ID,
+      'Goal blocked: 接口变更',
+    );
     const blocked = page.locator('.tool-calls').filter({ hasText: '目标受阻' });
     await expect(blocked).toContainText('接口变更');
     await expect(blocked).toContainText('日志出现 401');
     await expect(blocked).toContainText('连续轮次');
+    await expect(blocked).not.toContainText('Goal blocked:');
 
     // 等待（含 reason + resume_at）
-    await emitTool(page, 'goal_wait', {
-      goal: { text: '等审批' },
-      goal_id: 'g3',
-      reason: '等待人工审批',
-      resume_at: Date.parse('2030-01-01T00:00:00Z'),
-    });
+    await emitTool(
+      page,
+      'goal_wait',
+      {
+        goal: { text: '等审批' },
+        goal_id: 'g3',
+        reason: '等待人工审批',
+        resume_at: Date.parse('2030-01-01T00:00:00Z'),
+      },
+      SESSION_ID,
+      'Goal waiting: 等审批',
+    );
     const waiting = page.locator('.tool-calls').filter({ hasText: '等待外部事件' });
     await expect(waiting).toContainText('等待人工审批');
     await expect(waiting).toContainText('唤醒时间');
+    await expect(waiting).not.toContainText('Goal waiting:');
 
     // 缺字段：goal_complete 无 details 内容 → 卡片在但证据行 0
     await emitTool(page, 'goal_complete', {});

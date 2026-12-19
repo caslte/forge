@@ -324,6 +324,30 @@ export interface PiConversationAdapter {
    * 未实现 / 无目标 / 转录不可读时一律返回 null（UI 据此当作无目标）。
    */
   getGoalStatus?(sessionId: string): Promise<GoalStatusSnapshot | null> | GoalStatusSnapshot | null;
+  /**
+   * 读取当前会话的步骤快照（CV-S15，2026-12-18）。
+   *
+   * 数据源是 rpiv-todo 写在会话转录里的 `rpiv-todo-state` custom entry（last-write-wins），
+   * adapter 负责读盘；本方法与 getGoalStatus 同构，只做参数校验与错误映射。
+   * 未实现 / 转录缺失 / 损坏 / 无步骤 → null（UI 据此降级为「暂无步骤」）。
+   */
+  getTodoSnapshot?(sessionId: string): Promise<TodoSnapshot | null> | TodoSnapshot | null;
+}
+
+/**
+ * 步骤快照（CV-S15，对齐 UI TodoSnapshot / rpiv-todo TaskDetails 形状）。
+ * forge 只读转录，**不重新解释** rpiv-todo 的任务语义。
+ */
+export interface TodoSnapshot {
+  tasks: Array<{
+    id: number;
+    subject: string;
+    status: 'pending' | 'in_progress' | 'completed' | 'deleted';
+    activeForm?: string;
+    blockedBy?: number[];
+    owner?: string;
+  }>;
+  nextId: number;
 }
 
 /**
@@ -903,6 +927,34 @@ export class ConversationService {
       return { ok: true, data: { goal: goal ?? null } };
     } catch (err) {
       return { ok: false, code: 5000, message: `读取目标失败: ${toMessage(err)}` };
+    }
+  }
+
+  /**
+   * 读取当前会话的步骤快照（CV-S15）。
+   *
+   * 只读取数：rpiv-todo 把步骤写在会话转录的 `rpiv-todo-state` entry 里，adapter 负责读盘，
+   * 本方法只做参数校验与错误映射。无快照 / 适配器未实现 → `{ snapshot: null }`
+   * （不是错误：绝大多数会话没有目标、自然也没有步骤）。
+   */
+  async getTodoSnapshot(
+    params: { sessionId?: unknown },
+  ): Promise<ConversationResult<{ snapshot: TodoSnapshot | null }>> {
+    const sessionId = params?.sessionId;
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      return { ok: false, code: 1001, message: '参数错误：sessionId 必须为非空字符串' };
+    }
+    if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
+      return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    if (this.adapter.getTodoSnapshot === undefined) {
+      return { ok: true, data: { snapshot: null } };
+    }
+    try {
+      const snapshot = await this.adapter.getTodoSnapshot(sessionId);
+      return { ok: true, data: { snapshot: snapshot ?? null } };
+    } catch (err) {
+      return { ok: false, code: 5000, message: `读取步骤快照失败: ${toMessage(err)}` };
     }
   }
 

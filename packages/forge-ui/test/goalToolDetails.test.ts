@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { goalToolRows } from '../src/utils/goalToolDetails.ts';
+import { goalToolRows, stripGoalToolResultPrefix } from '../src/utils/goalToolDetails.ts';
 
 const goal = {
   text: '把登录页修好',
@@ -80,4 +80,18 @@ test('goal 里缺 tokenBudget 时不拼 "18400 / undefined"', () => {
     summary: 'done',
   });
   assert.equal(valueOf(rows, 'tool.goalTokens'), undefined);
+});
+
+// 目标完成输出中文化（2026-12-19）：工具行摘要不再显示 Goal complete/blocked/waiting 英文前缀
+test('stripGoalToolResultPrefix：三个 goal 终局工具去掉英文前缀，只留中文内容', () => {
+  assert.equal(stripGoalToolResultPrefix('goal_complete', 'Goal complete: 已交付'), '已交付');
+  assert.equal(stripGoalToolResultPrefix('goal_blocked', 'Goal blocked: 接口变更'), '接口变更');
+  assert.equal(stripGoalToolResultPrefix('goal_wait', 'Goal waiting: 等审批'), '等审批');
+});
+
+test('stripGoalToolResultPrefix：大小写不敏感、允许多空格；无前缀与非 goal 工具原样返回', () => {
+  assert.equal(stripGoalToolResultPrefix('GOAL_COMPLETE', '  goal   complete :   已交付  '), '已交付');
+  assert.equal(stripGoalToolResultPrefix('goal_complete', '已交付'), '已交付');
+  assert.equal(stripGoalToolResultPrefix('goal_complete', ''), '');
+  assert.equal(stripGoalToolResultPrefix('read_file', 'Goal complete: 保留英文'), 'Goal complete: 保留英文');
 });

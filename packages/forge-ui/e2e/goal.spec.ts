@@ -99,14 +99,15 @@ test.describe('goal 状态徽标', () => {
     await openSession(page);
   });
 
-  test('E-GOAL-001：状态行到达即渲染徽标，并带轮次用量', async ({ page }) => {
+  test('E-GOAL-001：状态行到达即渲染徽标，显示状态词不显示轮次', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 12/25');
 
     const chip = page.locator('.goal-chip');
     await expect(chip).toBeVisible();
     await expect(chip).toHaveClass(/is-active/);
-    // 运行中 chip 文案是轮次（goalChipLabel：只有 active 显示轮次），「烧了多少」必须露出
-    await expect(chip).toContainText('12/25');
+    // 运行中 chip 显示状态词「进行中」；自动轮次后台计数，界面不展示
+    await expect(chip).toContainText('进行中');
+    await expect(chip).not.toContainText('12/25');
   });
 
   test('无目标时不渲染徽标（不占底栏空间）', async ({ page }) => {

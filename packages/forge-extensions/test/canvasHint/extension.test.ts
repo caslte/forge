@@ -141,7 +141,7 @@ test('扩展注册形态：name 唯一、只挂 before_agent_start', () => {
 });
 
 test('钩子往返：本轮 systemPrompt 被替换，且不改写下轮基准（返回值不含入参之外的副作用）', async () => {
-  let captured: ((event: { prompt: string; systemPrompt: string }) => Promise<{ systemPrompt: string }>) | null = null;
+  let captured: ((event: { messageType: string; prompt: string; systemPrompt: string }) => Promise<{ systemPrompt?: string }>) | null = null;
   const pi = {
     on(_event: string, handler: unknown) {
       captured = handler as never;
@@ -149,9 +149,17 @@ test('钩子往返：本轮 systemPrompt 被替换，且不改写下轮基准（
   };
   registerCanvasHint(pi as never);
   assert.ok(captured);
-  const hook = captured as (e: { prompt: string; systemPrompt: string }) => Promise<{ systemPrompt: string }>;
-  const res = await hook({ prompt: '画个流程图', systemPrompt: BASE });
-  assert.ok(res.systemPrompt.includes('## Diagram output contract'));
+  const hook = captured as (e: { messageType: string; prompt: string; systemPrompt: string }) => Promise<{ systemPrompt?: string }>;
+  const res = await hook({ messageType: 'user', prompt: '画个流程图', systemPrompt: BASE });
+  assert.ok(res.systemPrompt?.includes('## Diagram output contract'));
   // 入参字符串不可变：下一轮 pi 仍拿原始基准
   assert.equal(BASE, 'You are a coding agent.');
+});
+
+test('pi 1.2 custom before_agent_start 无 prompt：canvas hint 放过，不注入画图约束', async () => {
+  let captured: ((event: { messageType: string; message: unknown; systemPrompt: string }) => Promise<{ systemPrompt?: string }>) | null = null;
+  registerCanvasHint({ on(_event: string, handler: unknown) { captured = handler as never; } } as never);
+  const hook = captured as (e: { messageType: string; message: unknown; systemPrompt: string }) => Promise<{ systemPrompt?: string }>;
+  const res = await hook({ messageType: 'custom', message: { role: 'custom', content: '画图' }, systemPrompt: BASE });
+  assert.deepEqual(res, {}, 'custom 轮次不得返回 systemPrompt');
 });

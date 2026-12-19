@@ -34,6 +34,8 @@ export type ForgeMethod =
   | 'conversation/getContextUsage'
   | 'conversation/compact'
   | 'conversation/getSlashCommands'
+  // CV-S15（2026-12-18）：读当前会话步骤快照（rpiv-todo 转录 last-write-wins）
+  | 'conversation/getTodoSnapshot'
   | 'tool/queryToolEvents'
   | 'model/queryProviderList'
   | 'model/saveProvider'

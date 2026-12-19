@@ -5,6 +5,14 @@
 > 来源：2026-11-03 用户「我记得我加入过 goal 的插件，把这个插件集成进来，你设计一下」，
 > 经多轮交互定稿（`+` 圆钮 / 状态位独立 / 附件不可被顶掉 / 不加含糊按钮 / 轮次上限留空）。
 
+### 状态位隐藏自动轮次（2026-12-18 用户裁定）
+
+- 用户反馈状态位上的 `0/25` 干扰，明确「不想看这个数字，后台计数就行」。
+- **状态位**（`goalChipLabel.ts`）：所有相位统一显示状态词（进行中 / 已暂停 / 受阻 / 等待中 / 预算用尽 / 已完成），不再显示 `12/25` / `12/∞`。
+- **浮窗标题**（`goalMenuTitle.ts`）：改为「进行中」+ token 预算，去掉「自动 x/y」；**悬停 title**（`GoalTools.vue`）：从 pi-goal 原文剥掉 `automatic` 段，保留等待原因 / 耗时 / 预算等排障信息。
+- 轮次计数、上限判断、设置页 `automaticTurns`、状态解析全部不变；编辑面板用量摘要与终局工具卡片不受影响。
+- 验证：`goalChipLabel.test.ts` / `goalMenuTitle.test.ts` 15/15；forge-ui `npm test` 611/611（609 + 新增 2 条）；typecheck exit 0；goal + geometry + settings 四 spec 合并 e2e 41/41。
+
 ### 解决的问题
 
 2026-10-10 已补过一轮宿主能力（uiContext + 徽标 + 弹窗），但用户可见面仍有 8 个缺口：
@@ -98,6 +106,66 @@ GUI 不可达、设置页无目标配置、`GoalPanel.vue` 设计里列了却从
 设计：`docs/plan/goal-ui-completion-20261103095500.md`；API：`docs/api/03_conversation.md`
 新增 `goal/status` / `goal/getSettings` / `goal/saveSettings` 三节；PRD 索引新增 goal 扩展条目
 （编号 CV-S14；CV-S12 已归 ask_user_question，见 `prd/index.md`）。
+
+> 注：v6.36「未做」里的「GoalPanel 详情面板」在后续 CV-S15 中以**右侧抽屉目标跟踪面板**形态落地（方向 B 步骤级跟踪），该项不再成立；其余未做项不变。
+
+## v6.37（目标跟踪面板：步骤级跟踪 + 右侧抽屉，CV-S15）
+
+> 来源：用户看完 goal 可见面后提出「差一个这个目标的跟踪」，从 demo（`prototypes/goal-tracker-demo.html`）选定方向 B（步骤级跟踪）+ 位置 A（右侧抽屉）。
+
+### 改动（已实现，待 QA 复评）
+
+- **目标跟踪抽屉**：点输入框状态位打开右侧抽屉（`GoalTrackerPanel.vue`），展示目标全文（长文展开/收起）、状态、用量（来自 `goal/status`）与全量步骤清单（completed ✓ / in_progress ● 高亮 / pending ○、完成数、进度条）；点遮罩/关闭按钮收起；目标完成 / 清除后抽屉自动收起（`ConversationView.vue` 监听状态串为 null/空/complete）。
+- **状态位操作浮窗并入抽屉**：点状态位不再弹小型操作浮窗，改为打开抽屉，原浮窗的编辑 / 暂停·恢复 / 清除动作移到抽屉底部操作区（命令语义与相位规则沿用 CV-S14，清除仍走 AC-CV-061 时序守卫）。这是相对 v6.36 的口径变化。
+- **步骤数据零改插件**：复用 `@juicesharp/rpiv-todo` 写进会话转录的 `rpiv-todo-state` custom entry，经新 RPC `conversation/getTodoSnapshot` **只读**最后一条（last-write-wins）投影为 TodoSnapshot；**不写转录、不自建步骤存储、不改 pi-goal / rpiv-todo 源码**。抽屉读 `tasks` 全量（过滤 deleted、按 id 排序），**不套 `selectVisibleTasks` 的跨轮隐藏**。实时快照优先、RPC 不反覆盖；转录缺失/损坏/空 → `snapshot:null` 降级。
+- **目标模式引导**：forge 自有 goalBridge 扩展在 `before_agent_start` 钩子向系统提示追加「先用 todo 拆 3–8 步、做一步标一步」引导；对 `messageType: 'user' | 'custom'` 都注入（pi 1.10 联合事件，续跑轮是 custom），非目标轮零注入，含幂等；不改插件源码。
+- **步骤归属与恢复**：goal id 以 `goal/status` 转录读取值为准；新建/清除用代次立即清空、编辑/恢复打一次性保留标记；id 轮换原因不明时保守保留。重启恢复读转录 `rpiv-todo-state`。
+- **降级**：无 todo / RPC 失败 / 空 snapshot 时**整块步骤区不渲染**（无引导文案 / 空步骤区 / 进度条），只显全文/状态/用量；状态位仍只显状态词不出现 0/25，完成态沿用 R04 隐藏 chip。
+
+### QA 返工（pi-goal 0.58.3 状态串 + 4 项 P1，2026-12-18）
+
+- **0.58.3 状态串适配**（`goalStatus.ts`）：识别 `active 3m`、`82k tok left`、`20k tok over`、`token limit`、`paused*`（含 `paused · stalled` / `paused prev limit` / `paused auto 25/25`）、`waiting`、`blocked`、`usage limit`、`complete`；旧 `… · automatic x/y` 格式继续兼容。
+- **口径**：`tok left` = 进行中 + 剩余预算标签；**`tok over` = 预算用尽 + 超出标签，动作 编辑/恢复/清除**；`token limit` = 预算用尽；`paused*` = 已暂停；`waiting` = 等待中；`usage limit` = 额度用尽；`blocked` = 受阻；`complete` = 已完成。
+- **引导活跃判定收紧**（`goalTodoPrompt.ts`）：`isActiveGoalStatus` 只对旧 `active …`、新 `active 3m`、`… tok left` 注入 todo 引导；paused*/blocked/waiting/usage limit/token limit/tok over/complete 不注入。
+- **长文展开/收起**（`GoalTrackerPanel.vue`）：目标全文 >240 字符或 6 行才显示「展开全文/收起」原生按钮，`aria-expanded` 同步，关闭抽屉复位。
+- **跨会话竞态**（`ConversationView.vue`）：RPC await 后校验会话未变且序号最新，切会话作废在途请求，`snapshot:null` 显式清零；判别性负向验证（临时删守卫 → 用例复红 → 恢复通过）。
+
+### 空态口径调整（2026-12-19）
+
+- **无 todo 时整块步骤区不渲染**（`GoalTrackerPanel.vue`）：删掉「目标进行中，暂无步骤；可让模型先拆步…」引导文案与空进度条，抽屉只保留头部状态、目标全文、用量；有步骤时清单 / 完成数 / 进度条不变。用户口径：目标进行中就够了，没有步骤时后面不要显示。
+- **配套**：`trackGoalPanel.spec.ts` 无步骤场景断言改为 `toHaveCount(0)`，PRD AC-CV-073 / 测试设计 / 变更说明同步；e2e `trackGoalPanel` 7 passed（改前 4 条因 `.empty-hint` 可见失败 → 改后全绿），typecheck exit 0。
+
+### 关闭按钮几何修正（2026-12-19）
+
+- **现象 / 根因**：目标跟踪抽屉头部 `.tk-close` 是固定 26×26 图标按钮，但未覆盖全局 `button { padding: 6px 14px }`；`box-sizing: border-box` 下横向内边距 28px 超过 26px 宽度，内容盒被挤成 0，`×` 向右溢出，实测按钮被撑到 **30px 宽**，视觉上像被拉宽的胶囊。不是设计改动，是全局按钮内边距回归。
+- **修复**：`.tk-close` 补 `padding: 0; flex: none;`（`line-height: 1` 原有），保持 26×26、圆角、边框、背景、悬停与 `title`/`aria-label` 不变；不改 `global.css`。原型 `prototypes/goal-tracker-demo.html` 同步同一口径。
+- **回归锁**：`trackGoalPanel.spec.ts` TRACK-E2E-001 增加几何断言（宽高均 26 且相等、`scrollWidth <= clientWidth`、`scrollHeight <= clientHeight`）；判别性验证：未修代码上 RED「关闭按钮宽度应为 26，实测 30」，修后 GREEN。forge-ui 单测 **629/629**、typecheck exit 0；e2e `trackGoalPanel` **7 passed**。
+
+### 目标完成输出中文化（2026-12-19）
+
+- **完成报告默认中文模板**：forge 启动时在**显式注入的** agentDir 写一次中文模板 `forge-goal-summary.zh-CN.md`（`piGoalSummaryTemplate.ts`），并在 `pi-goal.json` 写入 `completionSummary.template` 指向它。**只在用户没有自定义 `completionSummary.template` 时写入**——用户自定义模板优先、不覆盖；保留 JSON 未知键、损坏的 JSON 不动、原子写；未注入 agentDir 的调用点（如测试回退）不执行，避免误写系统 `~/.pi`。模板标题为「## 目标 / 结果 / 改动 / 验证 / 备注（可选）」，结构对齐 pi-goal 默认 summary.md。
+- **工具行去英文前缀**：`goalToolDetails.ts` 新增 `stripGoalToolResultPrefix`，`ToolCallCard.vue` 行摘要与展开正文都去掉 `Goal complete:` / `Goal blocked:` / `Goal waiting:` 三种英文前缀（大小写不敏感、多空格），中文摘要保留；非 goal 工具不处理。GOAL-E2E-008 对三个终局工具均断言英文前缀不出现。
+- **口径边界**：模板最终文案由模型按提示词生成，单测只保证模板 / 配置正确；前缀正则只覆盖上述三种英文前缀；用户 `pi-goal.json` 已损坏时按设计不动（中文模板不生效，但不影响 Forge 启动）。
+- **根因修复（PI_CODING_AGENT_DIR 钉根）**：此前主进程只设 `PI_MEMORY_DIR`、**没有设 `PI_CODING_AGENT_DIR`**；in-process 的 pi-goal 走 pi SDK `getAgentDir()`，无该 env 就回落 `~/.pi/agent`，那里没有 `pi-goal.json`，所以上面的中文模板与设置页轮次配置（`continuationLimits` 的 `automaticTurns` / `noProgressTurns`）都读不到、报告仍是英文标题。现 `piRuntime.ts` 新增 `applyForgeAgentEnv(agentDir, env)`，用 `??=` 钉根（外部已设该 env 则保留、不覆盖）；`main.ts` 在 `forgeAgentDir` 解析后、`createForgeCore` 之前调用一次。模板与轮次配置从此与 pi-goal 同根、都从 `<userData>/agent` 读取。进程级验证：重启实例的环境变量确已指向该目录、`~/.pi` 无文件被改写、配置与中文模板都在；**真实模型报告标题与轮次值生效仍待真机发一次目标验收**。
+
+### 验证（已跑）
+
+- **单测（四包全量）**：forge-ui **629/629**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **484 tests / 478 pass / 3 fail / 3 skipped**（3 条为存量失败，非本轮）。历史对比：返工前 625/609/107/472 → QA 返工后 627/609/109/472 → 中文化后 forge-ui 629 / desktop 481/475 → 本轮 env 钉根 +3 条后 desktop 484/478（+3 为 `piRuntime.test.ts` 新增，481/475 为此前快照、非当前值）。
+- **定向新增**：`goalTracker.test.ts` 13、`goalTodoSnapshot.test.ts` 7、`goalTodoHint.test.ts` 10、`goalStatus.test.ts` 14（0.58.3 表驱动）、`readLatestTodoState.test.ts` 4；中文化轮新增 `piGoalSummaryTemplate.test.ts` 8、`createForgeCore.test.ts` +1、`goalToolDetails.test.ts` +2（共 9）、GOAL-E2E-008 三终局工具英文前缀断言；本轮 env 钉根新增 `piRuntime.test.ts` +3（`applyForgeAgentEnv` 未设置写入 / 已设置保留 / 路径原样且不碰 `PI_MEMORY_DIR`），该文件 9/9。
+- **typecheck**：`npm run typecheck` exit 0；`git diff --check` exit 0。
+- **E2E（`FORGE_E2E_PORT=51732`）**：`trackGoalPanel` TRACK-E2E-001~007 **7 passed**；`goalVisibleSurface` **9 passed（28.9s）**（含 GOAL-E2E-008）；五 spec 合并（goalFloatingMenuGeometry + goalVisibleSurface + goal + trackGoalPanel + settings）**48 passed**。
+- **存量失败（非本轮）**：`todoPanel.spec.ts` 的 TSC-E2E-009b（把本轮 `ConversationView.vue` 改动 stash 后重复 5 次仍 5/5 失败，hero 抬升过渡期 TodoPanel 与输入框相交）。
+- **遗留风险**：应用重启后的真实恢复、真实 `before_agent_start` 注入目前只有 mock E2E + 单测，真实 pi 进程验证需重启应用后补；代次清空只在内存，清除后立即重启可能重现转录旧步骤（此时无状态位、抽屉不可达，影响有限）。
+- **历史遗留**：`goalMenuTitle.ts` 已无生产调用方（旧状态浮窗移除后只剩测试引用），按返工单不清理、不影响计数。
+
+### 改动文件（23：修改 14 + 新增 9）
+
+- 修改：forge-ui `ConversationView.vue`/`InstructionInput.vue`/`GoalTools.vue`/`useGoalState.ts`/`bridge.ts`/`mock-bridge.ts` 与 `goal.spec.ts`/`goalVisibleSurface.spec.ts`/`goalFloatingMenuGeometry.spec.ts`；forge-core `conversationService.ts`/`conversationMethods.ts`/`index.ts`；forge-desktop `ipc-contract.ts`/`pi/piConversationAdapter.ts`；forge-extensions `goalBridge/extension.ts`。
+- 新增：`GoalTrackerPanel.vue`、`utils/goalTodoTracker.ts`、`pi/readLatestTodoState.ts`、`goalBridge/goalTodoPrompt.ts` 及 `goalTracker.test.ts`/`goalTodoSnapshot.test.ts`/`goalTodoHint.test.ts`/`readLatestTodoState.test.ts`/`e2e/trackGoalPanel.spec.ts`。
+
+### 文档
+
+- PRD `03_conversation.md` CV-S15 + AC-CV-068~076；API `03_conversation.md` + `index.md` 补 `conversation/getTodoSnapshot`；DB `schema.md` 补 rpiv-todo 转录只读语义；测试设计两网 + 流程图 + 7 条 e2e；《本次测试用例变更说明》见 `test-cases-change-log.md`。
 
 ## v6.35 (P2 样本 #1：暗色主题 porcelain 派生色翻车 —— paper/ink 上收宿主按主题计算)
 

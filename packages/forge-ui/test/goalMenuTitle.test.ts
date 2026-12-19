@@ -27,39 +27,53 @@ const t = ((key: string, params?: { turns: string }) => {
   return key;
 }) as Parameters<typeof goalMenuTitle>[1];
 
-test('浮窗标题：运行中 = 「进行中 · 自动 3/25」（不是原始状态串）', () => {
+test('浮窗标题：运行中 = 「进行中」（不拼自动轮次）', () => {
   const view = parseGoalStatus('active 27s · automatic 3/25');
   assert.ok(view);
   const title = goalMenuTitle(view, t);
   assert.equal(title.includes('active'), false, '不能出现 pi-goal 的英文状态词');
   assert.equal(title.includes('automatic'), false, '不能出现 automatic 原文');
-  assert.equal(title, '进行中 · 自动 3/25');
+  assert.equal(title.includes('3/25'), false, '不能出现轮次计数');
+  assert.equal(title, '进行中');
+});
+
+test('浮窗标题：各种轮次形态都不出现（0/25、12/∞、Unlimited、paused 12/25）', () => {
+  for (const status of [
+    'active 3m · automatic 0/25',
+    'active 3m · automatic 12/∞',
+    'active 3m · automatic Unlimited',
+    'paused · automatic 12/25',
+  ]) {
+    const view = parseGoalStatus(status);
+    assert.ok(view);
+    const title = goalMenuTitle(view, t);
+    assert.equal(/自动|automatic|\d+\/\d+|∞/.test(title), false, `${status} → ${title} 不应含轮次`);
+  }
 });
 
 test('浮窗标题：无目标时回落为「目标」文案', () => {
   assert.equal(goalMenuTitle(null, t), '目标');
 });
 
-test('浮窗标题：暂停态显示「已暂停 · 自动 3/25」', () => {
+test('浮窗标题：暂停态显示「已暂停」，不带轮次', () => {
   const view = parseGoalStatus('paused · automatic 3/25');
   assert.ok(view);
-  assert.equal(goalMenuTitle(view, t), '已暂停 · 自动 3/25');
+  assert.equal(goalMenuTitle(view, t), '已暂停');
 });
 
-test('浮窗标题：带 token 预算时一并显示', () => {
+test('浮窗标题：带 token 预算时保留预算，但不带自动轮次', () => {
   const view = parseGoalStatus('active 18k/100k · automatic 3/25');
   assert.ok(view);
   const title = goalMenuTitle(view, t);
   assert.equal(title.startsWith('进行中'), true);
-  assert.equal(title.includes('自动 3/25'), true);
+  assert.equal(title.includes('18k/100k'), true);
+  assert.equal(title.includes('自动 3/25'), false);
 });
 
-test('浮窗标题：文案经 translator 渲染（英文界面不能出中文）', () => {
-  const view = parseGoalStatus('active 27s · automatic 3/25');
-  assert.ok(view);
-  const en = ((key: string, params?: { turns: string }) =>
-    key === 'input.goal.autoTurns' ? `auto ${params?.turns ?? ''}` : 'Goal') as Parameters<typeof goalMenuTitle>[1];
-  assert.equal(goalMenuTitle(view, en), '进行中 · auto 3/25');
+test('浮窗标题：无目标时经 translator 渲染（英文界面不能出中文）', () => {
+  const en = ((key: string) =>
+    key === 'input.goal.menuLabel' ? 'Goal' : key) as Parameters<typeof goalMenuTitle>[1];
+  assert.equal(goalMenuTitle(null, en), 'Goal');
 });
 
 test('「编辑目标」的命令是前缀（必须以空格结尾），由调用方拼全文', () => {
