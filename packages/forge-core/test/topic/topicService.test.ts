@@ -292,3 +292,33 @@ test('U-TOP-009 archive：memoryStore 返回 1008 时错误码原样透传且话
     cleanup(env.root);
   }
 });
+
+test('U-TOP-010 archive：300 字按正文口径（剥行首 `- `），带前缀边界可归档', async () => {
+  const env = makeEnv();
+  try {
+    // 带 `- ` 前缀 + 300 字正文：前缀不占额度 → 可归档，落盘正文为 300 字（不含前缀）
+    const created = env.topics.create({ groupId: env.groupId, title: 't1' });
+    assert.ok(created.ok);
+    const withPrefix = `- ${'a'.repeat(300)}`;
+    const ok = await env.topics.archive(created.data.topic.topicId, withPrefix);
+    assert.ok(ok.ok);
+    assert.equal(ok.data.memoryAppended, true);
+    const memoryFile = path.join(env.root, 'memory', 'groups', env.groupId, 'MEMORY.md');
+    const entries = parseMemoryFile(fs.readFileSync(memoryFile, 'utf8'));
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0]?.text, 'a'.repeat(300), '落盘正文不含 `- ` 前缀');
+
+    // 带 `- ` 前缀 + 301 字正文 → 剥前缀后仍 301 → 1008，保持 open、不写盘
+    const created2 = env.topics.create({ groupId: env.groupId, title: 't2' });
+    assert.ok(created2.ok);
+    const tooLong = `- ${'b'.repeat(301)}`;
+    const bad = await env.topics.archive(created2.data.topic.topicId, tooLong);
+    assert.equal(!bad.ok && bad.code, 1008);
+    assert.equal(env.store.getTopic(created2.data.topic.topicId)?.state, 'open');
+    assert.equal(env.store.getSession(created2.data.sessionId)?.archivedAt, null);
+    const entries2 = parseMemoryFile(fs.readFileSync(memoryFile, 'utf8'));
+    assert.equal(entries2.length, 1, '超限不得新增落盘条目');
+  } finally {
+    cleanup(env.root);
+  }
+});

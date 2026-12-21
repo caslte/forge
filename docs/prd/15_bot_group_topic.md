@@ -49,7 +49,7 @@
 | AC-BG-010 | 建话题 = 建会话 | 同一事务写 `topics` 行与 `SessionRecord{kind='group-topic', workDir=群 workDir, engine='pi', projectPath=null}`；返回 `{ topic, sessionId }`；sessionId 唯一 |
 | AC-BG-011 | 参与者校验 | participants 必须都是群成员（否则 1001），自动去重 |
 | AC-BG-012 | 话题列表 | 按群返回话题；群不存在 1002 |
-| AC-BG-013 | 归档话题 | 结论非空时经 memoryStore 写群记忆（`source: archive` + `topic`）；正文换行折叠为空格、连续空白压成一个并 trim 成单行（`topics.conclusion` 保留原文含换行）；折叠后 >300 字 → 1008 且话题保持 open；写记忆失败错误码原样透传、不归档；话题 `state='archived'` + `archivedAt`；会话 `archivedAt=now`；已归档再归档 1007 |
+| AC-BG-013 | 归档话题 | 结论非空时经 memoryStore 写群记忆（`source: archive` + `topic`）；正文换行折叠为空格、连续空白压成一个并 trim 成单行（`topics.conclusion` 保留原文含换行）；300 字按正文计（剥行首 `- `，前缀不占额度），超限 → 1008 且话题保持 open；写记忆失败错误码原样透传、不归档；话题 `state='archived'` + `archivedAt`；会话 `archivedAt=now`；已归档再归档 1007 |
 | AC-BG-014 | 空结论归档 | 空/空白结论不写记忆（`memoryAppended=false`），仍完成归档 |
 
 ### FP-4 级联与事件

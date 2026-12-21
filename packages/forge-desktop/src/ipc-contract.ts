@@ -422,8 +422,7 @@ export type ForgeEvent =
   | 'bot.changed'
   | 'group.changed'
   | 'topic.created'
-  | 'topic.archived'
-  | 'session.archived';
+  | 'topic.archived';
 
 /** 全部事件名运行时数组（主进程遍历注册转发，避免遗漏事件） */
 export const FORGE_EVENTS: readonly ForgeEvent[] = [
@@ -468,7 +467,6 @@ export const FORGE_EVENTS: readonly ForgeEvent[] = [
   'group.changed',
   'topic.created',
   'topic.archived',
-  'session.archived',
 ];
 
 /** 子 Agent 信息（API 06 §0 业务对象；与 forge-ui types.ts 的 Subagent 字段一致） */

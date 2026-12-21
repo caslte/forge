@@ -179,7 +179,10 @@ export class TopicService {
     const oneLine = original.replace(/\r\n|\r|\n/g, ' ').replace(/\s+/g, ' ').trim();
     let memoryAppended = false;
     if (oneLine !== '') {
-      if (oneLine.length > 300) {
+      // 300 字按正文口径计：与 memoryStore 的 createEntry 一致，先剥行首 `- ` 再判长
+      // （落盘时 memoryStore 会补回 `- `，用户结论本身带 `- ` 不应占额度）
+      const body = oneLine.startsWith('- ') ? oneLine.slice(2) : oneLine;
+      if (body.length > 300) {
         return {
           ok: false,
           code: 1008,

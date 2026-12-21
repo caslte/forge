@@ -40,6 +40,14 @@ test('forge-core 发出的全部事件通道均已登记 FORGE_EVENTS 转发白�
   assert.ok(emitted.size > 0, '未扫描到任何 events.emit 通道，正则或目录可能失效');
 
   const registered = new Set<string>(FORGE_EVENTS);
+  // 显式判重（Set 去重会掩盖重复）：main.ts 按数组逐条注册监听，重复项 → 事件转发两次
+  assert.equal(
+    FORGE_EVENTS.length,
+    registered.size,
+    `FORGE_EVENTS 含重复项（主进程会重复转发）: ${
+      FORGE_EVENTS.filter((ev, i) => FORGE_EVENTS.indexOf(ev) !== i).join(', ')
+    }`,
+  );
   const missing = [...emitted].filter((ch) => !registered.has(ch));
   assert.deepEqual(
     missing,

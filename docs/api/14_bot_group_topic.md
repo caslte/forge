@@ -85,7 +85,8 @@
 - `conclusion` 非空时经 `MemoryService.appendSession` 写群记忆（按群不按话题，
   `source: archive` + `topic: <topicId>`，走 memoryStore 串行队列）。
 - **结论正文规范化**：写记忆前把换行（`\r\n|\r|\n`）折叠为空格、连续空白压成一个并 trim，
-  写成**一条单行**记忆；`topics.conclusion` 仍保存用户原文（含换行）。折叠后正文
+  写成**一条单行**记忆；`topics.conclusion` 仍保存用户原文（含换行）。300 字上限按**正文**计——
+  先剥掉行首 `- ` 再判长（与 `api/12_memory.md` 正文口径一致，前缀不占额度）；折叠后正文
   >300 字 → **1008**（message 提示缩短结论），话题保持 open、会话不归档、不写盘。
 - 记忆写入失败（含 1008「全 pinned 且移无可移」）时错误码**原样透传**，话题保持 open、
   会话不归档、状态不落盘；memoryStore 溢流规则见 `api/12_memory.md` 与契约 §3.6.4
