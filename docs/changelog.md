@@ -1,5 +1,47 @@
 # 变更日志
 
+## v6.44（引擎抽象端口 + 常驻记忆注入：三线 MVP 的 P1b 底座）
+
+> 来源：P0 契约（`docs/plan/mvp-bot-org-p0-contract.md` §8.1 引擎边界、§3.6.3 记忆注入）。
+> 本段只记**已实现**的内部行为；引擎下拉、Bot 设置等 UI 属 P2/P3，未做。
+
+### 引擎端口（`forge-core/src/agent/`）
+
+- 新增 `AgentRuntime`（引擎 ID + 能力表 + 会话适配器）与 `AGENT_ENGINES` 能力表：
+  目标 / 步骤 / 提问 / 审批 / 子代理五项能力逐项声明，**v1 只声明 pi**。
+- `ConversationService` 改持**路由后的 adapter**（`createRoutedAgentAdapter`）：按
+  `SessionRecord.engine` 分发；缺省/空串按 pi（旧数据没有该字段）。
+- **未接入的引擎不静默回落 pi**：该会话第一条消息即明确失败（`引擎未接入: <id>`）。
+  回落会让用户以为引擎选对了，实际在用 pi 跑。
+- 新增 RPC `agent/queryAgentList`：只返回 `available=true` 的引擎，UI 引擎下拉与建会话
+  校验共用这一份（见 `docs/api/13_agent.md`）。
+- 可选能力（队列编辑 / 压缩 / 回填 / goal / todo）按目标引擎是否实现**动态挂载**；
+  未实现时返回与「adapter 未实现」同形的降级值，服务层既有判据不变。
+
+### 常驻记忆注入（`forge-extensions/src/memoryBridge/`）
+
+- 新内联扩展 `forge-memory-bridge`：`before_agent_start` 每轮把该会话作用域的
+  `MEMORY.md` 拼进系统提示（与 `canvas_hint` 同款，只对本轮生效）。
+- **快照按会话**（key = sessionId）：同段会话内该块逐字节稳定；文件 mtime 变化 /
+  压缩后 / 会话切换才重读。不能用进程级单份快照——同进程多会话会串。
+- 预算 `residentChars = clamp(2% × 模型上下文窗口, 4000, 作用域上限)`；作用域上限
+  user 32000 / bot 8000 / group 12000。超预算**保留最新 + pinned**，块尾附
+  「另有 N 条未注入，可用 recall 查询」，不静默丢。
+- 只读：本扩展不写任何文件。写入是 P2 的 `remember/forget/recall` 与侧栏/归档的事。
+- 开关由宿主工厂 `memoryScopeFor` 决定：**未注入 = 不装该扩展**，旧调用行为不变。
+
+### 边界（本轮不做）
+
+- pi-memory 仍在推荐清单里、仍会加载（清理在 P3）——普通会话此时会有短暂双份注入。
+- Bot 身份块 / 群公告注入（P2/P4）、`remember/forget/recall` 写工具（P2）、自动复盘
+  （P2b）、引擎下拉 UI（P3）均未做。
+
+### 验证
+
+`npm run typecheck` 0；`@forge/core` 623、`@forge/extensions` 123、
+`@forge/desktop` 505 pass + 3 skip、`@forge/ui` 665，全绿。
+
+
 ## v6.43（目标跟踪改顶部灵动岛：统一容器 + 等宽行，CV-S15 重写）
 
 > 来源：用户 2026-12-19~21 三轮反馈定稿——「顶部设计不对，用上一半窄边的这种」「展开面积太大，尽量缩小但是能把事情说清楚」「多目标和任务是一个整体而不是几个个体，统一折叠，点击每条展开对应的」「灵动岛的作用应该是一个需要给用户看的多功能的一个提示窗，类似 iphone 一样」。

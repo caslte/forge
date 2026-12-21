@@ -22,6 +22,12 @@ export * from './suggestNextSteps/index.ts';
 export * from './canvasHint/index.ts';
 
 /**
+ * memoryBridge：按会话作用域注入 MEMORY.md（P1b，契约 §3.6.3）。
+ * 只读注入；快照按会话；预算 `clamp(2% × 窗口, 4000, scopeCap)`。
+ */
+export * from './memoryBridge/index.ts';
+
+/**
  * goalBridge：把 pi-goal 的宿主适配（交互 + 状态）接入 forge GUI，不改 pi-goal 源码。
  * 设计与实测结论见 docs/plan/goal-integration-20261010101023.md。
  */

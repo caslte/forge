@@ -29,6 +29,9 @@ import {
   SubagentService,
   SUBAGENT_DONE_TIMEOUT_MS,
   createFileApi,
+  // FORGE-005 / P1b：引擎端口与路由（契约 §8.1）
+  createAgentApi,
+  createRoutedAgentAdapter,
   type RpcResult,
   type ModelsFileAdapter,
   type KeychainAdapter,
@@ -43,6 +46,7 @@ import {
   type MinimalPiSession,
   type PiAgentSessionFactory,
 } from './pi/piConversationAdapter.ts';
+import { createAgentRuntimeRegistry } from './agent/piAgentRuntime.ts';
 import { PiSessionAdapter } from './pi/piSessionAdapter.ts';
 import {
   ensureFreeWorkspaceDir,
@@ -447,7 +451,25 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     return fallbackModel;
   };
 
-  const conversationService = new ConversationService(conversationAdapter, {
+  // FORGE-005 / P1b：引擎路由（契约 §8.1）。
+  // v1 只有 pi，路由层此时等价于直连；先接上是为了「会话引擎从 store 读」这条链路
+  // 从第一天就走通（未接入的引擎在第一条消息时明确失败，不静默回落 pi）。
+  const agentApi = createAgentApi();
+  /**
+   * 会话引擎（契约 §1.1 `SessionRecord.engine`）。
+   *
+   * 用结构读取而不是直接取 `session.engine`：该字段由 FORGE-004（P1a，存储层）落到
+   * `SessionRecord`，两个分支并行开发。结构读取在字段落地前后都成立，落地后
+   * 也不需要回来改一行——字段语义完全一致（缺省/空串 = pi）。
+   */
+  const readSessionEngine = (sessionId: string): string | null | undefined =>
+    (store.getSession(sessionId) as { engine?: string | null } | undefined)?.engine;
+  const routedConversationAdapter = createRoutedAgentAdapter({
+    registry: createAgentRuntimeRegistry(conversationAdapter),
+    engineOf: (sessionId: string) => readSessionEngine(sessionId),
+  });
+
+  const conversationService = new ConversationService(routedConversationAdapter, {
     // CV-S08：会话模式上报未到 / 草稿态模式直查的轻量资源 port（skills+模板，不加载扩展）
     slashCommandResources: createSlashCommandResources(agentDir),
     sessionExists: (id: string) => store.getSession(id) !== undefined,
@@ -986,6 +1008,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     ...piMethods,
     ...updaterMethods,
     ...releaseNotesMethods,
+    // FORGE-005 / P1b：引擎清单（UI 引擎下拉的唯一数据源，v1 只列 pi）
+    ...agentApi.methods,
     // 更新调试开关（main.ts 读 userData/updater-debug.json；enabled=true 时前端显示调试控制台）
     'app/getUpdateDebug': async () => ({
       code: 0,

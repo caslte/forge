@@ -237,5 +237,28 @@ export type {
 export { FileApi, createFileApi } from './rpc/fileMethods.ts';
 export type { FileApiDeps } from './rpc/fileMethods.ts';
 
+// 引擎端口与路由（FORGE-005 / P1b，契约 §8.1）
+export {
+  AGENT_ENGINES,
+  isAgentEngineId,
+  listAvailableEngines,
+} from './agent/capabilities.ts';
+export type {
+  AgentCapabilities,
+  AgentEngineId,
+  AgentEngineInfo,
+} from './agent/capabilities.ts';
+export {
+  createRoutedAgentAdapter,
+  effectiveAgentEngine,
+  resolveAgentRuntime,
+  UnknownAgentEngineError,
+} from './agent/router.ts';
+export type { AgentEngineResolver, CreateRoutedAgentAdapterOptions } from './agent/router.ts';
+export type { AgentRuntime, AgentRuntimeRegistry, AgentSessionKey } from './agent/runtime.ts';
+
+// 引擎 RPC 方法层（FORGE-005 / P1b）
+export { AgentApi, createAgentApi } from './rpc/agentMethods.ts';
+
 /** forge-core 当前版本号（骨架期固定为 0.1.0） */
 export const FORGE_CORE_VERSION = '0.1.0';

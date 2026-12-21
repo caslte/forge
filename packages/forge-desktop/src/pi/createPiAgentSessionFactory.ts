@@ -12,7 +12,9 @@ import {
   type CreateAgentSessionOptions,
 } from '@earendil-works/pi-coding-agent';
 
-import { askUserQuestionExtension, canvasHintExtension, createForgeUiContext, goalBridgeExtension, slashCommandReporterExtension, suggestNextStepsExtension } from '@forge/extensions';
+import { askUserQuestionExtension, canvasHintExtension, createForgeUiContext, createMemoryBridgeExtension, goalBridgeExtension, slashCommandReporterExtension, suggestNextStepsExtension } from '@forge/extensions';
+import type { MemoryScope } from '@forge/extensions';
+import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 
 import type {
   MinimalPiSession,
@@ -50,6 +52,15 @@ export interface CreatePiAgentSessionFactoryOptions {
    * 终止请求永久挂起。测试注入小窗口验证。
    */
   stopRpcTimeoutMs?: number;
+  /**
+   * 会话 → 记忆作用域（FORGE-005 / P1b，契约 §3.6.3）。
+   *
+   * 入参是 **forge 会话 ID**（不是 pi 的 `forge-<id>` 形式）：宿主按
+   * `SessionRecord.kind/botId/topicId` 解析到具体 `MEMORY.md`。
+   * 未注入 = 不装 memoryBridge（默认关闭，保旧调用兼容；pi-memory 在 P3 前仍在，
+   * 此时普通会话只有 pi-memory 一份注入）。
+   */
+  memoryScopeFor?: (sessionId: string) => MemoryScope | null | undefined;
 }
 
 /** 子 agent 扩展事件总线最小接口（forge-core / pi-subagents 都按此订阅） */
@@ -153,6 +164,38 @@ function createStopSubagent(
   };
 }
 
+/**
+ * 为单个会话创建 memoryBridge 扩展（FORGE-005 / P1b，契约 §3.6.3）。
+ *
+ * 返回 `undefined` = 不装该扩展（宿主没配 `memoryScopeFor`）。扩展实例是
+ * **每会话一份**：`extensionFactories` 在每次 `factory(request)` 里新建，故这里可以
+ * 把该会话的 forge ID 闭包进去，不必依赖运行时反查。
+ *
+ * @param options 工厂选项（只读 `memoryScopeFor`）
+ * @param forgeSessionId 本会话的 forge 会话 ID（`SessionRecord.sessionId`）
+ */
+export function createSessionMemoryBridge(
+  options: Pick<CreatePiAgentSessionFactoryOptions, 'memoryScopeFor'>,
+  forgeSessionId: string,
+): InlineExtension | undefined {
+  const resolver = options.memoryScopeFor;
+  if (resolver === undefined) return undefined;
+  return createMemoryBridgeExtension({
+    scopeFor: (piSessionId: string) => {
+      // pi 侧会话 ID 是 `forge-<forgeSessionId>`（piSessionPaths.forgePiSessionId）；
+      // 宿主的 scope 解析器只认 forge 会话 ID（= SessionRecord.sessionId），故剥前缀。
+      // 前缀对不上（理论上不该发生）时回落到建会话时闭包进来的那个 ID。
+      const forgeId = piSessionId.startsWith(PI_SESSION_ID_PREFIX)
+        ? piSessionId.slice(PI_SESSION_ID_PREFIX.length)
+        : forgeSessionId;
+      return resolver(forgeId) ?? null;
+    },
+  });
+}
+
+/** pi 会话文件名前缀（与 piSessionPaths.forgePiSessionId 的 `forge-` 一致） */
+const PI_SESSION_ID_PREFIX = 'forge-';
+
 export function createPiAgentSessionFactory(
   options: CreatePiAgentSessionFactoryOptions = {},
 ): PiAgentSessionRuntimeFactory {
@@ -163,9 +206,8 @@ export function createPiAgentSessionFactory(
     const sessionDir = resolveProjectSessionDir(cwd, agentDir);
     // piSessionId = forge-<forgeSessionId>（建/读/删共用 piSessionPaths 单一定义源，
     // 非法 ID 早失败，避免建出删除时无法定位的文件）
-    const piSessionId = forgePiSessionId(
-      request.sessionId ?? crypto.randomUUID().replace(/-/g, ''),
-    );
+    const forgeSessionId = request.sessionId ?? crypto.randomUUID().replace(/-/g, '');
+    const piSessionId = forgePiSessionId(forgeSessionId);
 
     // 模型字符串解析为 pi Model（失败则抛稳定错误）。
     // 必须排在任何磁盘写入之前：模型解析是这条链路上最便宜的早失败点，而
@@ -230,6 +272,8 @@ export function createPiAgentSessionFactory(
     const settingsManager = SettingsManager.create(cwd, agentDir, {
       projectTrusted: projectTrustedFor(cwd),
     });
+    // FORGE-005 / P1b：本会话的 memoryBridge（未配 memoryScopeFor 时为 undefined）
+    const memoryBridge = createSessionMemoryBridge(options, forgeSessionId);
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir,
@@ -244,6 +288,8 @@ export function createPiAgentSessionFactory(
         suggestNextStepsExtension,
         canvasHintExtension,
         goalBridgeExtension,
+        // FORGE-005 / P1b：常驻记忆注入（未配 memoryScopeFor 时不装 = 旧行为不变）
+        ...(memoryBridge === undefined ? [] : [memoryBridge]),
       ],
       // 冲突处置（契约 §5 / 计划 §3.5）：agent 目录 settings.json 的 packages
       // 含 @juicesharp/rpiv-ask-user-question，DefaultResourceLoader.reload() 会经
