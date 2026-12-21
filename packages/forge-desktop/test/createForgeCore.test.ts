@@ -15,11 +15,13 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createForgeCore,
   generateSessionTitle,
   invoke,
 } from '../src/createForgeCore.ts';
+import { FORGE_METHOD_NAMES } from '@forge/core';
 import { MockModelsFileAdapter, MockKeychainAdapter } from '../src/mock/modelAdapters.ts';
 import type {
   PiAgentSessionFactory,
@@ -1584,6 +1586,41 @@ test('createForgeCore 启动时在显式注入的 agentDir 维护中文模板，
     };
     assert.equal(settings.completionSummary?.template, 'forge-goal-summary.zh-CN.md');
     assert.equal(fs.existsSync(path.join(agentDir, 'pi-goal.json.tmp-1')), false, '原子写不留临时文件');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ===== IPC 方法名清单一致性守卫（FORGE-014）=====
+
+test('U-IPC-001 守卫：ForgeMethod 清单 = methodTable 键集合，且 bridge/ipc-contract 只 re-export 同一份', () => {
+  const { root, storeFile } = makeTempProject();
+  try {
+    const { methodTable } = createForgeCore(storeFile, mockDeps());
+    const tableKeys = Object.keys(methodTable).sort();
+    const names = [...FORGE_METHOD_NAMES].sort();
+    assert.equal(new Set(FORGE_METHOD_NAMES).size, FORGE_METHOD_NAMES.length, '清单不得有重复项');
+    assert.deepEqual(
+      tableKeys,
+      names,
+      'FORGE_METHOD_NAMES 与 createForgeCore 的 methodTable 键集合必须完全一致（缺登记/多登记都会红）',
+    );
+
+    // 两处都只 re-export，不再本地手抄 union；否则漂移会再次发生
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const sources = {
+      'forge-ui/src/bridge.ts': path.join(here, '..', '..', 'forge-ui', 'src', 'bridge.ts'),
+      'forge-desktop/src/ipc-contract.ts': path.join(here, '..', 'src', 'ipc-contract.ts'),
+    };
+    for (const [label, file] of Object.entries(sources)) {
+      const text = fs.readFileSync(file, 'utf8');
+      assert.match(text, /from '@forge\/core\/ipc'/, `${label} 必须从 @forge/core/ipc 引用清单`);
+      assert.equal(
+        /export type ForgeMethod\s*=/.test(text),
+        false,
+        `${label} 不得再本地定义 ForgeMethod union`,
+      );
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

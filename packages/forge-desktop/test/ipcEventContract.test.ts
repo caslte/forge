@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FORGE_EVENTS } from '../src/ipc-contract.ts';
+import { FORGE_METHOD_NAMES } from '@forge/core';
 
 const desktopRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -82,9 +83,11 @@ test('goal 接入：goal/uiReply 已在两侧登记（回填通道漏登记 = �
     path.resolve(desktopRoot, 'src/ipc-contract.ts'),
     'utf8',
   );
+  // FORGE-014：方法清单已收归 @forge/core/ipc，两侧只 re-export；登记与否查同一份清单
   assert.ok(
-    desktopSrc.includes("| 'goal/uiReply'"),
-    'desktop 侧 ForgeMethod 联合类型缺 goal/uiReply（preload 发不出 invoke）',
+    FORGE_METHOD_NAMES.includes('goal/uiReply'),
+    'ForgeMethod 清单缺 goal/uiReply（preload 发不出 invoke）',
   );
-  assert.ok(uiBridgeSrc.includes("| 'goal/uiReply'"), 'UI 侧 ForgeMethod 缺 goal/uiReply');
+  assert.ok(desktopSrc.includes("from '@forge/core/ipc'"), 'desktop 侧未引用统一清单');
+  assert.ok(uiBridgeSrc.includes("from '@forge/core/ipc'"), 'UI 侧未引用统一清单');
 });

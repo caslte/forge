@@ -1,145 +1,15 @@
 /**
  * forge-ui ↔ forge-desktop IPC 桥封装。
  *
- * 类型与 @forge/desktop src/ipc-contract.ts 保持一致（事实来源在那，冒烟阶段本地声明
- * 避免 forge-ui 依赖 forge-desktop/electron）。契约变更时两边同步。
+ * 方法名清单的唯一来源是 @forge/core（`src/rpc/methodNames.ts`，FORGE-014）；
+ * 本文件与 @forge/desktop src/ipc-contract.ts 都只 re-export，不再各自手抄。
  */
 
-/** 全部可调用方法（= forge-core 各 Api 的 methods map 键并集） */
-export type ForgeMethod =
-  | 'project/addProject'
-  | 'project/removeProject'
-  | 'project/clearSessions'
-  | 'project/queryProjectList'
-  | 'project/openProject'
-  | 'project/updateProjectAlias'
-  | 'project/reorderProjects'
-  | 'project/setTrust'
-  | 'session/createSession'
-  | 'session/querySessionList'
-  | 'session/deleteSession'
-  | 'session/updateSessionAlias'
-  | 'session/updateSessionProject'
-  | 'session/markSessionRead'
-  | 'session/getSessionStatus'
-  | 'session/attachSessionWindow'
-  | 'session/detachSessionWindow'
-  | 'conversation/sendMessage'
-  | 'conversation/cancelStream'
-  // CV-S09 队列编辑：删除 / 立即发送（打断当前轮并直发该条）
-  | 'conversation/queueRemove'
-  | 'conversation/queueSendNow'
-  | 'conversation/queryHistory'
-  | 'conversation/getLastError'
-  | 'conversation/getContextUsage'
-  | 'conversation/compact'
-  | 'conversation/getSlashCommands'
-  // CV-S15（2026-12-18）：读当前会话步骤快照（rpiv-todo 转录 last-write-wins）
-  | 'conversation/getTodoSnapshot'
-  | 'tool/queryToolEvents'
-  | 'model/queryProviderList'
-  | 'model/saveProvider'
-  | 'model/testProvider'
-  | 'model/deleteProvider'
-  | 'model/queryModels'
-  | 'model/setDefault'
-  | 'model/getSessionModel'
-  | 'model/setSessionModel'
-  | 'model/getModelThinkingLevels'
-  | 'model/getSessionThinkingLevel'
-  | 'model/setSessionThinkingLevel'
-  | 'subagent/queryList'
-  | 'subagent/stop'
-  | 'subagent/clearFinished'
-  | 'subagent/queryOutput'
-  // skill（09：Skill 管理，docs/prd/09_skill_management.md）
-  | 'skill/listSkills'
-  | 'skill/checkImport'
-  | 'skill/importSkill'
-  | 'skill/createSkill'
-  | 'skill/deleteSkill'
-  // term（10：内嵌终端，docs/prd/10_embedded_terminal.md）
-  | 'term/create'
-  | 'term/write'
-  | 'term/kill'
-  | 'term/resize'
-  // file（12：内置代码浏览器，docs/prd/12_code_explorer.md）
-  // 安全口径：relPath 一律视为不可信输入，主进程过 path.resolve + realpath 两道
-  // containment，越界返回 6103 且不落到磁盘；三个方法均只读。
-  | 'file/listDir'
-  | 'file/readFile'
-  | 'file/searchFiles'
-  // 自动刷新：以传入集合为准对齐「已打开文件」的磁盘监听；变化经 code.fileChanged 事件回报
-  | 'file/watchSync'
-  | 'git/getBranchInfo'
-  | 'git/switchBranch'
-  // git 提交/推送（模块 11，docs/prd/11_git_commit_push.md）
-  | 'git/getStatus'
-  // 模块 12：单文件 unified diff（代码查看器「并排 diff」数据源，只读）
-  | 'git/getFileDiff'
-  // CE-S11：Git 提交历史视图（PRD 12 §3.7 / api/11 §6~§8，只读）
-  // 两级取数：getCommitDetail 只返 meta+numstat，单文件 patch 展开时才取
-  | 'git/getCommitLog'
-  | 'git/getCommitDetail'
-  | 'git/getCommitFileDiff'
-  | 'git/commit'
-  | 'git/push'
-  | 'git/generateCommitMessage'
-  | 'pi/getInfo'
-  | 'pi/updatePlugins'
-  // 插件市场（07 扩展）：list 本地 / search+inspect 联网 / install+remove 走内置 CLI
-  | 'plugin/list'
-  | 'plugin/search'
-  | 'plugin/inspect'
-  | 'plugin/install'
-  | 'plugin/remove'
-  | 'app/getUpdateDebug'
-  | 'updater/getState'
-  | 'updater/checkForUpdates'
-  | 'updater/downloadUpdate'
-  | 'updater/quitAndInstall'
-  // 版本更新说明（升级后首启弹一次 + 关于页回看）
-  | 'updater/getReleaseNotes'
-  | 'updater/markNotesShown'
-  // ask_user_question（Path 2）：问卷回填（renderer → main 的唯一上行入口）
-  | 'askUserQuestion/reply'
-  // goal 接入：pi-goal 确认/输入弹窗回填
-  | 'goal/uiReply'
-  // goal 接入（2026-11-03）：读当前目标（目标全文 + 精确计数）
-  | 'goal/status'
-  // goal 接入（2026-11-03）：pi-goal 设置读写
-  | 'goal/getSettings'
-  | 'goal/saveSettings'
-  // 记忆（P3c）：自动复盘开关 + 旧记忆只读入口（api/12_memory.md）
-  | 'memory/getSettings'
-  | 'memory/setSettings'
-  | 'memory/listLegacy'
-  | 'memory/readLegacy'
-  // FORGE-004/006/007/008：Bot/群/话题/记忆/会话归档（与 desktop ipc-contract 同步）
-  | 'bot/createBot'
-  | 'bot/updateBot'
-  | 'bot/deleteBot'
-  | 'bot/listBots'
-  | 'bot/getMemory'
-  | 'bot/saveMemory'
-  | 'group/createGroup'
-  | 'group/updateGroup'
-  | 'group/deleteGroup'
-  | 'group/listGroups'
-  | 'group/getGroup'
-  | 'group/getMemory'
-  | 'group/saveMemory'
-  | 'topic/createTopic'
-  | 'topic/listTopics'
-  | 'topic/archiveTopic'
-  | 'memory/read'
-  | 'memory/write'
-  | 'memory/append'
-  | 'memory/remove'
-  | 'memory/recall'
-  | 'session/archiveSession'
-  | 'session/unarchiveSession'
-  | 'agent/queryAgentList';
+// 方法名清单的唯一来源在 @forge/core（FORGE-014）；这里只 re-export，不再手抄。
+// 走瘦 subpath `@forge/core/ipc`，不把 core 根入口的 node 内置模块拖进浏览器 bundle。
+import type { ForgeMethod } from '@forge/core/ipc';
+export type { ForgeMethod };
+
 
 /** 全部事件名 */
 export type ForgeEvent =

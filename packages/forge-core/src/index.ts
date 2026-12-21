@@ -24,6 +24,9 @@ export type {
 // 项目管理 RPC 方法层（wu-01-rpc）
 export { ProjectApi, createProjectApi } from './rpc/projectMethods.ts';
 export type { RpcResult, EventSink } from './rpc/projectMethods.ts';
+// IPC 方法名清单（FORGE-014）：ui bridge 与 desktop ipc-contract 的唯一来源
+export { FORGE_METHOD_NAMES } from './rpc/methodNames.ts';
+export type { ForgeMethod } from './rpc/methodNames.ts';
 
 // Git 分支服务（wu-01-project-git-core）
 export { GitService } from './git/gitService.ts';

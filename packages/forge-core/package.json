@@ -19,6 +19,10 @@
       "types": "./dist/model/modelService.d.ts",
       "import": "./dist/model/modelService.js"
     },
+    "./ipc": {
+      "types": "./dist/rpc/methodNames.d.ts",
+      "import": "./dist/rpc/methodNames.js"
+    },
     "./multiwin-layout": {
       "types": "./dist/multiwin/windowLayout.d.ts",
       "import": "./dist/multiwin/windowLayout.js"
