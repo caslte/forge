@@ -333,8 +333,55 @@ export type {
   ArchiveTopicData,
   CreateTopicData,
   CreateTopicInput,
+  DispatchData,
+  DispatchInput,
+  TopicArchiveHook,
   TopicResult,
 } from './topic/topicService.ts';
+// P4a：群话题运行时（派活 / 日志 / 提示词 / 认领）
+export { parseMentions } from './topic/mentions.ts';
+export type { MentionCandidate, MentionMatch } from './topic/mentions.ts';
+export { TopicLogService, isValidTopicId } from './topic/topicLog.ts';
+export type { TopicLogAppendResult, TopicLogEntry, TopicLogReadResult } from './topic/topicLog.ts';
+export {
+  detectClaimConflicts,
+  mergeClaims,
+  normalizeClaimPath,
+  releaseClaims,
+} from './topic/topicClaims.ts';
+export type { ClaimConflict, ClaimInput } from './topic/topicClaims.ts';
+export { TopicRuntime, botIdOfType, MEMBER_IDLE_TIMEOUT_MS, TOPIC_MAX_RUNNING } from './topic/topicRuntime.ts';
+export type {
+  AdminStatus,
+  DispatchOutcome,
+  DispatchParams,
+  InjectRequest,
+  MemberLifecycleEvent,
+  MemberRun,
+  MemberRunStatus,
+  MemberSpawnRequest,
+  MemberSpawnResult,
+  TopicBatch,
+  TopicContextPort,
+  TopicRuntimePorts,
+} from './topic/topicRuntime.ts';
+export {
+  buildAdminIdentityBlock,
+  buildGroupNoticeBlock,
+  buildMemberPrompt,
+  buildMemberSummaryLine,
+  buildWorkDirConventionBlock,
+  extractPendingItems,
+  ADMIN_IDENTITY_MAX,
+  GROUP_MEMORY_MAX,
+  GROUP_NOTICE_MAX,
+  MEMBER_PROMPT_MAX,
+  MEMBER_RULES,
+  PENDING_ITEMS_MISSING,
+  PENDING_ITEMS_PREFIX,
+  SUMMARY_MAX_CHARS,
+  SUMMARY_RESULT_CHARS,
+} from './topic/topicPrompt.ts';
 export { BotApi, createBotApi } from './rpc/botMethods.ts';
 export { GroupApi, createGroupApi } from './rpc/groupMethods.ts';
 export { TopicApi, createTopicApi } from './rpc/topicMethods.ts';

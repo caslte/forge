@@ -439,6 +439,16 @@ export interface ConversationServiceOptions {
    * 的写方法统一返回 1007。未注入则跳过（兼容不装配门禁的旧调用方）。
    */
   assertWritable?: (sessionId: string) => WritableCheck;
+  /**
+   * 用户消息预处理端口（FORGE-016 / P4a，设计稿 §3 / §6.1）。
+   *
+   * 群话题会话在这里写 user 日志并按 @ 派活；普通会话 / Bot 单聊直接返回 null。
+   * 返回非 null 的失败结果 = 拒绝这次发送（如话题已归档 1007）。
+   */
+  preprocessUserMessage?: (
+    sessionId: string,
+    content: string,
+  ) => Promise<{ ok: true } | { ok: false; code: 1007; message: string } | null>;
 }
 
 /** 提取异常消息（5000 错误联合用） */
@@ -522,6 +532,15 @@ export class ConversationService {
       const ready = await this.options.providerReady();
       if (!ready) {
         return { ok: false, code: 1004, message: 'provider 未配置' };
+      }
+    }
+    // P4a：群话题的用户消息预处理（写话题日志 + @ 派活）。
+    // 位置在 **streaming 分支之前**：排队中的消息同样要写日志、同样要派 @（设计稿 §6.1）。
+    // 非群话题会话不经过这里（端口内部按会话 kind 判断）。
+    if (this.options.preprocessUserMessage !== undefined) {
+      const pre = await this.options.preprocessUserMessage(sessionId, content);
+      if (pre !== null && !pre.ok) {
+        return { ok: false, code: pre.code, message: pre.message };
       }
     }
     if (this.getStatus(sessionId) === 'streaming') {

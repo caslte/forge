@@ -380,3 +380,13 @@ TD-SM-06：thinking、被压缩折叠的早期上下文、工具原始入参全�
 
 实测证据：注入 `custom` 条目后 `messages` 里 `user` 计数不变；`triggerTurn: true` 后新增
 assistant 消息；`followUp` 排队后经一轮被消费，最终以 `role: "user"` 落进转录。
+## 13. 群话题里的 sendMessage（P4a）
+
+`kind='group-topic'` 的会话发送用户消息时，ConversationService 在**流式分流之前**调用宿主注入的 `preprocessUserMessage`：
+
+1. 话题已归档或会话 `archivedAt` 非空 → 1007（只读）。
+2. 先写 `topics/<topicId>.jsonl` 的 `role:'user'` 条目（唯一显示源），再解析 @。
+3. @ 只在**用户消息**里生效；候选只取话题 `participants`，命中后 fire-and-forget 派活（不等 spawn 回执，不阻塞管理员首答）。
+4. 管理员自己被 @ 时忽略（管理员已在跑）。
+
+批次汇总回灌走第 12 节表里的 `sendCustomMessage(..., { triggerTurn: true })`。

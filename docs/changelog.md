@@ -1,5 +1,52 @@
 # 变更日志
 
+## v6.51（群话题运行时：派活 / @ 路由 / 成员子代理 / 话题日志与批次汇总 / 群共享注入 / 归档停成员 / 重启恢复：P4a）
+
+> 来源：P4 设计稿 v2（`P4-design-20261222.md`）与 P0 契约冻结修订（§2.1、§2.4、§3.1、§3.3、§3.4、§6-1、§6-4）。
+
+### 派活与 @ 路由（core：`topic/mentions.ts`、`topicRuntime.ts`）
+
+- 用户消息进群话题时先写 `topics/<topicId>.jsonl`（`role:'user'`），再解析 @：必须带前导 `@`/`＠`，后边界只认 ASCII 词字符（中文散文紧邻可命中，`@阿岚2` 不命中），最长名字优先，同一 Bot 多次 @ 只算一次。
+- @ 候选只取话题 `participants`；为空 = 无人可派（不扩展为全体）。
+- `topic/dispatch` RPC：await spawn 回执，返回真实 `agentIds` 与合并后的 `claims`；认领冲突 1010 带 `data.conflicts`，不派活不改表；归档话题 1007。
+- 产品路径（`sendMessage` 内的 preprocess）fire-and-forget：不等回执，不阻塞管理员首答；`agentId` 由 `topic.memberStatus` 补。
+
+### 成员子代理（desktop：`spawnSubagent` / `memberAgentRuntime.ts`）
+
+- 顺序固定：`ensureLease → bindSubagentBus → spawn`，lease 与消息发送共用串行门，首条消息 @ 2 人也只建 1 个管理员 lease、只订阅一次。
+- spawn options：`isBackground:true`（才进并发队列）、`cwd`、`inheritContext:false`、`model` 缺省不带。
+- 单话题同时最多 3 个成员在跑，其余排队；`type = bot-<botId>`。
+- 回执 30 秒超时后用 `subagents:rpc:list` 对账：同 type、非终态、未被认领、启动时间不早于发送时刻，按最近配对收编，避免孤儿。
+- 成员不参与管理员会话的 done 门控，也不被新一轮孤儿清理删除，但仍出现在子代理列表。
+
+### 话题日志与批次汇总（core：`topicLog.ts`、`topicRuntime.ts`）
+
+- 日志是唯一显示源：per-topic 串行 append，seq 单调续号，坏尾行容错，分页 `afterSeq/limit/hasMore`；归档后只读可回看。
+- 批次门闩的「本轮」= 本批 `runIds` 全部终态（含失败/停止）；重复终态事件不重复汇总；汇总注入在 `summarized` 置位后执行，避免同 tick 双注入。
+- 摘要口径：每成员「名字[状态] + 结果前 400 字 + 未决项」，总长 ≤6000；未决项整行匹配取最后一行，缺失标「未决项：未标注」。
+- 回灌只走 `sendCustomMessage({customType:'forge-topic-summary', display:true, details}, {triggerTurn:true})`，落 custom 条目并起轮；`followUp` 不作回灌通道。
+- 管理员轮次结束（done/idle/error/canceled）都冲刷；管理员 streaming 时挂起；用户消息待起轮时摘要不抢先。
+- 管理员每轮只写最终一条回答（按轮聚合，工具中间文本不写）。
+
+### 群共享注入（extensions + desktop）
+
+- 管理员话题 systemPrompt：身份块 → 群公告 → 群记忆 → 工作目录约定；**不含管理员私有记忆**。
+- 成员 prompt：群公告 + 群记忆 + 任务正文 + 规则，≤8000；超长按「群记忆 → 群公告 → 任务正文」削，规则行永不截，标注计入上限。
+- `extraSystemBlocks` 是每轮现算的回调（群公告改了立即生效），不是建会话时冻结的数组。
+
+### 计时 / 归档 / 重启恢复
+
+- 4 分钟无事件 → 成员「未回应」+ failed：只从 `started` 起算（queued 不计时）；`usage/steered/compacted` 重置该成员计时；归档清计时。
+- 归档/删除四入口（`topic/archiveTopic`、`session/archiveSession`、`deleteGroup` 级联、`deleteBot`）统一：先停活跃成员、清队列、释放认领、批次标 summarized、删 runtime.json，再落盘；在途回执/终态/注入丢弃。
+- 重启恢复：queued/running → failed「应用重启，任务中断」；只写日志、释放认领、清 runtime，**不自动起模型轮、不补注入摘要**；已归档话题的 runtime 直接删；坏文件与遗留 tmp 清理。
+- 同 Bot 可重入：新消息新批次，新 run 排队；该 Bot 在话题内无其它 queued/running run 时才释放认领。
+
+### RPC / 事件
+
+- 方法清单不变（115 项）：`topic/dispatch`、`topic/getMessages` 沿用既有登记。
+- `FORGE_EVENTS` 新增 `topic.message`、`topic.memberStatus`；`bridge.ts` 的 `ForgeEvent` 联合同步。
+- `topic.memberStatus` 入队即发：`agentId` 可空（queued 尚未 spawn），带可选 `runId`。
+
 ## v6.50（三线 UI：新建浮层 + 左侧栏三线导航 + 搜索/归档折叠 + 并发未读 + 后台请求回放：三线 MVP 的 P3a）
 
 > 来源：P0 契约 §2.1、§2.4、§8.4；原型 `prototypes/bot-org-v2.html`（六段旅程 ①⑤⑥）。

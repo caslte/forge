@@ -131,6 +131,9 @@ export const FORGE_METHOD_NAMES = [
   'topic/createTopic',
   'topic/listTopics',
   'topic/archiveTopic',
+  // P4a：派活（await 回执）+ 读话题日志
+  'topic/dispatch',
+  'topic/getMessages',
   'memory/read',
   'memory/write',
   'memory/append',

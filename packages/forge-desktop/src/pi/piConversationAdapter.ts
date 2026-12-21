@@ -23,7 +23,12 @@ import type { GoalUiReplyPayload as PiGoalUiReplyPayload, GoalUiRequestPayload a
 import { readLatestGoalState } from './readLatestGoalState.ts';
 import { readLatestTodoState } from './readLatestTodoState.ts';
 import { stripThinkingContent } from './thinkingFilter.ts';
-import type { SubagentEventBus } from './createPiAgentSessionFactory.ts';
+import {
+  createListSubagents,
+  createSpawnSubagent,
+  type SubagentEventBus,
+  type SubagentInfo,
+} from './createPiAgentSessionFactory.ts';
 
 /**
  * 命令上报 channel（冻结契约：docs/api/03_conversation.md「桥接约定」，
@@ -232,6 +237,11 @@ export interface PiConversationEventHandlers {
   onDelta?: (sessionId: string, text: string) => void;
   onMessage?: (sessionId: string, message: ConversationMessage) => void;
   onError?: (sessionId: string, error: PiConversationError) => void;
+  /**
+   * 子代理**活动**事件（P4a）：`subagents:usage|steered|compacted` 不改状态，
+   * 只用来重置群话题成员的 4 分钟计时。
+   */
+  onSubagentActivity?: (sessionId: string, agentId: string) => void;
   /**
    * pi 自动重试开始（可重试错误后触发）：轮次仍在运行。此前 message_end(error)
    * 已把会话置为 error（红点），上层应恢复 streaming 并提示，否则红点永不恢复、
@@ -1057,6 +1067,140 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
   }
 
   /**
+   * 派活成员子代理（FORGE-016 / P4a，设计稿 §6.2）。
+   *
+   * 顺序**必须**是：ensureLease → bindSubagentBus → 发 spawn。
+   * - lease 缺失时先建（否则没有 bus，spawn 无处可发）；
+   * - bus 绑定要在 spawn **之前**（否则 started/completed 事件赶在订阅前到达，
+   *   批次永不关闸）。
+   *
+   * lease 与 `sendMessage` 共用 `pendingSubmit` 串行门：首条消息触发 @ 派活时，
+   * 派活与消息发送可能同时要 lease，串行门保证只建一个 lease、只订阅一次 bus。
+   *
+   * 回执超时（30s）不直接判失败：先用 `rpc:list` 对账——同 type、非终态、
+   * 未被任何 run 认领、启动时间 ≥ 本次 spawn 发送时刻的 agent 收编回来。
+   */
+  async spawnSubagent(
+    sessionId: string,
+    request: { type: string; prompt: string; options: Record<string, unknown> },
+    leaseOptions: PiAgentSessionFactoryOptions = {},
+    opts?: { isAgentClaimed?: (agentId: string) => boolean },
+  ): Promise<{ ok: true; agentId: string } | { ok: false; message: string }> {
+    // 与 sendMessage 共用提交门（同一时刻只建一个 lease）
+    for (;;) {
+      const submitting = this.pendingSubmit.get(sessionId);
+      if (submitting === undefined) break;
+      await submitting;
+    }
+    let releaseSubmit!: () => void;
+    const submitted = new Promise<void>((resolve) => {
+      releaseSubmit = resolve;
+    });
+    this.pendingSubmit.set(sessionId, submitted);
+    let lease: PiAgentSessionLease<MinimalPiSession>;
+    try {
+      const existing = this.leases.get(sessionId);
+      if (existing === undefined) {
+        lease = await this.factory(leaseOptions);
+        this.leases.set(sessionId, lease);
+        this.leaseModels.set(sessionId, typeof leaseOptions.model === 'string' ? leaseOptions.model : undefined);
+      } else {
+        lease = existing;
+      }
+      // 事件订阅先于 spawn 绑定
+      this.bindSubagentBus(sessionId, lease as PiAgentSessionLease<MinimalPiSession>);
+    } catch (err) {
+      releaseSubmit();
+      if (this.pendingSubmit.get(sessionId) === submitted) this.pendingSubmit.delete(sessionId);
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+    releaseSubmit();
+    if (this.pendingSubmit.get(sessionId) === submitted) this.pendingSubmit.delete(sessionId);
+
+    const bus = lease.events;
+    if (bus === undefined) {
+      return { ok: false, message: '派活通道不可用（扩展未激活）' };
+    }
+    const sentAt = Date.now();
+    try {
+      const agentId = await createSpawnSubagent(bus)({
+        type: request.type,
+        prompt: request.prompt,
+        options: request.options,
+      });
+      return { ok: true, agentId };
+    } catch (err) {
+      const reconciled = await this.reconcileSpawn(bus, request.type, sentAt, opts?.isAgentClaimed);
+      if (reconciled !== null) return { ok: true, agentId: reconciled };
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * spawn 回执超时后的对账收编（设计稿 §6.2）。
+   *
+   * 候选条件（PM 裁定 g）：**同 type + 非终态 + 未被任何 run 认领 + 启动时间 ≥ 本次
+   * spawn 发送时刻**；同 Bot 多条在途 run 按「启动时间离发送时刻最近」配对，避免认错。
+   */
+  private async reconcileSpawn(
+    bus: SubagentEventBus,
+    type: string,
+    sentAt: number,
+    isAgentClaimed?: (agentId: string) => boolean,
+  ): Promise<string | null> {
+    let agents: SubagentInfo[];
+    try {
+      agents = await createListSubagents(bus)();
+    } catch {
+      return null;
+    }
+    const candidates = agents
+      .filter((a) => a.type === type)
+      .filter((a) => {
+        const status = a.status ?? '';
+        return status !== 'completed' && status !== 'failed' && status !== 'stopped';
+      })
+      .filter((a) => (isAgentClaimed?.(a.id) ?? false) === false)
+      .filter((a) => (a.startedAt ?? 0) >= sentAt - 1000)
+      .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+    return candidates.length > 0 ? candidates[0]!.id : null;
+  }
+
+  /**
+   * 回灌管理员（FORGE-016 / P4a，契约 §8.6 实测通道）。
+   *
+   * 只走 `session.sendCustomMessage({customType, content, display, details}, {triggerTurn:true})`：
+   * 落 `role:'custom'` 条目（不占用户消息位）并起轮。
+   * `followUp` 不作回灌通道（会落 `role:'user'`，占用户消息位）。
+   *
+   * @param sessionId 管理员会话
+   * @param payload custom 消息体
+   * @param triggerTurn 是否起轮（汇总回灌 = true）
+   */
+  async sendCustomMessage(
+    sessionId: string,
+    payload: { customType: string; content: string; display: boolean; details?: Record<string, unknown> },
+    opts?: { triggerTurn?: boolean },
+  ): Promise<boolean> {
+    const lease = this.leases.get(sessionId);
+    if (lease === undefined) return false;
+    const session = lease.session as MinimalPiSession & {
+      sendCustomMessage?: (
+        message: { customType: string; content: string; display: boolean; details?: Record<string, unknown> },
+        options?: { triggerTurn?: boolean },
+      ) => Promise<void>;
+    };
+    if (typeof session.sendCustomMessage !== 'function') return false;
+    try {
+      await session.sendCustomMessage(payload, { triggerTurn: opts?.triggerTurn ?? true });
+      return true;
+    } catch (err) {
+      console.warn(`[piConversationAdapter] sendCustomMessage 失败: ${sessionId}`, err);
+      return false;
+    }
+  }
+
+  /**
    * wu-06：按 lease 的扩展事件总线订阅生命周期事件，喂入 SubagentService.ingest。
    * 每个 channel 独立绑定，便于 removeSession 时统一退订；总线/服务缺失时静默跳过。
    */
@@ -1083,6 +1227,17 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
       offs.push(
         bus.on(channel, (raw) => {
           this.subagentService!.ingest(sessionId, mapSubagentExtensionEvent(channel, raw));
+        }),
+      );
+    }
+    // P4a：活动事件（usage/steered/compacted）不改状态，只用来重置成员的 4 分钟计时。
+    // 没有 agentId 的事件无法归属 → 忽略（设计稿 §6.2）。
+    for (const channel of ['subagents:usage', 'subagents:steered', 'subagents:compacted']) {
+      offs.push(
+        bus.on(channel, (raw) => {
+          const agentId = extractAgentId(raw);
+          if (agentId === null) return;
+          this.eventHandlers.onSubagentActivity?.(sessionId, agentId);
         }),
       );
     }
@@ -1778,6 +1933,14 @@ function extractGoalUiRequestPayload(raw: unknown): PiGoalUiRequestPayload | nul
     ...(options !== undefined ? { options } : {}),
     timeoutMs: raw.timeoutMs,
   };
+}
+
+/** 从原始事件里取 agentId（活动事件用；取不到返回 null） */
+function extractAgentId(raw: unknown): string | null {
+  const payload = (raw ?? {}) as { id?: unknown; agentId?: unknown };
+  if (typeof payload.id === 'string' && payload.id !== '') return payload.id;
+  if (typeof payload.agentId === 'string' && payload.agentId !== '') return payload.agentId;
+  return null;
 }
 
 /**

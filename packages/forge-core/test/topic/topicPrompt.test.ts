@@ -1,0 +1,88 @@
+/**
+ * 提示词 / 注入 / 摘要单测（U-P4-INJ，FORGE-016 / P4a，设计稿 §6.3 / §6.4）。
+ *
+ * 安全边界：管理员私有记忆绝不进群话题 systemPrompt 或成员 prompt（哨兵反向用例）。
+ * 反向验证：把 buildMemberPrompt 的截断顺序改成先截任务正文 → 对应用例红；
+ * 把 extractPendingItems 改成「包含即取」→ 引用句用例红。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildAdminIdentityBlock,
+  buildMemberPrompt,
+  buildMemberSummaryLine,
+  extractPendingItems,
+  MEMBER_PROMPT_MAX,
+  MEMBER_RULES,
+  PENDING_ITEMS_MISSING,
+  SUMMARY_MAX_CHARS,
+} from '../../src/topic/topicPrompt.ts';
+
+test('U-P4-INJ-001 管理员身份块：含群名/管理员/工作目录，且不含私有记忆哨兵', () => {
+  const block = buildAdminIdentityBlock({
+    groupName: '升级群',
+    adminName: '阿岚',
+    adminRole: '管理员',
+    workDir: 'D:/work/p',
+  });
+  assert.match(block, /升级群/);
+  assert.match(block, /阿岚/);
+  assert.match(block, /D:\/work\/p/);
+  // 私有记忆由宿主拼，不在身份块里；哨兵串不应出现
+  assert.doesNotMatch(block, /PRIVATE-SENTINEL/);
+});
+
+test('U-P4-INJ-002 成员 prompt：公告 + 群记忆 + 任务 + 规则，合计 ≤8000', () => {
+  const prompt = buildMemberPrompt({
+    notice: '本周升级',
+    memory: '- 旧结论',
+    task: '核对表行数',
+  });
+  assert.match(prompt, /本周升级/);
+  assert.match(prompt, /旧结论/);
+  assert.match(prompt, /核对表行数/);
+  assert.match(prompt, /不得提问/);
+  assert.ok(prompt.length <= MEMBER_PROMPT_MAX);
+  assert.ok(prompt.includes(MEMBER_RULES));
+});
+
+test('U-P4-INJ-003 截断顺序：超长时先截群记忆，规则行永不截', () => {
+  const prompt = buildMemberPrompt({
+    notice: 'N'.repeat(1900),
+    memory: 'M'.repeat(12000),
+    task: 'T'.repeat(3000),
+  });
+  assert.ok(prompt.length <= MEMBER_PROMPT_MAX);
+  assert.ok(prompt.includes(MEMBER_RULES), '规则行必须完整保留');
+  assert.match(prompt, /群记忆已截断/);
+  // 任务正文尽量保留（未被截时不应出现任务截断标注）
+  assert.doesNotMatch(prompt, /任务正文已截断/);
+});
+
+test('U-P4-INJ-004 未决项提取：整行匹配 + 取最后一行；正文引用句不误取', () => {
+  assert.equal(extractPendingItems('干了活\n未决项：需确认权限'), '未决项：需确认权限');
+  assert.equal(extractPendingItems('干了活\n未决项：无'), '未决项：无');
+  // 引用句不是「整行以未决项：开头」→ 不误取
+  assert.equal(extractPendingItems('文档里说「未决项：这一行」要写\n未决项：无'), '未决项：无');
+  assert.equal(extractPendingItems('没有这行'), PENDING_ITEMS_MISSING);
+});
+
+test('U-P4-INJ-005 摘要单行：名字[状态] + 前 400 字 + 未决项', () => {
+  const line = buildMemberSummaryLine({
+    name: '老白',
+    statusText: '完成',
+    result: `${'x'.repeat(500)}\n未决项：无`,
+  });
+  assert.match(line, /^老白\[完成\]/);
+  assert.match(line, /未决项：无/);
+  // 结果段被截到 400 字 + 省略号
+  assert.ok(line.split('\n')[0]!.length <= '老白[完成] '.length + 401);
+});
+
+test('U-P4-INJ-006 摘要有总长上限', () => {
+  const lines = Array.from({ length: 20 }, (_, i) =>
+    buildMemberSummaryLine({ name: `成员${i}`, statusText: '完成', result: 'y'.repeat(400) }),
+  ).join('\n');
+  // 单行函数不负责总长；总长截断在 TopicRuntime.buildSummary（见 runtime 用例），这里守住单行上限
+  assert.ok(lines.length > SUMMARY_MAX_CHARS);
+});

@@ -90,6 +90,11 @@ export interface CreateSessionOptions {
  */
 export interface SessionServiceOptions {
   onArchived?: (sessionId: string) => void | Promise<void>;
+  /**
+   * 归档前钩子（P4a，设计稿 §6.6）：群话题归档时先停掉在跑成员、清队列、释放认领。
+   * 非群话题会话不触发（宿主侧按 kind 判断）。
+   */
+  beforeArchive?: (sessionId: string) => void | Promise<void>;
 }
 
 /**
@@ -341,6 +346,15 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     if (session === undefined) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    // P4a：群话题归档要先停掉在跑成员、清队列、释放认领（设计稿 §6.6）。
+    // 钩子在**落盘 archivedAt 之前**调用；失败不阻断归档（成员停不掉不该让用户丢结论）。
+    if (this.options.beforeArchive !== undefined) {
+      try {
+        await this.options.beforeArchive(sessionId);
+      } catch (err) {
+        console.warn(`[SessionService] beforeArchive hook failed: ${sessionId}`, err);
+      }
     }
     if (typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
       // 幂等空操作：状态没切换，调用方（RPC）据此不发事件

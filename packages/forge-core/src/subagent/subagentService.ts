@@ -146,10 +146,41 @@ function isValidEvent(event: SubagentEventInput): boolean {
 export class SubagentRegistry {
   /** 会话表：sessionId -> (agentId -> record)；无模块级可变会话数据之外的状态 */
   private readonly sessions = new Map<string, Map<string, SubagentRecord>>();
+  /**
+   * 「群话题成员」标记表：sessionId -> (agentId -> true)。
+   *
+   * P4a（设计稿 §6.5 / PM 裁定 E14）：**群话题成员不参与管理员会话的 done 门控**——
+   * 否则管理员首答答完、成员还在跑时，会话一直按 streaming 算，用户下一条消息被当
+   * 队列消息（followUp）入队，「管理员与成员并行」就退化成了「成员跑完才轮到用户」。
+   *
+   * 成员仍留在注册表里（岛与右栏要看它们），只是不计入门控计数、也不被
+   * `removeActive`（新一轮清孤儿）清掉——成员的生命周期由 TopicRuntime 管。
+   */
+  private readonly memberAgents = new Map<string, Set<string>>();
   private readonly clock: SubagentClock;
 
   constructor(options: SubagentRegistryOptions = {}) {
     this.clock = options.clock ?? defaultClock;
+  }
+
+  /** 标记一个 agent 是群话题成员（不计入 done 门控） */
+  markMember(sessionId: string, agentId: string): void {
+    let set = this.memberAgents.get(sessionId);
+    if (set === undefined) {
+      set = new Set();
+      this.memberAgents.set(sessionId, set);
+    }
+    set.add(agentId);
+  }
+
+  /** 取消成员标记 */
+  unmarkMember(sessionId: string, agentId: string): void {
+    this.memberAgents.get(sessionId)?.delete(agentId);
+  }
+
+  /** 该 agent 是否是群话题成员 */
+  isMember(sessionId: string, agentId: string): boolean {
+    return this.memberAgents.get(sessionId)?.has(agentId) === true;
   }
 
   /**
@@ -209,17 +240,22 @@ export class SubagentRegistry {
     return record === undefined ? null : { ...record };
   }
 
-  /** 活跃计数 = queued + running（done 门控判据） */
+  /**
+   * 活跃计数 = queued + running（done 门控判据）。
+   *
+   * P4a：**群话题成员不计入**（成员跑着不该把管理员会话卡在 streaming）。
+   */
   activeCount(sessionId: string): number {
     let count = 0;
     const sessionMap = this.sessions.get(sessionId);
     if (sessionMap === undefined) {
       return 0;
     }
-    for (const record of sessionMap.values()) {
-      if (!isTerminalStatus(record.status)) {
-        count += 1;
-      }
+    const members = this.memberAgents.get(sessionId);
+    for (const [agentId, record] of sessionMap) {
+      if (isTerminalStatus(record.status)) continue;
+      if (members?.has(agentId) === true) continue;
+      count += 1;
     }
     return count;
   }
@@ -243,24 +279,29 @@ export class SubagentRegistry {
   /** 清空会话内存态（disposeSession 用） */
   clearSession(sessionId: string): void {
     this.sessions.delete(sessionId);
+    this.memberAgents.delete(sessionId);
   }
 
   /**
    * 移除会话内全部未终态记录（notifyMainTurnStart 清理上一轮孤儿用）：
    * 终止失败 / 超时兜底后仍处 queued/running 的记录不再参与新一轮门控计数。
    * 返回被移除的 agentId 列表（插入序）。
+   *
+   * P4a：**群话题成员不删**——成员由 TopicRuntime 管生命周期，新一轮清孤儿不能把
+   * 还在跑的成员从注册表里抹掉（岛与右栏还要看它们）。
    */
   removeActive(sessionId: string): string[] {
     const sessionMap = this.sessions.get(sessionId);
     if (sessionMap === undefined) {
       return [];
     }
+    const members = this.memberAgents.get(sessionId);
     const removed: string[] = [];
     for (const [agentId, record] of sessionMap) {
-      if (!isTerminalStatus(record.status)) {
-        sessionMap.delete(agentId);
-        removed.push(agentId);
-      }
+      if (isTerminalStatus(record.status)) continue;
+      if (members?.has(agentId) === true) continue;
+      sessionMap.delete(agentId);
+      removed.push(agentId);
     }
     return removed;
   }
@@ -393,6 +434,29 @@ export class SubagentService {
     this.clock = options.clock ?? defaultClock;
     this.timeoutMs = options.timeoutMs ?? SUBAGENT_DONE_TIMEOUT_MS;
     this.logger = options.logger ?? console;
+  }
+
+  /**
+   * 标记一个 agent 为「群话题成员」（P4a）：它**不参与**本会话的 done 门控计数，
+   * 也不会被新一轮的孤儿清理删掉，但仍出现在子代理列表里。
+   *
+   * @param sessionId 会话 ID（群话题的管理员会话）
+   * @param agentId 子代理 id
+   */
+  markMemberAgent(sessionId: string, agentId: string): void {
+    if (sessionId === '' || agentId === '') return;
+    this.registry.markMember(sessionId, agentId);
+  }
+
+  /** 取消成员标记（成员终态且不再需要特殊对待时） */
+  unmarkMemberAgent(sessionId: string, agentId: string): void {
+    if (sessionId === '' || agentId === '') return;
+    this.registry.unmarkMember(sessionId, agentId);
+  }
+
+  /** 该 agent 是否是群话题成员 */
+  isMemberAgent(sessionId: string, agentId: string): boolean {
+    return this.registry.isMember(sessionId, agentId);
   }
 
   /**

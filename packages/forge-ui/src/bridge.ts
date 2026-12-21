@@ -56,6 +56,8 @@ export type ForgeEvent =
   | 'group.changed'
   | 'topic.created'
   | 'topic.archived'
+  | 'topic.message'
+  | 'topic.memberStatus'
   | 'session.archived'
   | 'session.unarchived';
 

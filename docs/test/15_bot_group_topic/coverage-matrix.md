@@ -195,3 +195,23 @@
 | P0 覆盖 | 全部由 E2E + unit 覆盖 |
 | E2E 用例数 | 10 条（P3B-E2E-001~010），覆盖 Bot 改引擎/建群上限/群页话题/归档占位/记忆 1009/群话题终态/普通会话取消归档/建群进群页/Bot 单聊可达/三类右栏截图 |
 | 缺口 | 无组件级单测（项目无组件测试库，已注明由 E2E 承担）；真实 Electron IPC 链路由主进程契约测试承担 |
+
+## P4a 群话题运行时（FORGE-016）
+
+被测代码：`packages/forge-core/src/topic/{mentions,topicLog,topicClaims,topicPrompt,topicRuntime}.ts`、`packages/forge-core/src/subagent/subagentService.ts`、`packages/forge-desktop/src/pi/{memberAgentRuntime,piConversationAdapter,createPiAgentSessionFactory}.ts`。
+
+| 用例组 | 用例 | 覆盖点 | 类型 |
+|---|---|---|---|
+| U-P4-MEN-001~008 | 最长名优先、后/前边界、全角＠、同 Bot 去重、未知名、无前导 @ 负向、空输入 | @ 路由 | unit |
+| U-P4-CLAIM-001~006 | 路径归一、冲突只算他人、合并更新、空认领、释放整组、空路径忽略 | 认领表 | unit |
+| U-P4-LOG-001~005 | 跨实例续号、并发不撞号、坏尾行容错、分页、topicId 校验 | 话题日志 | unit |
+| U-P4-INJ-001~006 | 身份块无私有记忆哨兵、成员 prompt 组成、截断顺序（规则不截）、未决项整行取末行、摘要单行 | 注入/摘要 | unit |
+| U-P4-DSP-001~010 | 归档 1007、非群话题 1002、并发闸 3 补位、1010 不派不改表、认领合并、spawn 失败计入批次、started 早于回执、4 分钟超时、活动重置、归档清计时 | 派活/计时 | unit |
+| U-P4-BATCH-001~006 | 恰好一次汇总、失败成员计入、重复终态去重、管理员 streaming 挂起、用户消息优先、两批独立 | 批次汇总 | unit |
+| U-P4-RESTART-001~003 | 重启标 failed 并释放认领/删 runtime/不注入、已归档直接删、坏文件与 tmp 清理 | 重启恢复 | unit |
+| U-P4-GATE-001~002 | 成员不阻塞 done、孤儿清理不删成员且仍在列表 | done 门控 | unit |
+| P4-INT-001~006 | 两话题不串、requestId 唯一、spawn options、首条消息 @2 人 1 lease/1 订阅/事件不丢、活动事件透传、无 agentId 忽略 | spawn 通道 | 集成（假总线） |
+| P4-PRB-001 | 真实 spawn 后成员工具清单 | **未验到**（本机无模型凭据）；替代证据：agent 文件 frontmatter `exclude_extensions: pi-memory`、disallowed_tools、内容未变不重写 | 探针 |
+| P4-PRB-002 | 回灌走 sendCustomMessage(custom/display/details, triggerTurn:true)，无新 user 条目 | 回灌通道 | 探针 |
+
+反向验证（改坏→红→还原→绿）：MEN、CLAIM、DSP、RESTART、GATE 各 1 条实跑；LOG、INJ、BATCH 在开发过程中先红后修（seq 续号、截断预算、同 tick 双注入）。

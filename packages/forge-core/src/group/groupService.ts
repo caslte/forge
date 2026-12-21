@@ -58,10 +58,21 @@ export interface GroupDeleteData {
 export class GroupService {
   private readonly store: ForgeStore;
   private readonly now: () => Date;
+  /**
+   * 删群前的钩子（P4a，设计稿 §6.6）：群内话题会被级联归档，钩子负责先把在跑成员停掉。
+   * @param groupId 待删群
+   * @param topicIds 该群下将被归档的话题 id
+   */
+  private readonly beforeRemove: ((groupId: string, topicIds: string[]) => void | Promise<void>) | undefined;
 
-  constructor(deps: { store: ForgeStore; now?: () => Date }) {
+  constructor(deps: {
+    store: ForgeStore;
+    now?: () => Date;
+    beforeRemove?: (groupId: string, topicIds: string[]) => void | Promise<void>;
+  }) {
     this.store = deps.store;
     this.now = deps.now ?? (() => new Date());
+    this.beforeRemove = deps.beforeRemove;
   }
 
   /** 群列表（store 已按 name 升序） */
@@ -212,6 +223,17 @@ export class GroupService {
     const nowIso = this.now().toISOString();
     const archivedTopics: TopicRecord[] = [];
     const archivedSessions: SessionRecord[] = [];
+
+    // P4a：级联归档前先停掉群内在跑的成员（钩子按话题逐个处理）。
+    if (this.beforeRemove !== undefined) {
+      const topicIds = this.store.listTopics(id).map((t) => t.topicId);
+      try {
+        const res = this.beforeRemove(id, topicIds);
+        if (res instanceof Promise) void res.catch(() => undefined);
+      } catch (err) {
+        console.warn(`[GroupService] beforeRemove hook failed: ${id}`, err);
+      }
+    }
 
     for (const topic of this.store.listTopics(id)) {
       if (topic.state !== 'archived') {

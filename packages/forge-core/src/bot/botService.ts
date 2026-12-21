@@ -55,14 +55,20 @@ export interface BotDeleteData {
   archivedSessionIds: string[];
 }
 
+/** 删 Bot 前的钩子（P4a，设计稿 §6.6 / QA P2-4） */
+export type BotRemoveHook = (botId: string) => void | Promise<void>;
+
 /** Bot 服务 */
 export class BotService {
   private readonly store: ForgeStore;
   private readonly now: () => Date;
+  /** 删 Bot 前的钩子：停掉该 Bot 在跑成员（不置归档锁、不动其他成员与批次） */
+  private readonly beforeRemove: BotRemoveHook | undefined;
 
-  constructor(deps: { store: ForgeStore; now?: () => Date }) {
+  constructor(deps: { store: ForgeStore; now?: () => Date; beforeRemove?: BotRemoveHook }) {
     this.store = deps.store;
     this.now = deps.now ?? (() => new Date());
+    this.beforeRemove = deps.beforeRemove;
   }
 
   /** Bot 列表（store 已按 name 升序） */
@@ -217,6 +223,16 @@ export class BotService {
       .listGroupMembers()
       .filter((member) => member.botId === id)
       .map((member) => member.groupId);
+    // P4a：删 Bot 前停掉该 Bot 在跑的成员（只停它的，不动别人的与批次）。
+    // 钩子在**解除成员关系之前**调用——解除后宿主就查不到这个 Bot 了。
+    if (this.beforeRemove !== undefined) {
+      try {
+        const res = this.beforeRemove(id);
+        if (res instanceof Promise) void res.catch(() => undefined);
+      } catch (err) {
+        console.warn(`[BotService] beforeRemove hook failed: ${id}`, err);
+      }
+    }
     for (const groupId of removedFromGroupIds) {
       this.store.removeGroupMember(groupId, id);
     }

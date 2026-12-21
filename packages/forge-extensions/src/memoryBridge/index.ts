@@ -9,7 +9,9 @@ export {
 export type {
   ApplyMemoryBridgeOptions,
   CreateMemoryBridgeExtensionOptions,
+  ExtraSystemBlocksProvider,
   MemoryBridgeReader,
+  SystemBlock,
 } from './extension.ts';
 export {
   computeResidentChars,

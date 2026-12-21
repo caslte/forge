@@ -205,3 +205,15 @@ UI: conversation/cancelStream
 E:  subagent.updated { status: "stopped" } ×N
 E:  conversation.statusChanged { status: "done" }
 ```
+
+## P4a 补充：成员子代理与管理员 done 门控
+
+- **spawn 通道**：`subagents:rpc:spawn`（入参 `{ requestId, type, prompt, options }`）→ 回执
+  `subagents:rpc:spawn:reply:<requestId>`，成功为 `{ success: true, data: { id } }`（字段是 `data.id`）。
+- **list 通道**：`subagents:rpc:list` → `subagents:rpc:list:reply:<requestId>`，
+  `{ success: true, data: { agents: [{ id, type, status, startedAt, sessionFile }] } }`，
+  spawn 回执超时后用于对账收编。
+- **spawn options**：`isBackground: true`（才进并发队列）、`cwd`、`inheritContext: false`；`model` 缺省不带。
+- **成员不参与 done 门控**：成员 run 仍出现在 `subagent/list`，但不计入管理员会话的 `activeCount`，
+  管理员主轮结束即发 `done`，不被成员阻塞；新一轮的孤儿清理（`removeActive`）也不删成员。
+- **4 分钟计时**：只从 `started` 起算；`subagents:usage|steered|compacted` 重置该成员计时；归档清计时。

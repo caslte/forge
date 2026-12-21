@@ -84,6 +84,14 @@
 
 ## 5. 不在本模块
 
-- `topic/dispatch`、成员派活与 `topic.message` / `topic.memberStatus`（P4）。
 - `session/createSession` 改造、`session/archiveSession|unarchiveSession`、归档只读 guard（P2b）。
 - 侧栏三线视角、搜索与新建浮层（P3a）；自动复盘与旧记忆清理（P2c/P3c）。
+
+## 6. 群话题运行时（P4a，FORGE-016）
+
+- **派活**：用户消息进话题时先写 `topics/<topicId>.jsonl`（唯一显示源），再解析 @（仅用户消息、候选只取 `participants`、最长名字优先、边界只认 ASCII 词字符）。命中的成员由运行时 spawn，产品路径不等回执、不阻塞管理员首答。
+- **成员**：会话内子代理（`type = bot-<botId>`，`isBackground: true`），单话题同时最多 3 个在跑，其余排队；成员不参与管理员 done 门控。
+- **汇总**：本轮 = 本批全部成员终态（含失败/停止）；汇总经 `sendCustomMessage(..., { triggerTurn: true })` 回灌，落 custom 条目并起轮；管理员轮次结束（done/idle/error/canceled）时冲刷。
+- **注入**：管理员 systemPrompt = 身份块 → 群公告 → 群记忆 → 工作目录约定，不含管理员私有记忆；成员 prompt = 群公告 + 群记忆 + 任务正文 + 规则（≤8000，先削群记忆）。
+- **计时**：成员 started 后 4 分钟无事件判「未回应」+ failed；usage/steered/compacted 重置；queued 不计时。
+- **归档/重启**：归档四入口先停成员、清队列、释放认领、删 runtime；重启把 queued/running 标 failed「应用重启，任务中断」，不自动起轮。

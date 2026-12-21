@@ -312,7 +312,11 @@ export type ForgeEvent =
   | 'bot.changed'
   | 'group.changed'
   | 'topic.created'
-  | 'topic.archived';
+  | 'topic.archived'
+  // FORGE-016 / P4a：话题消息流（唯一显示源）与成员状态。漏登记 → 渲染进程收不到
+  // → 话题流不追加、成员行状态不动。
+  | 'topic.message'
+  | 'topic.memberStatus';
 
 /** 全部事件名运行时数组（主进程遍历注册转发，避免遗漏事件） */
 export const FORGE_EVENTS: readonly ForgeEvent[] = [
@@ -357,6 +361,9 @@ export const FORGE_EVENTS: readonly ForgeEvent[] = [
   'group.changed',
   'topic.created',
   'topic.archived',
+  // FORGE-016 / P4a：话题消息流与成员状态
+  'topic.message',
+  'topic.memberStatus',
 ];
 
 /** 子 Agent 信息（API 06 §0 业务对象；与 forge-ui types.ts 的 Subagent 字段一致） */

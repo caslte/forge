@@ -64,6 +64,24 @@ export type { MemoryScope, MemoryScopeKind, MemoryScopeResolver } from './scope.
 const MEMORY_BLOCK_HEADER = '<!-- forge-memory -->';
 
 /**
+ * 附加系统块（P4a：群话题的管理员身份 / 群公告 / 工作目录约定）。
+ *
+ * `after` 决定它排在记忆块的哪一侧：
+ * - 缺省 = **记忆块之前**（身份块 → 群公告）；
+ * - `'memory'` = **记忆块之后**（工作目录约定）。
+ * 契约 §3.4 的顺序：身份块 → 群公告 → 群记忆 → 工作目录约定。
+ */
+export interface SystemBlock {
+  text: string;
+  after?: 'memory';
+}
+
+/** 附加块来源（每轮现算的回调：群公告改了要立即生效） */
+export type ExtraSystemBlocksProvider = (
+  sessionId: string,
+) => Promise<SystemBlock[]> | SystemBlock[];
+
+/**
  * 记忆读取端口（结构同 P1a `MemoryStore.read`）。
  *
  * 只声明本模块用到的那一个方法：注入侧不需要写能力，声明全量接口会让
@@ -239,19 +257,30 @@ export interface ApplyMemoryBridgeOptions {
   read: MemoryBridgeReader | undefined;
   /** 快照表（生产由工厂持有一份；测试可注入） */
   store?: MemoryBridgeStore;
+  /** 附加系统块（P4a）：已解析好的块（顺序由 after 决定） */
+  extraBlocks?: SystemBlock[];
 }
 
 /**
  * 本轮注入（纯函数形态，便于单测与复用）。
  *
  * 幂等：`systemPrompt` 已含 header 就原样返回。
+ *
+ * 块顺序：**base → 附加块(前置) → 记忆块 → 附加块(后置)**（契约 §3.4）。
  */
 export async function applyMemoryBridge(
   systemPrompt: string,
   options: ApplyMemoryBridgeOptions,
 ): Promise<string> {
   const base = systemPrompt ?? '';
-  if (options.memoryScopeFor === undefined || options.read === undefined) return base;
+  const extra = options.extraBlocks ?? [];
+  const before = extra.filter((b) => b.after !== 'memory' && b.text !== '').map((b) => b.text);
+  const after = extra.filter((b) => b.after === 'memory' && b.text !== '').map((b) => b.text);
+  if (options.memoryScopeFor === undefined || options.read === undefined) {
+    // 没配记忆端口时也注入附加块（群话题的身份块不依赖记忆）
+    if (before.length === 0 && after.length === 0) return base;
+    return [base, ...before, ...after].filter((part) => part !== '').join('\n\n');
+  }
   if (base.includes(MEMORY_BLOCK_HEADER)) return base;
 
   let scope: MemoryScope | null | undefined;
@@ -262,12 +291,15 @@ export async function applyMemoryBridge(
     console.warn(`[memoryBridge] 解析记忆作用域失败，本轮不注入: ${options.sessionId}`, err);
     return base;
   }
-  if (scope === null || scope === undefined) return base;
+  if (scope === null || scope === undefined) {
+    if (before.length === 0 && after.length === 0) return base;
+    return [base, ...before, ...after].filter((part) => part !== '').join('\n\n');
+  }
 
   const store = options.store ?? new MemoryBridgeStore(options.read);
   const body = await store.snapshot(options.sessionId, scope, options.contextWindow);
-  if (body === '') return base;
-  return `${base}\n\n${buildBlock(scope.kind, body)}`;
+  const memoryPart = body === '' ? '' : buildBlock(scope.kind, body);
+  return [base, ...before, memoryPart, ...after].filter((part) => part !== '').join('\n\n');
 }
 
 export interface CreateMemoryBridgeExtensionOptions {
@@ -284,6 +316,12 @@ export interface CreateMemoryBridgeExtensionOptions {
   write?: MemoryToolPort;
   /** 覆盖默认快照表（测试用） */
   store?: MemoryBridgeStore;
+  /**
+   * 附加系统块来源（P4a：群话题的管理员身份块 / 群公告 / 工作目录约定）。
+   *
+   * 是**回调**而不是静态数组：群公告随时可能改，静态数组会在建会话时冻结内容。
+   */
+  extraSystemBlocks?: ExtraSystemBlocksProvider;
 }
 
 /** 记忆工具的入参 schema（TypeBox；作用域不在入参里，服务端锁死） */
@@ -384,13 +422,25 @@ export function createMemoryBridgeExtension(
       registerMemoryTools(pi, options);
       pi.on('before_agent_start', async (event, ctx) => {
         if (event.messageType !== 'user') return {};
-        if (store === undefined) return {};
+        const sessionId = ctx.sessionManager.getSessionId();
+        // 附加块每轮现算（P4a：群公告改了要立即生效）
+        let extraBlocks: SystemBlock[] = [];
+        if (options.extraSystemBlocks !== undefined) {
+          try {
+            extraBlocks = await options.extraSystemBlocks(sessionId);
+          } catch (err) {
+            console.warn(`[memoryBridge] 附加系统块获取失败，本轮不注入`, err);
+            extraBlocks = [];
+          }
+        }
+        if (store === undefined && extraBlocks.length === 0) return {};
         const next = await applyMemoryBridge(event.systemPrompt, {
-          sessionId: ctx.sessionManager.getSessionId(),
+          sessionId,
           memoryScopeFor: options.scopeFor,
           contextWindow: ctx.model?.contextWindow ?? 0,
           read: options.read,
           store,
+          extraBlocks,
         });
         if (next === event.systemPrompt) return {};
         return { systemPrompt: next };

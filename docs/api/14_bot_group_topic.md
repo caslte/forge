@@ -69,6 +69,8 @@
 | `topic/createTopic` | `groupId`, `title`, `objective?`, `participants?` | `{ topic, sessionId }` | 1001 / 1002 |
 | `topic/listTopics` | `groupId` | `{ topics }` | 1001 / 1002 |
 | `topic/archiveTopic` | `topicId`, `conclusion?` | `{ topic, sessionId, memoryAppended }` | 1001 / 1002 / 1007 / 1008（记忆错误码原样透传） |
+| `topic/dispatch` | `sessionId`, `botIds[]`, `text`, `claims?` | `{ agentIds, claims }` | 1001 / 1002 / 1007 / 1010 |
+| `topic/getMessages` | `topicId`, `afterSeq?`, `limit?` | `{ entries, nextSeq, hasMore }` | 1001 |
 
 `createTopic` 口径（**1 话题 = 1 会话**）：
 
@@ -93,6 +95,21 @@
   （本次写入条目不参与溢流移出）。
 - 随后话题 `state='archived'`、`archivedAt=now`、`conclusion=结论原文`；会话 `archivedAt=now`。
 - `conclusion` 为空串/纯空白：不写记忆（`memoryAppended=false`），仍完成归档。
+- **归档前先停成员**（P4a）：话题内有 queued/running 成员时，先停全部已 spawn 成员、清 Forge 队列、释放认领、批次标 summarized、删 runtime 文件，再归档；归档后到达的成员回执/终态/汇总注入一律丢弃。
+
+`topic/dispatch` 口径（P4a，契约 §2.1 / §2.4）：
+
+- `sessionId` 必须是 `kind='group-topic'` 的会话（否则 1002）；话题已归档或会话 `archivedAt` 非空 → 1007。
+- 入参 `botIds` 去重；`claims` 形如 `[{ botId, paths: string[] }]`，路径经 normalize + 小写归一。
+- 认领冲突（任一路径已被其它 Bot 认领）→ 1010，`data.conflicts = [{ path, botId, requestedBy }]`；**不派活、不改认领表**。
+- 成功时返回**已真正 spawn** 的 `agentIds`（排队未 spawn 的不在其中）与合并后的 `claims`；spawn 回执是异步 RPC，本方法 await 回执，最长约 30 秒。
+- **产品路径不调本方法**：`sendMessage` 内部 preprocess 以 fire-and-forget 派活，不阻塞管理员首答；UI 也不得调用 `topic/dispatch`。
+
+`topic/getMessages` 口径（P4a）：
+
+- 读 `topics/<topicId>.jsonl`（唯一显示源），按 seq 升序；`afterSeq` 是分页游标，`nextSeq` 为本页最后一条的 seq。
+- 已归档话题**只读可回看**，不返 1007。
+- 条目：`{ seq, ts, role: 'user'|'admin'|'member', text, botId?, agentId?, runId?, batchId?, injected?, sourceSessionId? }`。
 
 ## 4. 事件（契约 §2.4）
 
@@ -105,8 +122,10 @@
 | `topic.created` | `{ topic }` | 建话题成功 |
 | `topic.archived` | `{ topic }` | 归档成功（含 deleteGroup 级联） |
 | `session.archived` | `{ sessionId }` | 话题归档、deleteGroup 级联、deleteBot 级联 |
+| `topic.message` | `{ topicId, entry }` | 话题日志追加成功（user / admin / member / 汇总标记） |
+| `topic.memberStatus` | `{ topicId, botId, agentId, runId?, status }` | 成员入队 / 运行 / 终态（入队即发，`agentId` 此时为 null；`runId` 为运行实例主键） |
 
-`topic.message` / `topic.memberStatus` 属 P4（派活），本模块不发。
+P4a 起 `topic.message` / `topic.memberStatus` 已登记进 `FORGE_EVENTS`（`bridge.ts` 的 `ForgeEvent` 联合同步）。
 
 ## 5. 与记忆模块的边界
 

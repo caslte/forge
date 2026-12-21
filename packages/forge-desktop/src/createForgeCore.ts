@@ -45,6 +45,13 @@ import {
   BotService,
   GroupService,
   TopicService,
+  // FORGE-016 / P4a：群话题运行时（派活 / 日志 / 注入）
+  TopicLogService,
+  TopicRuntime,
+  parseMentions,
+  buildAdminIdentityBlock,
+  buildGroupNoticeBlock,
+  buildWorkDirConventionBlock,
   // FORGE-008 / P2c：自动复盘（空闲调度 + 游标；契约 §3.6.9）
   ReviewCursors,
   type MemoryScope,
@@ -72,6 +79,8 @@ import {
   tryResolveForgeSessionFile,
 } from './pi/piSessionPaths.ts';
 import { createPiAgentSessionFactory } from './pi/createPiAgentSessionFactory.ts';
+import { ensureMemberAgentFile } from './pi/memberAgentRuntime.ts';
+import type { SystemBlock } from '@forge/extensions';
 import { ensureGoalSummaryTemplate } from './pi/piGoalSummaryTemplate.ts';
 import { createSlashCommandResources } from './pi/slashCommandResources.ts';
 import { PiModelsFileAdapter } from './pi/piModelsFileAdapter.ts';
@@ -249,6 +258,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   const userDataDir = deps.userDataDir ?? path.dirname(agentDir);
   const memoryStore = new MemoryStore(userDataDir);
   const memoryService = new MemoryService({ store, memoryStore });
+  // P4a：话题日志（`<userData>/topics/<topicId>.jsonl`，唯一显示源）
+  const topicLog = new TopicLogService({ userDataDir });
   // P3c：复盘实例在下方创建；设置写入要即时生效（关=撤计时器、开=补排），用后置引用。
   let memoryReviewRef: { setEnabled(enabled: boolean): void } | undefined;
   const memoryApi = createMemoryApi(memoryService, {
@@ -263,9 +274,40 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   });
   // Bot / 群 / 话题（FORGE-006 / P2a）：服务 + RPC 方法层；事件统一走共享 eventBus。
   // topic/archiveTopic 需要记忆服务把结论写进群记忆，故注入同一个 memoryService。
-  const botApi = createBotApi(new BotService({ store }), eventBus);
-  const groupApi = createGroupApi(new GroupService({ store }), eventBus);
-  const topicApi = createTopicApi(new TopicService({ store, memoryService }), eventBus);
+  //
+  // P4a：话题运行时（TopicRuntime）在下面才创建（它依赖 conversationAdapter），但
+  // 三个服务都需要在删除/归档前停掉在跑成员——用晚绑定引用（同 sessionServiceRef 的做法）。
+  /** 话题运行时（晚绑定；创建后回填） */
+  let topicRuntimeRef: TopicRuntime | undefined;
+  const botApi = createBotApi(
+    new BotService({
+      store,
+      // 删 Bot：只停该 Bot 在跑的成员（不置归档锁、不动别人的批次）
+      beforeRemove: (botId: string) => topicRuntimeRef?.stopBotRuns(botId),
+    }),
+    eventBus,
+  );
+  const groupApi = createGroupApi(
+    new GroupService({
+      store,
+      // 删群：群内话题会被级联归档，逐个话题走归档顺序
+      beforeRemove: (_groupId: string, topicIds: string[]) => {
+        for (const topicId of topicIds) topicRuntimeRef?.beforeArchive(topicId);
+      },
+    }),
+    eventBus,
+  );
+  const topicApi = createTopicApi(
+    new TopicService({
+      store,
+      memoryService,
+      // 归档话题：先停成员、清队列、释放认领，再落盘
+      beforeArchive: (topicId: string) => topicRuntimeRef?.beforeArchive(topicId),
+    }),
+    eventBus,
+    // 运行时晚绑定（RPC 调用时才取，避免构造期循环依赖）
+    { log: topicLog, runtimeProvider: () => topicRuntimeRef },
+  );
   const projectService = new ProjectService(
     store,
     deps.trustStore ?? new PiTrustStoreAdapter(agentDir),
@@ -338,6 +380,30 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       // FORGE-005 / P1b：常驻记忆注入（作用域与读取都走 P1a 的记忆层）
       // FORGE-008 / P2c：记忆写端口 → 注册 remember/forget/recall 三个模型工具
       ...createMemoryBridgeOptions({ memoryService, memoryStore, memoryWrite: memoryStore }),
+      // P4a：群话题管理员的附加系统块（身份块 → 群公告 → [群记忆] → 工作目录约定）
+      extraSystemBlocks: async (piSessionId: string) => {
+        const forgeId = piSessionId.startsWith('forge-') ? piSessionId.slice('forge-'.length) : piSessionId;
+        const topicId = topicIdOfSession(forgeId);
+        if (topicId === null) return [];
+        const topic = store.getTopic(topicId);
+        if (topic === null) return [];
+        const group = store.getGroup(topic.groupId);
+        if (group === null) return [];
+        const admin = store.getBot(group.adminBotId);
+        const blocks: SystemBlock[] = [];
+        const identity = buildAdminIdentityBlock({
+          groupName: group.name,
+          adminName: admin?.name ?? '管理员',
+          adminRole: admin?.role ?? '',
+          workDir: group.workDir,
+        });
+        blocks.push({ text: identity });
+        const notice = buildGroupNoticeBlock(group.notice);
+        if (notice !== '') blocks.push({ text: notice });
+        const workDir = buildWorkDirConventionBlock(group.workDir);
+        if (workDir !== '') blocks.push({ text: workDir, after: 'memory' });
+        return blocks;
+      },
     });
   // P2-D 重启恢复：由 forge sessionId 推导 pi 会话文件
   // （agentDir/sessions/<encodeURIComponent(cwd)>/forge-<id>.jsonl，见 piSessionPaths）
@@ -406,6 +472,23 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         if (event === 'subagent.updated') {
           eventBus.emit('subagent.updated', { sessionId, subagent: payload });
           pokeMainTurnActivity(sessionId); // 子 agent 事件也是会话活动，刷新看门狗
+          // P4a：群话题成员事件 → 运行时（写日志 / 批次门闩 / 释放认领）
+          const record = payload as {
+            agentId?: string;
+            agentType?: string;
+            status?: 'queued' | 'running' | 'completed' | 'failed' | 'stopped';
+            result?: string | null;
+            error?: string | null;
+          };
+          if (record.agentId !== undefined && record.status !== undefined) {
+            topicRuntimeRef?.onMemberEvent(sessionId, {
+              agentId: record.agentId,
+              agentType: record.agentType,
+              status: record.status,
+              result: record.result ?? undefined,
+              error: record.error ?? undefined,
+            });
+          }
           return true;
         }
         if (event === 'subagent.removed') {
@@ -585,6 +668,50 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     engineOf: (sessionId: string) => readSessionEngine(sessionId),
   });
 
+  /**
+   * 会话发送选项（cwd / model / thinkingLevel）——P4a 派活建 lease 时**同源**取用
+   * （QA P2-2：spawn 的 lease 选项必须与 sendMessage 同一份解析结果，否则两处
+   * 会算出不同的 cwd/model）。
+   */
+  const resolveSendOptions = async (sessionId: string) => {
+    const session = store.getSession(sessionId);
+    const modelResult = await modelService.getSessionModel(sessionId);
+    // MP-S05：会话生效思考级别 = session.thinkingLevel ?? 实时全局默认
+    // （readDefaultThinkingLevel 每次读取 settings.thinkingLevel，含旧数据缺失时
+    // 兜底 off），随 options 流入 pi 会话运行时。MP-QA-G01：不缓存启动快照。
+    const sessionLevel = session?.thinkingLevel;
+    const thinkingLevel =
+      typeof sessionLevel === 'string' && sessionLevel !== '' ? sessionLevel : readDefaultThinkingLevel();
+    // 自由会话（projectPath=null）没有项目 cwd，pi 又不接受空 cwd（落到
+    // process.cwd() 兜底 = Electron 主进程目录，转录散落不可预测）——统一映射到
+    // userData/free-workspace 专用目录并确保存在（转录目录名因此恒定，可恢复可删除）
+    let cwd: string | undefined;
+    if (session) {
+      // 三级解析（契约 §1.1）：workDir（Bot 单聊 / 群话题）→ projectPath → free-workspace
+      cwd = resolveSessionCwd(session, agentDir);
+      if (cwd === resolveFreeWorkspaceDir(agentDir)) {
+        ensureFreeWorkspaceDir(agentDir);
+      }
+    }
+    return {
+      sessionId,
+      cwd,
+      model: await resolveEffectiveModel(
+        sessionId,
+        modelResult.ok ? modelResult.data.model ?? undefined : undefined,
+      ),
+      thinkingLevel,
+    };
+  };
+
+  /** 群话题会话 → 话题 id（非群话题返回 null） */
+  const topicIdOfSession = (sessionId: string): string | null => {
+    const session = store.getSession(sessionId);
+    if (session === undefined) return null;
+    if ((session.kind ?? 'single') !== 'group-topic') return null;
+    return session.topicId ?? null;
+  };
+
   const conversationService = new ConversationService(routedConversationAdapter, {
     // CV-S08：会话模式上报未到 / 草稿态模式直查的轻量资源 port（skills+模板，不加载扩展）
     slashCommandResources: createSlashCommandResources(agentDir),
@@ -605,35 +732,50 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         return false;
       }
     },
-    resolveSendOptions: async (sessionId) => {
-      const session = store.getSession(sessionId);
-      const modelResult = await modelService.getSessionModel(sessionId);
-      // MP-S05：会话生效思考级别 = session.thinkingLevel ?? 实时全局默认
-      // （readDefaultThinkingLevel 每次读取 settings.thinkingLevel，含旧数据缺失时
-      // 兜底 off），随 options 流入 pi 会话运行时。MP-QA-G01：不缓存启动快照。
-      const sessionLevel = session?.thinkingLevel;
-      const thinkingLevel =
-        typeof sessionLevel === 'string' && sessionLevel !== '' ? sessionLevel : readDefaultThinkingLevel();
-      // 自由会话（projectPath=null）没有项目 cwd，pi 又不接受空 cwd（落到
-      // process.cwd() 兜底 = Electron 主进程目录，转录散落不可预测）——统一映射到
-      // userData/free-workspace 专用目录并确保存在（转录目录名因此恒定，可恢复可删除）
-      let cwd: string | undefined;
-      if (session) {
-        // 三级解析（契约 §1.1）：workDir（Bot 单聊 / 群话题）→ projectPath → free-workspace
-        cwd = resolveSessionCwd(session, agentDir);
-        if (cwd === resolveFreeWorkspaceDir(agentDir)) {
-          ensureFreeWorkspaceDir(agentDir);
-        }
+    resolveSendOptions,
+    // P4a：群话题的用户消息预处理（写话题日志 + @ 派活）；在 streaming 分支之前。
+    preprocessUserMessage: async (sid: string, content: string) => {
+      const topicId = topicIdOfSession(sid);
+      if (topicId === null) return null; // 普通会话 / Bot 单聊：不受影响
+      const topic = store.getTopic(topicId);
+      if (topic === null) return null;
+      // 已归档话题只读（1007）
+      if (topic.state === 'archived') {
+        return { ok: false as const, code: 1007 as const, message: '该话题已归档，只读' };
       }
-      return {
-        sessionId,
-        cwd,
-        model: await resolveEffectiveModel(
-          sessionId,
-          modelResult.ok ? modelResult.data.model ?? undefined : undefined,
-        ),
-        thinkingLevel,
-      };
+      const session = store.getSession(sid);
+      if (session !== undefined && typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
+        return { ok: false as const, code: 1007 as const, message: '该话题已归档，只读' };
+      }
+      // 写 user 日志
+      await topicLog.append(topicId, { role: 'user', text: content, sourceSessionId: sid });
+      // @ 解析：候选只列话题参与成员（participants 为空 = 无成员可派）
+      const candidates = topic.participants
+        .map((botId) => store.getBot(botId))
+        .filter((bot): bot is NonNullable<typeof bot> => bot !== null)
+        .map((bot) => ({ botId: bot.botId, name: bot.name }));
+      const hits = parseMentions(content, candidates);
+      if (hits.length === 0) return { ok: true as const };
+      // 管理员自己被 @ 时忽略（管理员已经在跑）
+      const group = store.getGroup(topic.groupId);
+      const adminBotId = group?.adminBotId ?? '';
+      const botIds = hits.map((h) => h.botId).filter((botId) => botId !== adminBotId);
+      if (botIds.length === 0) return { ok: true as const };
+      // 派活：产品路径 fire-and-forget（不等 spawn 回执，不阻塞管理员首答）
+      topicRuntime.noteUserMessage(sid);
+      void topicRuntime
+        .dispatch({
+          sessionId: sid,
+          topicId,
+          groupId: topic.groupId,
+          botIds,
+          text: content,
+          fromUserMessage: true,
+        })
+        .catch((err: unknown) => {
+          console.warn('[createForgeCore] topic dispatch failed', err);
+        });
+      return { ok: true as const };
     },
     onStatusChange: (sid, status) => {
       // wu-06 done 门控按轮生效：新一轮发送进入 streaming 时重置门控（清上一轮
@@ -649,10 +791,20 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         }
         // FORGE-008 / P2c：新一轮开始 → 撤掉待跑的复盘（这一段等新内容到齐再读）
         memoryReview.noteActivity(sid);
+        // P4a：管理员轮次已起 → 解除「待起轮」，摘要可以在本轮之后注入
+        topicRuntimeRef?.onAdminStatus(sid, 'streaming');
       } else {
         retryRestorePending.delete(sid);
         // 会话不再进行中 → 空闲后复盘一次（契约 §3.6.9：空闲约 2 秒）
         memoryReview.scheduleIdle(sid);
+        // P4a：管理员轮次结束（done/idle/error/canceled）→ 写最终回答到话题日志，
+        // 并冲刷待汇总的批次（错误/取消也冲刷，不能挂到下一轮）。
+        const finalText = takeAdminTurnText(sid);
+        if (finalText !== null) writeAdminTurnToTopic(sid, finalText);
+        topicRuntimeRef?.onAdminStatus(
+          sid,
+          status === 'error' ? 'error' : status === 'canceled' ? 'canceled' : 'done',
+        );
       }
       conversationApi.pushStatus(sid, status);
       // 会话树状态圆点数据源：conversation 状态流转同步到 session 运行时表
@@ -676,6 +828,116 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   });
   conversationApi = createConversationApi(conversationService, eventBus);
 
+  // ── FORGE-016 / P4a：群话题运行时装配 ──────────────────────────────────────
+  // 依赖 conversationAdapter / conversationService（都在上面就绪），因此放在这里。
+  /** 管理员轮次的 assistant 文本缓冲（按轮聚合，只写最终回答一条） */
+  const adminTurnTexts = new Map<string, string[]>();
+  /** 取出该会话这一轮最后一条非空 assistant 文本并清缓冲 */
+  const takeAdminTurnText = (sessionId: string): string | null => {
+    const texts = adminTurnTexts.get(sessionId);
+    adminTurnTexts.delete(sessionId);
+    if (texts === undefined || texts.length === 0) return null;
+    for (let i = texts.length - 1; i >= 0; i -= 1) {
+      const t = texts[i]!;
+      if (t.trim() !== '') return t;
+    }
+    return null;
+  };
+  /** 管理员最终回答写进话题日志（role='admin'） */
+  const writeAdminTurnToTopic = (sessionId: string, text: string): void => {
+    const topicId = topicIdOfSession(sessionId);
+    if (topicId === null) return;
+    void topicLog.append(topicId, {
+      role: 'admin',
+      text,
+      sourceSessionId: sessionId,
+    });
+  };
+
+  const topicRuntime = new TopicRuntime({
+    store,
+    log: topicLog,
+    userDataDir,
+    // spawn 成员：先确保 agent 文件落盘，再经适配器发 spawn RPC
+    spawnMember: async (req) => {
+      const bot = store.getBot(req.botId);
+      if (bot === null) return { ok: false, message: `Bot 不存在: ${req.botId}` };
+      const ensured = ensureMemberAgentFile(agentDir, {
+        botId: bot.botId,
+        name: bot.name,
+        role: bot.role,
+        instructions: bot.instructions,
+        color: bot.color,
+      });
+      if (!ensured.ok) return { ok: false, message: `写成员 agent 文件失败: ${ensured.message}` };
+      const leaseOptions = await resolveSendOptions(req.sessionId);
+      const result = await conversationAdapter.spawnSubagent(
+        req.sessionId,
+        {
+          type: req.agentType,
+          prompt: req.prompt,
+          options: {
+            description: req.description,
+            // 必须 isBackground 才进 pi-subagents 的并发队列（契约 §3.3 实测）
+            isBackground: true,
+            cwd: req.cwd,
+            inheritContext: false,
+            ...(req.model !== undefined ? { model: req.model } : {}),
+          },
+        },
+        leaseOptions,
+        { isAgentClaimed: (agentId: string) => topicRuntimeRef?.isKnownAgentId(agentId) === true },
+      );
+      if (result.ok) {
+        // 成员不参与管理员的 done 门控（PM 裁定 E14）
+        subagentService.markMemberAgent(req.sessionId, result.agentId);
+      }
+      return result;
+    },
+    stopMember: async (sessionId: string, agentId: string) => {
+      await conversationAdapter.stopSubagent(sessionId, agentId);
+    },
+    injectAdmin: async (sessionId: string, req) => {
+      return conversationAdapter.sendCustomMessage(
+        sessionId,
+        { customType: req.customType, content: req.content, display: req.display, details: req.details },
+        { triggerTurn: true },
+      );
+    },
+    emit: (event: string, payload: unknown) => {
+      eventBus.emit(event, payload);
+    },
+    context: {
+      notice: (groupId: string) => store.getGroup(groupId)?.notice ?? '',
+      groupMemory: async (groupId: string) => {
+        const read = await memoryStore.read({ kind: 'group', groupId });
+        return read.ok ? read.data.text : '';
+      },
+      adminIdentity: (groupId: string) => {
+        const group = store.getGroup(groupId);
+        const bot = group === null ? null : store.getBot(group.adminBotId);
+        return { name: bot?.name ?? '管理员', role: bot?.role ?? '' };
+      },
+      cwd: (sessionId: string) => {
+        const session = store.getSession(sessionId);
+        return session === undefined ? '' : resolveSessionCwd(session, agentDir);
+      },
+    },
+    adminStatus: (sessionId: string) => {
+      const status = conversationService.getStatus(sessionId);
+      return status === 'streaming' ? 'streaming' : status;
+    },
+    now: () => Date.now(),
+    setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+    clearTimeout: (handle: unknown) => clearTimeout(handle as NodeJS.Timeout),
+    warn: (message: string, err?: unknown) => {
+      console.warn(message, err ?? '');
+    },
+  });
+  topicRuntimeRef = topicRuntime;
+  // 重启恢复：只扫 open 话题的在途成员（不自动起模型轮）
+  void topicRuntime.recoverOnStartup();
+
   // tool（04）：真实 pi 工具事件经适配器回调喂入 ToolApi（状态机 + 事件汇）
   const toolApi = createToolApi(eventBus);
 
@@ -688,6 +950,18 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     onMessage: (sessionId, message) => {
       pokeMainTurnActivity(sessionId);
       conversationApi.emitMessage(sessionId, message);
+      // P4a：管理员回答按轮聚合，只在轮次结束时写**最终一条**到话题日志。
+      // 排队中的 user 消息不写（user 行由 preprocess 写，避免重复）。
+      if (message.role === 'assistant' && topicIdOfSession(sessionId) !== null) {
+        const texts = adminTurnTexts.get(sessionId) ?? [];
+        const text = typeof message.content === 'string' ? message.content : '';
+        if (text.trim() !== '') texts.push(text);
+        adminTurnTexts.set(sessionId, texts);
+      }
+    },
+    // P4a：子代理活动事件（usage/steered/compacted）→ 重置成员 4 分钟计时
+    onSubagentActivity: (sessionId, agentId) => {
+      topicRuntimeRef?.onMemberActivity(sessionId, agentId);
     },
     onError: (sessionId, error) => {
       pokeMainTurnActivity(sessionId);

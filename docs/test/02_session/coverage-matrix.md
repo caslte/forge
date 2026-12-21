@@ -134,3 +134,7 @@
 | E-SM-009 | AC-SM-022（胶囊几何是分段开关可用性的可观测面） | 侧栏顶部「项目/任务」分段开关 | 项目已打开（开关随 formalUiReady 挂载） | 默认 mock 项目 + 1 会话 | mock-backend | goto('/') 断言首贴贴合 → 切任务/切回项目各断言贴合 → 点 .shell-toggle 折叠（等侧栏宽度到 0）再展开（等开关回到原宽）→ 断言贴合 | 胶囊 ::before 的 left/width 与 active 按钮 offsetLeft/offsetWidth 误差 ≤1px —— 修复前展开瞬间开关被压到 min-content（94→70px、按钮 44→32px），测出的 --pill-r 永久偏小，过渡结束后胶囊被拉长成 56px（实测 Received: 12），必失败（无健康断言：无 console error） |
 | E-SM-010 | AC-SM-022 | 侧栏顶部「Projects/Tasks」分段开关（英文界面） | 界面语言英文（navigator.language = en-US） | 默认 mock 项目 + 1 会话；两键不等宽（62/47px） | mock-backend | 英文冷启动 → 断言 Projects active 且胶囊贴合 → 切 Tasks → 断言贴合 | 首帧（未切过视角）胶囊即与 active 按钮贴合（≤1px）—— 修复前首贴静默落空，停在 CSS 50% 兜底几何上，胶囊比按钮窄 7.5px（实测 Received: 7.4844），必失败（无健康断言：无 console error） |
 | E-SM-011 | v0.3 自由对话（无 PRD AC，需求来源：prototypes/no-project-session-demo.html 定稿 + 用户裁定） | 侧栏「自由对话」虚拟分组 + 落地 hero | 零项目（或含项目 + 自由会话） | projectPath=null 的会话种子 / 零项目种子 | mock-backend | FREE-01：零项目 hero 输入→Enter→断言自由会话落「自由对话」分组且 mock 侧 projectPath=null、无绑定入口；FREE-02：右键自由会话→移入项目→分组迁移+toast+mock 归属变更；FREE-03：任务视角自由会话带「自由」徽章、项目会话无；FREE-04：拖自由会话进多窗口画布→窗口标题「自由对话」tag、无分支徽标 | 发送即创建（不再弹目录选择器）；归属变更只走侧栏（无会话内绑定按钮）；自由会话 cwd 由 desktop 映射 free-workspace（unit 层 sessionService null 语义矩阵 + updateSessionProject 双向/幂等/1002 已覆盖，见 A-SM-010/011）（无健康断言：无 console error） |
+
+## P4a 补充：群话题发送（FORGE-016）
+
+群话题（`kind='group-topic'`）的 `conversation/sendMessage` 在流式分流前先做话题预处理：归档 → 1007；否则写话题日志 `role:'user'` 并解析 @（仅用户消息、候选只取 `participants`）派活。普通会话与 Bot 单聊不走这条分支，行为不变（回归见 `U-P4-*` 与 core 全量）。

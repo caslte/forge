@@ -13,7 +13,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 import { askUserQuestionExtension, canvasHintExtension, createForgeUiContext, createMemoryBridgeExtension, goalBridgeExtension, slashCommandReporterExtension, suggestNextStepsExtension } from '@forge/extensions';
-import type { MemoryBridgeReader, MemoryScope, MemoryToolPort } from '@forge/extensions';
+import type { ExtraSystemBlocksProvider, MemoryBridgeReader, MemoryScope, MemoryToolPort } from '@forge/extensions';
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 
 import type {
@@ -76,6 +76,12 @@ export interface CreatePiAgentSessionFactoryOptions {
    * 作用域仍由宿主锁死（`memoryScopeFor`），模型入参里没有 scope。
    */
   memoryWrite?: MemoryToolPort;
+  /**
+   * 附加系统块来源（P4a：群话题的管理员身份块 / 群公告 / 工作目录约定）。
+   *
+   * 回调而非静态数组：群公告随时会改，静态数组会把内容冻结在建会话那一刻。
+   */
+  extraSystemBlocks?: ExtraSystemBlocksProvider;
 }
 
 /** 子 agent 扩展事件总线最小接口（forge-core / pi-subagents 都按此订阅） */
@@ -193,6 +199,132 @@ function createStopSubagent(
 }
 
 /**
+ * 构建 cross-extension-rpc **spawn** 通道（FORGE-016 / P4a）。
+ *
+ * 与 `createStopSubagent` 对称：
+ * 1. 申请 requestId → emit('subagents:rpc:spawn', { requestId, type, prompt, options })
+ * 2. 订阅 reply channel `subagents:rpc:spawn:reply:<requestId>` →
+ *    收到 { success: true, data: { id } } resolve / { success: false, error } reject
+ * 3. 超时无回复 → reject（扩展缺失/事件丢失时派活不得永久挂起）
+ *
+ * **回执里的 id 字段是 `data.id`**（不是 agentId）——这是 pi-subagents 的实际形状，
+ * 写错会拿到 undefined 的 agentId，后续事件全归不了组。
+ */
+export function createSpawnSubagent(
+  bus: SubagentEventBus | undefined,
+  timeoutMs: number = DEFAULT_SPAWN_RPC_TIMEOUT_MS,
+): (request: SpawnRpcRequest) => Promise<string> {
+  return (request: SpawnRpcRequest): Promise<string> => {
+    if (bus === undefined) {
+      return Promise.reject(new Error('派活通道不可用'));
+    }
+    return new Promise<string>((resolve, reject) => {
+      const requestId = randomUUID();
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        off();
+        reject(new Error(`派活回执超时（${timeoutMs}ms 无回复）`));
+      }, timeoutMs);
+      const off = bus.on(`subagents:rpc:spawn:reply:${requestId}`, (raw) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        const reply = raw as { success?: boolean; error?: string; data?: { id?: unknown } } | null;
+        if (reply !== null && typeof reply === 'object' && reply.success === true) {
+          const id = reply.data?.id;
+          if (typeof id === 'string' && id !== '') {
+            resolve(id);
+          } else {
+            reject(new Error('派活回执缺少 agent id'));
+          }
+          return;
+        }
+        const message =
+          reply !== null && typeof reply === 'object' && typeof reply.error === 'string'
+            ? reply.error
+            : '派活失败';
+        reject(new Error(message));
+      });
+      bus.emit('subagents:rpc:spawn', {
+        requestId,
+        type: request.type,
+        prompt: request.prompt,
+        options: request.options,
+      });
+    });
+  };
+}
+
+/** spawn RPC 入参 */
+export interface SpawnRpcRequest {
+  /** pi-subagents 的 agent 类型（= `bot-<botId>`） */
+  type: string;
+  /** 成员 prompt */
+  prompt: string;
+  /** pi-subagents 的 SpawnOptions */
+  options: Record<string, unknown>;
+}
+
+/** spawn 回执超时（默认 30 秒） */
+export const DEFAULT_SPAWN_RPC_TIMEOUT_MS = 30_000;
+
+/** pi-subagents 的 agent 概览（`rpc:list` 的返回项） */
+export interface SubagentInfo {
+  id: string;
+  type?: string;
+  status?: string;
+  startedAt?: number;
+  sessionFile?: string;
+}
+
+/**
+ * 构建 cross-extension-rpc **list** 通道（P4a：spawn 回执超时后对账收编）。
+ *
+ * 回 `{ success: true, data: { agents: [...] } }`；失败 reject。
+ */
+export function createListSubagents(
+  bus: SubagentEventBus | undefined,
+  timeoutMs: number = DEFAULT_SPAWN_RPC_TIMEOUT_MS,
+): () => Promise<SubagentInfo[]> {
+  return (): Promise<SubagentInfo[]> => {
+    if (bus === undefined) {
+      return Promise.reject(new Error('派活通道不可用'));
+    }
+    return new Promise<SubagentInfo[]>((resolve, reject) => {
+      const requestId = randomUUID();
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        off();
+        reject(new Error(`派活对账超时（${timeoutMs}ms 无回复）`));
+      }, timeoutMs);
+      const off = bus.on(`subagents:rpc:list:reply:${requestId}`, (raw) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        const reply = raw as { success?: boolean; error?: string; data?: { agents?: unknown } } | null;
+        if (reply !== null && typeof reply === 'object' && reply.success === true) {
+          const agents = reply.data?.agents;
+          resolve(Array.isArray(agents) ? (agents as SubagentInfo[]) : []);
+          return;
+        }
+        const message =
+          reply !== null && typeof reply === 'object' && typeof reply.error === 'string'
+            ? reply.error
+            : '派活对账失败';
+        reject(new Error(message));
+      });
+      bus.emit('subagents:rpc:list', { requestId });
+    });
+  };
+}
+
+/**
  * 为单个会话创建 memoryBridge 扩展（FORGE-005 / P1b，契约 §3.6.3）。
  *
  * 返回 `undefined` = 不装该扩展（宿主没配 `memoryScopeFor` / `memoryRead`）。扩展实例是
@@ -205,13 +337,22 @@ function createStopSubagent(
 export function createSessionMemoryBridge(
   options: Pick<
     CreatePiAgentSessionFactoryOptions,
-    'memoryScopeFor' | 'memoryRead' | 'memoryWrite'
+    'memoryScopeFor' | 'memoryRead' | 'memoryWrite' | 'extraSystemBlocks'
   >,
   forgeSessionId: string,
 ): InlineExtension | undefined {
   const resolver = options.memoryScopeFor;
   const reader = options.memoryRead;
-  if (resolver === undefined || reader === undefined) return undefined;
+  const hasExtra = options.extraSystemBlocks !== undefined;
+  if (resolver === undefined || reader === undefined) {
+    // 没配记忆端口时仍可只装附加块（群话题身份块不依赖记忆）
+    if (!hasExtra) return undefined;
+    return createMemoryBridgeExtension({
+      scopeFor: undefined,
+      read: undefined,
+      extraSystemBlocks: options.extraSystemBlocks,
+    });
+  }
   return createMemoryBridgeExtension({
     scopeFor: (piSessionId: string) => {
       // pi 侧会话 ID 是 `forge-<forgeSessionId>`（piSessionPaths.forgePiSessionId）；
@@ -225,6 +366,9 @@ export function createSessionMemoryBridge(
     read: reader,
     // 写端口有才注册 remember/forget/recall（FORGE-008 / P2c）
     ...(options.memoryWrite !== undefined ? { write: options.memoryWrite } : {}),
+    ...(options.extraSystemBlocks !== undefined
+      ? { extraSystemBlocks: options.extraSystemBlocks }
+      : {}),
   });
 }
 

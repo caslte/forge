@@ -67,6 +67,12 @@
 - **②为什么改**：QA2 复测判「不可签字」，4 个 P1 全部是断言/取数缺陷——①群话题右栏成员取了全量 Bot；②Bot 单聊「新建单聊」是空按钮、会话 kind 写死 plain；③群话题取消归档后重开又只读（服务端只清 session，话题仍 archived，且产品口径已由 PM 裁定为终态）；④E2E-001/002/006 断言远弱于标题与矩阵声称。P2 侧要求右栏三类各有执行、群页补角色与群记忆入口、普通右栏上下文改真实数据、6 个组件补 i18n、事件刷新闭环、只读徽标去重、1024 字标压话题头、建群成功进群页。空数据防护是新引入的必要防线：App 启动期会调 `bot/listBots`，浏览器 mock 未 seed 时返回 `data:null`，不设防护会整页崩（本轮实测踩到，10 条 E2E 全红）。
 - **③哪些是回归项**：`ConversationView` 只读 prop 默认 false 的既有对话路径、`InstructionInput` 发送与压缩链路（只加 `archivedReadonly` 缺省不锁）、`bridge.ts` 既有方法与事件、`ipc-contract` 白名单唯一性、Bot/群/话题后端 RPC（core 全量回归）。实跑：typecheck 0；**core 770（769 pass + 1 跨天漂移，见备注）**、extensions 150、desktop 529（526 pass + 3 skip）、ui **672**（665 基线 + 7）；P3b E2E **10 passed**（端口 51742）。**备注**：core `U-MR-017` 期望硬编码 `2026-12-21`，跨天到 22 日必红，主干 `7dbbc4a` 同红，属既有日期漂移（非本轮引入，按团队规则应由独立小修处理，参照 FORGE-012）。
 
+> 对应 FORGE-016 / P4a（PRD 15 §6 群话题运行时 + PRD 03 AC-CV-085），矩阵见 `test/15_bot_group_topic/coverage-matrix.md` P4a 段。
+
+- **①改了哪些用例**：新增 core 单测 **48 条**：`U-P4-MEN-001~008`（@ 路由）、`U-P4-CLAIM-001~006`（认领）、`U-P4-LOG-001~005`（话题日志）、`U-P4-INJ-001~006`（注入/摘要）、`U-P4-DSP-001~010`（派活/计时）、`U-P4-BATCH-001~006`（批次汇总）、`U-P4-RESTART-001~003`（重启恢复）、`U-P4-GATE-001~002`（done 门控）；desktop 假总线集成 **6 条** `P4-INT-001~006`（两话题不串、requestId 唯一、spawn options、首条消息 @2 人 1 lease/1 订阅/事件不丢、活动事件透传、无 agentId 忽略）；探针 `P4-PRB-001`（真实 spawn 工具清单，**未验到**：本机无模型凭据，给 loader 级替代证据）、`P4-PRB-002`（回灌 custom 且起轮、无新 user 条目）。
+- **②为什么改**：P4a 首次把「群里 @ 派活、成员跑、结果回灌管理员」接进运行时；@ 解析、认领、日志续号、注入截断、并发闸、批次门闩、计时、归档与重启都是新行为，必须逐点钉住。LOG/INJ/BATCH 的用例在开发中真实先红后修（seq 续号、截断预算、同 tick 双注入）。
+- **③哪些是回归项**：core 既有 783 条、extensions 150、desktop 533、ui 665 全量回归；`conversationService` 普通会话/Bot 单聊发送路径（preprocess 只对 group-topic 生效）、`subagentService` 既有 done 门控（成员排除只对标记过的 agent 生效）、`memoryBridge` 注入（无附加块时行为不变）、`FORGE_EVENTS` 唯一性契约测试。反向验证：MEN/CLAIM/DSP/RESTART/GATE 每组改坏一处实跑变红、还原后全绿。
+
 ## 更新规则
 
 - 每个 PRD 功能点与 AC 必须映射到至少一条测试设计；覆盖变化更新本索引。

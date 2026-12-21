@@ -16,7 +16,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ForgeStore } from '../store/forgeStore.ts';
 import type { MemoryService } from '../memory/memoryService.ts';
-import type { SessionRecord, TopicRecord } from '../types/forge-store.ts';
+import type { SessionRecord, TopicClaim, TopicRecord } from '../types/forge-store.ts';
+import { detectClaimConflicts, mergeClaims, type ClaimInput } from './topicClaims.ts';
 
 /** 话题操作结果（错误码与 RPC 信封一致；1007 = 已归档，1008 = 群记忆超上限） */
 export type TopicResult<T> =
@@ -49,16 +50,65 @@ export interface ArchiveTopicData {
   memoryAppended: boolean;
 }
 
+/**
+ * 归档前钩子（FORGE-016 / P4a，设计稿 §6.6 / §4）。
+ *
+ * 归档入口有四条（`topic/archiveTopic`、`session/archiveSession`(group-topic)、
+ * `group/deleteGroup` 级联、`bot/deleteBot`），每条都要先「停掉在跑成员、清队列、
+ * 释放认领、批次标 summarized、删 runtime.json」，再落盘归档。
+ *
+ * 钩子的位置由调用方定死：**校验与记忆写入成功之后、`saveTopic(archived)` 之前**——
+ * 否则归档被拒（1008 超长结论）时会留下「话题仍 open、成员已停、批次已 summarized」
+ * 的半拉子状态。
+ *
+ * 钩子失败不阻断归档（成员停不掉不该让用户丢结论），由调用方记日志。
+ */
+export type TopicArchiveHook = (
+  topicId: string,
+  sessionId?: string,
+) => Promise<void> | void;
+
+/** 派活入参（`topic/dispatch`） */
+export interface DispatchInput {
+  /** 话题会话 id（不是 topicId——用会话反查话题，避免调用方传错） */
+  sessionId?: string;
+  /** 被点名的成员 botId */
+  botIds?: string[];
+  /** 任务正文（写入话题日志并拼进成员 prompt） */
+  text?: string;
+  /** 文件认领（缺省 = 不认领、也不做冲突检查） */
+  claims?: ClaimInput[];
+}
+
+/** 派活结果 */
+export interface DispatchData {
+  /** 已真正 spawn 的成员 agentId（排队中未 spawn 的不在其中） */
+  agentIds: string[];
+  /** 合并后的认领表 */
+  claims: TopicClaim[];
+  /** 命中的冲突（1010 时带在错误里） */
+  conflicts?: Array<{ path: string; botId: string }>;
+}
+
 /** 话题服务 */
 export class TopicService {
   private readonly store: ForgeStore;
   private readonly memory: MemoryService;
   private readonly now: () => Date;
+  /** 归档前钩子（P4a）：可选；未注入 = 不停成员 */
+  private readonly beforeArchive: TopicArchiveHook | undefined;
 
-  constructor(deps: { store: ForgeStore; memoryService: MemoryService; now?: () => Date }) {
+  constructor(deps: {
+    store: ForgeStore;
+    memoryService: MemoryService;
+    now?: () => Date;
+    /** 归档前钩子（P4a）：停成员、清队列、释放认领、删 runtime.json */
+    beforeArchive?: TopicArchiveHook;
+  }) {
     this.store = deps.store;
     this.memory = deps.memoryService;
     this.now = deps.now ?? (() => new Date());
+    this.beforeArchive = deps.beforeArchive;
   }
 
   /** 群内话题列表 */
@@ -202,6 +252,16 @@ export class TopicService {
     }
 
     const nowIso = this.now().toISOString();
+    // 归档前钩子（P4a）：校验与记忆写入都成功之后、落盘归档之前。
+    // 位置在这里是为了不出现「归档被拒但成员已停」的半拉子状态。
+    if (this.beforeArchive !== undefined) {
+      try {
+        await this.beforeArchive(topic.topicId, topic.sessionId);
+      } catch (err) {
+        // 钩子失败不阻断归档（成员停不掉不该让用户丢结论），记日志便于定位
+        console.warn(`[TopicService] beforeArchive hook failed: ${topic.topicId}`, err);
+      }
+    }
     const archived: TopicRecord = {
       ...topic,
       state: 'archived',
@@ -214,6 +274,70 @@ export class TopicService {
       this.store.saveSession({ ...session, archivedAt: nowIso });
     }
     return { ok: true, data: { topic: archived, sessionId: topic.sessionId, memoryAppended } };
+  }
+
+  /**
+   * 派活前的校验与认领合并（FORGE-016 / P4a，契约 §2.1）。
+   *
+   * 这一步只做**表层**的事（校验 + 认领表变更），真正的 spawn 由
+   * `TopicRuntime.dispatch` 发起（设计稿 §5 的分层：产品路径 fire-and-forget，
+   * RPC 路径 await 回执）。
+   *
+   * 顺序（契约 §2.1 定死）：① 冲突检查 → 1010（**不派活、不改认领表**）；
+   * ② 无冲突则合并认领；③ 再 spawn。
+   *
+   * @param input sessionId / botIds / text / claims
+   * @returns 成功返回合并后的认领表；失败带 1001/1002/1007/1010
+   */
+  prepareDispatch(input: DispatchInput): TopicResult<{ topic: TopicRecord; claims: TopicClaim[] }> {
+    const sessionId = this.normalizeId(input.sessionId);
+    if (sessionId === null) {
+      return { ok: false, code: 1001, message: '参数错误：sessionId 必须为非空字符串' };
+    }
+    const topic = this.store.getTopicBySession(sessionId);
+    if (topic === null) {
+      return { ok: false, code: 1002, message: `会话不是群话题会话: ${sessionId}` };
+    }
+    if (topic.state === 'archived') {
+      return { ok: false, code: 1007, message: '该话题已归档，只读' };
+    }
+    const session = this.store.getSession(sessionId);
+    if (session !== undefined && typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
+      return { ok: false, code: 1007, message: '该话题已归档，只读' };
+    }
+
+    const botIds = Array.isArray(input.botIds) ? input.botIds : [];
+    const claims = Array.isArray(input.claims) ? input.claims : [];
+    // 不传 claims = 不认领、也不做冲突检查（纯派活）
+    if (claims.length > 0) {
+      const conflicts = detectClaimConflicts(topic.claims, claims);
+      if (conflicts.length > 0) {
+        return {
+          ok: false,
+          code: 1010,
+          message: `文件认领冲突: ${conflicts.map((c) => `${c.path}（${c.botId}）`).join('、')}`,
+        };
+      }
+    }
+    const merged = claims.length > 0 ? mergeClaims(topic.claims, claims, this.now().toISOString()) : topic.claims;
+    if (claims.length > 0) {
+      this.store.saveTopic({ ...topic, claims: merged });
+    }
+    return { ok: true, data: { topic: { ...topic, claims: merged }, claims: merged } };
+  }
+
+  /**
+   * 释放某 Bot 的文件认领（P4a：成员终态时调）。
+   *
+   * @param topicId 话题 id
+   * @param botId 释放的 Bot
+   */
+  releaseClaimsOfBot(topicId: string, botId: string): void {
+    const topic = this.store.getTopic(topicId);
+    if (topic === null) return;
+    const next = topic.claims.filter((c) => c.botId !== botId);
+    if (next.length === topic.claims.length) return;
+    this.store.saveTopic({ ...topic, claims: next });
   }
 
   /** ID 归一（非空、≤64）；非法返回 null */
