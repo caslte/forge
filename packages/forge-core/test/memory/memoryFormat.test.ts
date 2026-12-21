@@ -31,6 +31,30 @@ const LEGACY_SAMPLE = [
   '',
 ].join('\n');
 
+test('U-MEM-011 旧格式段内空行与多个 #tag 属于同一条目（不按空行切分）', () => {
+  const raw = [
+    '<!-- 2026-10-01 09:00:00 [forge-x] -->',
+    '#preference 甲',
+    '- 甲明细',
+    '',
+    '#bug 乙',
+    '- 乙明细',
+    '',
+    '<!-- 2026-10-02 09:00:00 [forge-y] -->',
+    '#decision 丙',
+    '',
+  ].join('\n');
+  const entries = parseMemoryFile(raw);
+  assert.equal(entries.length, 2, '两个注释段 = 两个条目');
+  assert.match(entries[0]?.text ?? '', /#preference 甲[\s\S]*#bug 乙/);
+  const serialized = serializeMemoryFile(entries);
+  const again = parseMemoryFile(serialized);
+  assert.equal(again.length, 2);
+  assert.equal(again[0]?.id, entries[0]?.id);
+  assert.match(serialized, /<!-- 2026-10-01 09:00:00 \[forge-x\] -->/, '注释行不得丢失');
+  assert.equal(again[0]?.comment, '<!-- 2026-10-01 09:00:00 [forge-x] -->');
+});
+
 test('U-MEM-001 旧格式：注释分段 + #tag + 明细行解析为条目', () => {
   const entries = parseMemoryFile(LEGACY_SAMPLE);
   assert.equal(entries.length, 2);

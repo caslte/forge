@@ -194,6 +194,12 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
       current = { comment: trimmed, lines: [] };
       continue;
     }
+    // 旧格式段内：空行、`#tag`、`- ` 明细全部属于同一条目（注释才是分隔符）。
+    // 段内空行原样保留，序列化时 trimBlankLines 只裁首尾。
+    if (current !== null && current.comment !== undefined) {
+      current.lines.push(line);
+      continue;
+    }
     if (trimmed === '') {
       flush();
       continue;
@@ -202,13 +208,9 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
       current = { lines: [line] };
       continue;
     }
-    if (current.comment === undefined) {
-      // 新格式条目 = 单行（无注释分段）：遇到下一行就另起一条
-      flush();
-      current = { lines: [line] };
-      continue;
-    }
-    current.lines.push(line);
+    // 新格式条目 = 单行（无注释分段）：遇到下一行就另起一条
+    flush();
+    current = { lines: [line] };
   }
   flush();
   return entries;
