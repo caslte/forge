@@ -1,5 +1,63 @@
 # 变更日志
 
+## v6.50（三线 UI：新建浮层 + 左侧栏三线导航 + 搜索/归档折叠 + 并发未读 + 后台请求回放：三线 MVP 的 P3a）
+
+> 来源：P0 契约 §2.1、§2.4、§8.4；原型 `prototypes/bot-org-v2.html`（六段旅程 ①⑤⑥）。
+> 本段只记本轮已实现的渲染层行为；Bot 设置 / 群页 / 右侧栏在 P3b，派活在 P4。
+
+### 新建三线浮层（`NewSessionDialog.vue`）
+
+- 三个页签同屏可切（普通会话 / Bot 单聊 / 群话题），不切整窗模式。
+- 普通会话：选项目或自由会话 + 引擎（只列 `agent/queryAgentList` 的 available 项，v1 仅 pi）→ `session/createSession {kind:'single', engine, projectPath}`。
+- Bot 单聊：选 Bot → `session/createSession {kind:'bot', botId}` → 进入新会话。
+- 群话题：选群 → 标题/目标 → 参与者（默认群成员，可取消）→ `topic/createTopic` → 用返回的 `sessionId` 进入。
+- 无群时给空态与「去新建群」占位（建群入口属 P3b，占位处有注释）。
+- 失败一律中文提示，不弹裸错误码；旧「新会话」草稿入口保留（浮层内「快速草稿」+ 顶栏原按钮）。
+
+### 左侧栏三线导航（`BotOrgSidebar.vue` + `App.vue`）
+
+- 三线视角（会话 / Bot / 群）与既有「项目 / 任务」分段共存，默认仍是会话视角，旧树不回归。
+- Bot 视角：Bot 列表（名字、**角色**（行内可见，不只悬浮提示）、引擎徽标）；点 Bot 行直接开干净新会话；下方按 Bot 列历史会话。
+- 群视角：群列表 → 展开话题（进行中 / 已归档折叠带计数；归档话题带只读标识）。
+- 搜索：120ms 防抖，三线过滤，无结果空态，清空恢复。
+  - **三线过滤口径**：群按「群名 **或** 任一话题标题/目标命中」保留群并显示命中话题（命中话题时群自动展开）；
+    Bot 按「Bot 名 **或** 名下历史会话标题命中」保留；会话视角新增搜索框，按普通会话显示名过滤项目树里的会话。
+  - 空态按**实际渲染结果**判定（Bot 视角含历史会话计数、群视角含话题命中）。
+- 归档折叠：普通会话、Bot 会话、群话题各自一个「已归档」组，计数不重复（普通会话从项目树移入归档组）。
+- 群话题不显示全局 agent/引擎标记（群不是 agent）。
+
+### 多会话并发未读（契约 §8.4，渲染层内存态）
+
+- 切走不中断：后台会话继续流式，回到该会话能看到已完成的回复。
+- 后台会话的请求（ask_user 等）不弹当前会话的灵动岛，只在该会话行打「待处理」徽标。
+- 后台会话进入 streaming 时该行打「新消息」徽标；选中会话即清除；v1 只存内存，刷新清零。
+- **普通会话行也有徽标**（`ProjectTree` 新增 `pending` / `unread` 两个 prop，三类会话行都渲染）：
+  项目树里的普通会话同样打「待处理 / 新消息」，此前只有 Bot / 话题行有。
+- **后台请求不丢**（按 sessionId 存请求对象，不再只存布尔徽标）：
+  - 问卷状态仓（`composables/askQuestionStore.ts`）新增共享入口 `acceptSharedAskQuestion` /
+    `applySharedAskCompletion` / `isAskUserQuestionRequestPayload`，表组与岛读的是同一张表；
+  - App 层收到 `conversation.askUserQuestionRequested` 即写入共享表（按 sessionId 隔离），
+    **后台期间当前岛不显示它**，切回该会话时请求自动回放到岛；
+  - 请求生命周期：工具 `tool.completed`（ask_user_question）→ 释放请求与倒计时 → 徽标与岛行一起消失
+    （徽标不再因「选中会话」而清，避免用户还没处理就被抹掉）。
+- **新建后真正进入会话**：`onBotOrgCreated` 先等会话列表刷新完再选中会话
+  （此前列表未刷新就选中 → 归属项目查不到 → 对话视图不挂载，停在零项目 hero）。
+
+### 测试与文档
+
+- 新增 e2e `packages/forge-ui/e2e/botOrgP3a.spec.ts`（**8 条**：三种新建、搜索、归档折叠、并发未读、普通会话徽标、1024 布局）。
+- 新增 `docs/test/02_session/coverage-matrix-p3a.md`（第 0 步关系网 + 必测/关联验证/边界契约列 + BC-P3A-01~05）。
+- `bridge.ts` 只补类型（三线 RPC 与事件），未改运行时代码；`botOrgApi.ts` 新增取数封装。
+
+### 返工修正（QA2 P2）
+
+- 话题参与者显示 **Bot 名字**（此前显示裸 `botId`）。
+- `botOrgApi.ts` 与 P3b 信封版统一：共用 `invokeRaw` 与错误码中文映射，不再有两套信封。
+- `NewSessionDialog` 改用项目对话框令牌（`--overlay` / `--card` / `--radius-xl` / `--shadow-lg` / `--destructive`）。
+- 搜索框 `aria-label` 走 i18n（此前硬编码中文）。
+
+---
+
 ## v6.49（Bot/群/话题 UI：可收起右侧栏、Bot 设置、建群、群页、话题壳、归档只读 + 返工收口：三线 MVP 的 P3b）
 
 > 来源：QA2 对 `788a546` 的「不可签字」结论（4 个 P1 + P2）+ PM 裁定（契约 §8.5 群话题归档为终态、合并顺序 P3b → P3a）。本段只记已实现的 UI 行为。

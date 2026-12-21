@@ -36,6 +36,19 @@ import { useOnboarding } from './composables/useOnboarding';
 import TerminalPanel from './components/TerminalPanel.vue';
 import UpdateEntry from './components/UpdateEntry.vue';
 import BootWelcome from './components/BootWelcome.vue';
+// FORGE-009 / P3a：三线新建浮层 + Bot/群侧栏（追加式接线，不替换既有项目树）
+import NewSessionDialog from './components/NewSessionDialog.vue';
+import BotOrgSidebar from './components/BotOrgSidebar.vue';
+import type { BotOption, GroupOption, TopicOption, EngineOption, BotOrgSession } from './botOrgApi.ts';
+import { listBots, listGroups, listTopics, listEngines, getGroup, createBotSession } from './botOrgApi.ts';
+// FORGE-009 / P3a 返工：后台问卷请求写共享表（岛按当前会话读，切回即回放）
+import {
+  acceptSharedAskQuestion,
+  applySharedAskCompletion,
+  clearAskQuestionSession,
+  isAskUserQuestionRequestPayload,
+  pendingAskSessionIds,
+} from './composables/askQuestionStore.ts';
 import logoMain from './assets/logo-main.png';
 // 标题栏左上角品牌字样：复用 landing/hero 同一对 public 字标（深浅各一版），
 // 全链路共享同一次加载/解码，不新增资产
@@ -246,6 +259,65 @@ const treeView = ref<'project' | 'task'>(readTreeView());
 const projectTreeRef = ref<InstanceType<typeof ProjectTree> | null>(null);
 /** 项目视角全部项目是否已折叠（收起/展开全部按钮两态，由 ProjectTree 上报） */
 const allCollapsed = ref(false);
+
+/* FORGE-009 / P3a：三线导航（会话 / Bot / 群）+ 新建浮层 + 并发未读（渲染层内存态） */
+const botOrgScope = ref<'sessions' | 'bots' | 'groups'>('sessions');
+const newSessionOpen = ref(false);
+const botOrgBots = ref<BotOption[]>([]);
+const botOrgGroups = ref<GroupOption[]>([]);
+const botOrgTopics = ref<Record<string, TopicOption[]>>({});
+const botOrgGroupMembers = ref<Record<string, string[]>>({});
+const botOrgEngines = ref<EngineOption[]>([]);
+const unreadSessions = ref<Record<string, boolean>>({});
+/** 待处理徽标与岛同源：共享问卷表里仍有请求的会话（处理 / 取消 / 工具返回才消失） */
+const pendingSessions = computed<Record<string, boolean>>(() =>
+  Object.fromEntries(pendingAskSessionIds.value.map((id) => [id, true])),
+);
+const botNames = computed<Record<string, string>>(() =>
+  Object.fromEntries(botOrgBots.value.map((b) => [b.botId, b.name])),
+);
+const botOrgSessions = computed<BotOrgSession[]>(() => sessions.value as BotOrgSession[]);
+
+/* 普通会话视角：项目树只收 single 且未归档；归档会话单独折叠（计数不重复）。
+   会话视角搜索与 Bot/群视角同一口径：按会话显示名过滤，空态 / 清空恢复。 */
+const sessionSearch = ref('');
+const sessionQuery = computed(() => sessionSearch.value.trim().toLowerCase());
+const sessionSearchActive = computed(() => sessionQuery.value !== '');
+function plainSessionMatches(s: SessionItem): boolean {
+  if (!sessionSearchActive.value) return true;
+  const name = s.alias || t('project.sessionName', { id: s.sessionId.slice(-6) });
+  return name.toLowerCase().includes(sessionQuery.value);
+}
+const plainSessionsForTree = computed<SessionItem[]>(() =>
+  sessions.value.filter(
+    (s) => (s.kind ?? 'single') === 'single' && !s.archivedAt && plainSessionMatches(s),
+  ),
+);
+const archivedPlainSessions = computed<SessionItem[]>(() =>
+  sessions.value.filter(
+    (s) => (s.kind ?? 'single') === 'single' && !!s.archivedAt && plainSessionMatches(s),
+  ),
+);
+const plainSearchHasResults = computed(
+  () => plainSessionsForTree.value.length > 0 || archivedPlainSessions.value.length > 0,
+);
+const showArchivedPlain = ref(false);
+
+/** 进入 Bot / 群视角时重取一次三线数据（新建话题后切走再切回即可看到） */
+watch(botOrgScope, (scope) => {
+  if (scope !== 'sessions') void loadBotOrg();
+});
+
+/** 任何路径选中会话（项目树/侧栏/通知）都清该会话的未读徽标，岛只认当前会话；
+    待处理徽标跟请求生命周期（切回即回放），不因选中清除 */
+watch(currentSessionId, (sid) => {
+  if (sid === null) return;
+  if (unreadSessions.value[sid]) {
+    const nextUnread = { ...unreadSessions.value };
+    delete nextUnread[sid];
+    unreadSessions.value = nextUnread;
+  }
+});
 
 function readTreeView(): 'project' | 'task' {
   try {
@@ -761,6 +833,66 @@ async function loadSessions(): Promise<void> {
   }
 }
 
+/**
+ * 三线数据（Bot / 群 / 话题 / 引擎）：失败静默——mock 未 seed 这些 RPC 时
+ * 不能让首屏报错或挡住既有会话树；e2e 用 seed 覆盖即可。
+ */
+async function loadBotOrg(): Promise<void> {
+  try {
+    const [bots, groups, engines] = await Promise.all([listBots(), listGroups(), listEngines()]);
+    botOrgBots.value = bots;
+    botOrgGroups.value = groups;
+    botOrgEngines.value = engines;
+    const [topicPairs, memberPairs] = await Promise.all([
+      Promise.all(
+        groups.map(async (g) => [g.groupId, await listTopics(g.groupId)] as const),
+      ),
+      Promise.all(
+        groups.map(async (g) => {
+          const detail = await getGroup(g.groupId);
+          return [g.groupId, (detail?.members ?? []).map((m) => m.botId)] as const;
+        }),
+      ),
+    ]);
+    botOrgTopics.value = Object.fromEntries(topicPairs);
+    botOrgGroupMembers.value = Object.fromEntries(memberPairs);
+  } catch {
+    // 三线列表可降级：既有会话树不受影响
+  }
+}
+
+/**
+ * 三线新建成功：关浮层 → 刷列表 → 进入新会话。
+ *
+ * ⚠️ 必须**先等列表刷新完再选中**：选会话时要从会话列表里查它的归属项目
+ * （currentProjectPath），列表还没刷新就选中 → 归属查不到 → currentProjectPath 落成 null
+ * → 对话视图不挂载（停在零项目 hero），表现为「建好了却没进去」。
+ */
+async function onBotOrgCreated(sessionId: string): Promise<void> {
+  newSessionOpen.value = false;
+  await loadSessions();
+  await loadBotOrg();
+  await onSelectSession(sessionId);
+}
+
+/** Bot 行点击 = 直接开一个干净的新会话（原型旅程 ③） */
+async function onOpenBotSession(botId: string): Promise<void> {
+  try {
+    const created = await createBotSession(botId);
+    onBotOrgCreated(created.sessionId);
+  } catch {
+    showError(t('app.botNotFound'));
+  }
+}
+
+/** 选中会话：清该会话的新消息徽标（§8.4）；待处理徽标随请求生命周期 */
+function onBotOrgSelect(sessionId: string): void {
+  const nextUnread = { ...unreadSessions.value };
+  delete nextUnread[sessionId];
+  unreadSessions.value = nextUnread;
+  void onSelectSession(sessionId);
+}
+
 async function onAddProject(path: string): Promise<void> {
   try {
     await call('project/addProject', { path });
@@ -1177,6 +1309,8 @@ let unsubProjectRemoved: (() => void) | null = null;
 let unsubProvidersChanged: (() => void) | null = null;
 let unsubNotifyFocus: (() => void) | null = null;
 let unsubBotChanged: (() => void) | null = null;
+// FORGE-009 / P3a：三线列表刷新 + 并发未读 / 未处理徽标
+let unsubBotOrgChanged: Array<() => void> = [];
 
 // 会话切换时加载该会话生效模型锚点；无会话（含草稿态）时展示全局默认锚点
 watch(currentSessionId, (sid) => {
@@ -1222,6 +1356,7 @@ function startPostBootInit(): void {
   void loadProjects();
   void loadModels();
   void loadSidebarBots();
+  void loadBotOrg();
   // 版本更新说明：core 已就绪，检查并按需自动弹（升级首启 + 未展示过；幂等，失败静默）
   void ensureWhatsNewChecked();
 }
@@ -1234,6 +1369,7 @@ onMounted(() => {
   unsubSessionRemoved = subscribe('session.removed', (payload) => {
     const p = payload as { sessionId: string };
     dropDraft(p.sessionId);
+    clearAskQuestionSession(p.sessionId);
     if (p.sessionId === currentSessionId.value) currentSessionId.value = null;
     void (async () => {
       await loadSessions();
@@ -1267,6 +1403,52 @@ onMounted(() => {
   unsubBotChanged = subscribe('bot.changed', () => {
     void loadSidebarBots();
   });
+
+  // FORGE-009 / P3a：三线列表刷新（只重取，不改会话发送/流式协议）
+  for (const event of [
+    'bot.changed',
+    'group.changed',
+    'topic.created',
+    'topic.archived',
+    'session.archived',
+    'session.unarchived',
+  ] as const) {
+    unsubBotOrgChanged.push(
+      subscribe(event, () => {
+        void loadBotOrg();
+        void loadSessions();
+      }),
+    );
+  }
+  // 后台会话的请求 / 流式状态：请求写进共享问卷表（岛按当前会话读，切回即回放），
+  // 流式完成只在会话行打「新消息」徽标，都不弹到当前会话的岛
+  unsubBotOrgChanged.push(
+    subscribe('conversation.askUserQuestionRequested', (payload) => {
+      if (isAskUserQuestionRequestPayload(payload)) acceptSharedAskQuestion(payload);
+    }),
+  );
+  // 后台会话的问卷工具返回：释放共享表里的请求（当前会话由会话视图同口径收尾）
+  unsubBotOrgChanged.push(
+    subscribe('tool.completed', (payload) => {
+      const p = payload as {
+        sessionId?: unknown;
+        tool?: { name?: unknown };
+        result?: { details?: unknown };
+      };
+      if (p?.tool?.name !== 'ask_user_question') return;
+      if (typeof p.sessionId !== 'string' || p.sessionId === '') return;
+      applySharedAskCompletion(p.sessionId, p.result?.details);
+    }),
+  );
+  unsubBotOrgChanged.push(
+    subscribe('conversation.statusChanged', (payload) => {
+      const p = payload as { sessionId?: unknown; status?: unknown };
+      if (typeof p?.sessionId !== 'string' || p.sessionId === currentSessionId.value) return;
+      if (p.status === 'streaming') {
+        unreadSessions.value = { ...unreadSessions.value, [p.sessionId]: true };
+      }
+    }),
+  );
 
   // 启动门闩（v3.76）：先拉 bootState 兜底（热重载/事件早于订阅的场景），
   // 未就绪再等 boot.ready 推送。ready=true 的拉取直接放行，欢迎页一帧即过。
@@ -1302,6 +1484,8 @@ onUnmounted(() => {
   unsubProvidersChanged?.();
   unsubNotifyFocus?.();
   unsubBotChanged?.();
+  for (const unsub of unsubBotOrgChanged) unsub();
+  unsubBotOrgChanged = [];
   viewSegRo?.disconnect();
   viewSegRo = null;
   window.removeEventListener('keydown', onGlobalHotkey);
@@ -1370,7 +1554,48 @@ onUnmounted(() => {
                display:none 不销毁组件，ref 原样活着，视觉上仍是「整栏替换」，
                但退出代码态时展开态 / 选中项 / 滚动位置一点不差地回来。 -->
           <div class="tree-view" :class="{ 'is-hidden': codeOpenPath !== null }" data-onboarding="treelist">
-          <div class="sidebar-top">
+          <!-- FORGE-009 / P3a：三线视角（会话 / Bot / 群）。与既有 项目/任务 分段共存，
+               不切整窗模式；三键等宽，窄窗不下压既有控件。 -->
+          <div class="botorg-scope" role="tablist" :aria-label="t('app.sessionListPerspective')" data-testid="botorg-scope">
+            <button
+              v-for="scope in (['sessions', 'bots', 'groups'] as const)"
+              :key="scope"
+              type="button"
+              class="botorg-scope-btn"
+              :class="{ active: botOrgScope === scope }"
+              :data-testid="`botorg-scope-${scope}`"
+              role="tab"
+              :aria-selected="botOrgScope === scope"
+              @click="botOrgScope = scope"
+            >{{ t(scope === 'sessions' ? 'app.scopeSessions' : scope === 'bots' ? 'app.scopeBots' : 'app.scopeGroups') }}</button>
+            <!-- 三线新建入口（浮层）：入口在侧栏，不占顶栏按钮位（1024 宽岛与顶栏按钮有几何约束） -->
+            <button
+              type="button"
+              class="botorg-scope-add"
+              data-testid="new-session-dialog-btn"
+              :aria-label="t('app.newSessionDialogTitle')"
+              :data-tooltip="t('app.newSessionDialogTitle')"
+              @click="newSessionOpen = true"
+            >＋</button>
+          </div>
+          <!-- 会话视角搜索：与 Bot/群视角同一 testid 口径，过滤项目树里的普通会话。
+               用 v-if（不是 v-show）：BotOrgSidebar 整体是 v-if，两侧不会同时存在，
+               页面里始终只有一个 botorg-search 输入框。 -->
+          <div v-if="botOrgScope === 'sessions'" class="botorg-search session-search">
+            <input
+              v-model="sessionSearch"
+              type="search"
+              :placeholder="t('app.searchPlaceholder')"
+              :aria-label="t('app.searchLabel')"
+              data-testid="botorg-search"
+            />
+          </div>
+          <div
+            v-if="botOrgScope === 'sessions' && sessionSearchActive && !plainSearchHasResults"
+            class="botorg-empty"
+            data-testid="botorg-no-match"
+          >{{ t('app.noMatch') }}</div>
+          <div class="sidebar-top" v-show="botOrgScope === 'sessions'">
             <div class="view-seg" :class="{ 'is-task': treeView === 'task' }" ref="viewSegEl" role="tablist" :aria-label="t('app.sessionListPerspective')">
               <button
                 type="button"
@@ -1419,14 +1644,17 @@ onUnmounted(() => {
             </div>
           </div>
           <ProjectTree
+            v-show="botOrgScope === 'sessions' && (!sessionSearchActive || plainSearchHasResults)"
             ref="projectTreeRef"
             :view="treeView"
             :projects="projects"
-            :sessions="sessions"
+            :sessions="plainSessionsForTree"
             :current-project-path="currentProjectPath"
             :current-session-id="currentSessionId"
             :opened-session-ids="openedSessionIds"
             :code-open-path="codeOpenPath"
+            :pending="pendingSessions"
+            :unread="unreadSessions"
             @open-code="openCode"
             @select-project="selectProject"
             @remove-project="onRemoveProject"
@@ -1440,6 +1668,51 @@ onUnmounted(() => {
             @move-session="onMoveSession"
             @export-session="onExportSession"
             @fold-state="allCollapsed = $event"
+          />
+          <!-- 普通会话的已归档折叠：与 Bot/话题各自的归档组不重复计数 -->
+          <div
+            v-show="botOrgScope === 'sessions' && (!sessionSearchActive || plainSearchHasResults)"
+            class="plain-archive"
+            data-testid="plain-archive"
+          >
+            <button
+              v-if="archivedPlainSessions.length > 0"
+              type="button"
+              class="plain-archive-toggle"
+              data-testid="plain-archive-toggle"
+              :aria-expanded="showArchivedPlain"
+              @click="showArchivedPlain = !showArchivedPlain"
+            >
+              <span>{{ t('app.archivedGroup') }}</span>
+              <span data-testid="plain-archive-count">{{ archivedPlainSessions.length }}</span>
+            </button>
+            <template v-if="showArchivedPlain">
+              <button
+                v-for="s in archivedPlainSessions"
+                :key="s.sessionId"
+                type="button"
+                class="plain-archive-row"
+                :data-testid="`plain-archive-row-${s.sessionId}`"
+                @click="onSelectSession(s.sessionId)"
+              >
+                <span class="plain-archive-name">{{ s.alias ?? s.sessionId.slice(0, 8) }}</span>
+                <span class="plain-archive-tag">{{ t('app.archivedGroup') }}</span>
+              </button>
+            </template>
+          </div>
+          <BotOrgSidebar
+            v-if="botOrgScope !== 'sessions'"
+            :view="botOrgScope === 'bots' ? 'bots' : 'groups'"
+            :bots="botOrgBots"
+            :groups="botOrgGroups"
+            :topics-by-group="botOrgTopics"
+            :sessions="botOrgSessions"
+            :bot-names="botNames"
+            :current-session-id="currentSessionId"
+            :unread="unreadSessions"
+            :pending="pendingSessions"
+            @select-session="onBotOrgSelect"
+            @open-bot="(id) => onOpenBotSession(id)"
           />
           </div>
 
@@ -1703,6 +1976,20 @@ onUnmounted(() => {
 
     <!-- 提交或推送弹窗（GC-S11）：入口在 InstructionInput 状态行 / BranchBadge 浮窗，经 useGitCommitDialog 单例开合 -->
     <GitCommitDialog />
+
+    <!-- FORGE-009 / P3a：三线新建浮层（普通 / Bot 单聊 / 群话题） -->
+    <NewSessionDialog
+      :visible="newSessionOpen"
+      :projects="projects"
+      :bots="botOrgBots"
+      :groups="botOrgGroups"
+      :engines="botOrgEngines"
+      :group-members="botOrgGroupMembers"
+      :bot-names="botNames"
+      @close="newSessionOpen = false"
+      @created="onBotOrgCreated"
+      @quick-draft="newSessionOpen = false; onCreateSession()"
+    />
 
     <!-- 版本更新说明弹窗（升级后首启自动弹 + 关于页回看）：useWhatsNew 单例开合 -->
     <WhatsNewDialog />
@@ -2053,6 +2340,108 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* FORGE-009 / P3a：三线视角分段（会话 / Bot / 群），与下方 项目/任务 分段共存 */
+.botorg-scope {
+  display: flex;
+  gap: 2px;
+  padding: 8px 18px 0;
+}
+.botorg-scope-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.68;
+}
+.botorg-scope-btn.active {
+  opacity: 1;
+  font-weight: 600;
+  background: var(--surface-hover);
+}
+.botorg-scope-add {
+  flex: none;
+  width: 26px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.botorg-scope-add:hover {
+  opacity: 1;
+  background: var(--surface-hover);
+}
+
+/* 会话视角搜索框：与 Bot/群侧栏的搜索同一视觉口径 */
+.session-search {
+  padding: 8px 18px 0;
+}
+.session-search input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: inherit;
+  font-size: 12px;
+}
+
+/* 普通会话的已归档折叠（与 Bot/话题的归档组各自计数，互不重复） */
+.plain-archive {
+  padding: 0 18px 10px;
+}
+.plain-archive-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  opacity: 0.72;
+}
+.plain-archive-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+.plain-archive-row:hover {
+  background: var(--surface-hover);
+}
+.plain-archive-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plain-archive-tag {
+  flex: none;
+  font-size: 10px;
+  opacity: 0.55;
 }
 
 .sidebar-top {

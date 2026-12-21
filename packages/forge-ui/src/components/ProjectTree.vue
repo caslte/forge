@@ -19,6 +19,9 @@ const props = defineProps<{
   view?: 'project' | 'task';
   /** 模块 12：当前项目正开着代码浏览器时，<> 按钮常驻高亮 */
   codeOpenPath?: string | null;
+  /** 后台请求待处理 / 新消息徽标（§8.4，渲染层内存态，按 sessionId） */
+  pending?: Record<string, boolean>;
+  unread?: Record<string, boolean>;
 }>();
 
 const emit = defineEmits<{
@@ -891,6 +894,8 @@ onUnmounted(() => {
               @dblclick.stop="startRenameSession(session)"
             >{{ sessionDisplayName(session) }}</div>
             <span v-if="isOnCanvas(session)" class="session-oncanvas-tag">{{ t('project.openedOnCanvas') }}</span>
+            <span v-if="pending?.[session.sessionId]" class="tree-session-badge pending" data-testid="tree-pending">{{ t('app.pendingBadge') }}</span>
+            <span v-else-if="unread?.[session.sessionId]" class="tree-session-badge" data-testid="tree-unread">{{ t('app.unreadBadge') }}</span>
           </div>
 
           <span v-if="session.projectPath === null" class="tree-session-free-tag">{{ t('project.freeBadge') }}</span>
@@ -1063,6 +1068,8 @@ onUnmounted(() => {
                     @dblclick.stop="startRenameSession(session)"
                   >{{ sessionDisplayName(session) }}</div>
                   <span v-if="isOnCanvas(session)" class="session-oncanvas-tag">{{ t('project.openedOnCanvas') }}</span>
+                  <span v-if="pending?.[session.sessionId]" class="tree-session-badge pending" data-testid="tree-pending">{{ t('app.pendingBadge') }}</span>
+                  <span v-else-if="unread?.[session.sessionId]" class="tree-session-badge" data-testid="tree-unread">{{ t('app.unreadBadge') }}</span>
                 </div>
                 <span class="tree-session-meta">
                   <span v-if="sessionTimeLabel(session)" class="tree-session-time" :title="sessionTimeTitle(session)">{{ sessionTimeLabel(session) }}</span>
@@ -1276,6 +1283,8 @@ onUnmounted(() => {
                   @dblclick.stop="startRenameSession(session)"
                 >{{ sessionDisplayName(session) }}</div>
                 <span v-if="isOnCanvas(session)" class="session-oncanvas-tag">{{ t('project.openedOnCanvas') }}</span>
+                <span v-if="pending?.[session.sessionId]" class="tree-session-badge pending" data-testid="tree-pending">{{ t('app.pendingBadge') }}</span>
+                <span v-else-if="unread?.[session.sessionId]" class="tree-session-badge" data-testid="tree-unread">{{ t('app.unreadBadge') }}</span>
               </div>
 
               <span class="tree-session-meta">
@@ -1867,6 +1876,20 @@ html.ob-tour-active .tree-project .tree-node-actions {
 
 .tree-session-status-dot.is-blank {
   visibility: hidden;
+}
+
+/* 后台请求 / 新消息徽标（§8.4）：只在该会话行上出现，不占岛 */
+.tree-session-badge {
+  flex: none;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.tree-session-badge.pending {
+  background: #f6c453;
+  color: #412c00;
 }
 
 /* ===== 运行中：2×4 盲文点阵，斜向波依次点亮（VS Code 资源管理器语汇）=====

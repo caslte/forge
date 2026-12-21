@@ -104,6 +104,89 @@ export function clearAskQuestionSession(sessionId: string): void {
 }
 
 /**
+ * 把一份已校验问卷写入表组（会话键隔离；store 与 App 层共用）。
+ *
+ * 题目先于 request 落表：request 一变真，面板就会渲染并读 questionsOf。
+ */
+export function acceptAskQuestionInto(
+  tables: AskQuestionTables,
+  payload: AskUserQuestionRequestPayload,
+  nowMs: number = Date.now(),
+): void {
+  const sid = payload.sessionId;
+  tables.questionSets.set(sid, payload.questions);
+  tables.answeredStates.delete(sid); // 新一轮问卷：上一轮摘要让位
+  tables.suppressed.delete(sid); // 新问卷要能重新显示自己的已答摘要
+  tables.deadlines.set(sid, nowMs + payload.timeoutMs);
+  tables.requests.set(sid, payload);
+}
+
+/**
+ * 消费 `tool.completed` 的 `details`（store 与 App 层共用）：权威摘要覆盖乐观摘要 +
+ * 释放请求与倒计时。`details` 非法时**不覆盖**摘要，但照样释放。
+ */
+export function applyAskQuestionCompletionInto(
+  tables: AskQuestionTables,
+  sessionId: string,
+  details: unknown,
+): void {
+  const authoritative = applyAskUserCompletion(tables.questionSets.get(sessionId) ?? [], details);
+  if (authoritative !== null) {
+    // `deliveryFailed` 是**本地判定**（reply 是否送达），权威 `details` 里没有也管不着它。
+    // 不保留的话，回填失败的面板会等来一份「普通取消」摘要，把「答案没送出去」这个
+    // 事实抹掉 —— 那正是这个标记存在的意义。
+    const prev = tables.answeredStates.get(sessionId);
+    tables.answeredStates.set(
+      sessionId,
+      prev?.deliveryFailed === true ? { ...authoritative, deliveryFailed: true } : authoritative,
+    );
+  }
+  tables.requests.delete(sessionId);
+  tables.deadlines.delete(sessionId);
+}
+
+/**
+ * 载荷合法性：缺 sessionId / requestId / questions / timeoutMs 一律丢弃。
+ * 契约 §4.4 的三条硬约束之一（会话隔离）由调用方再比对当前会话。
+ */
+export function isAskUserQuestionRequestPayload(
+  p: unknown,
+): p is AskUserQuestionRequestPayload {
+  const v = p as Partial<AskUserQuestionRequestPayload> | null | undefined;
+  return (
+    typeof v?.sessionId === 'string' &&
+    v.sessionId !== '' &&
+    typeof v.requestId === 'string' &&
+    v.requestId !== '' &&
+    Array.isArray(v.questions) &&
+    v.questions.length > 0 &&
+    typeof v.timeoutMs === 'number' &&
+    Number.isFinite(v.timeoutMs) &&
+    v.timeoutMs > 0
+  );
+}
+
+/**
+ * App 层：把后台会话的问卷直接写进共享表。
+ *
+ * 岛按「当前会话」读同一张表，所以后台期间不显示、切回该会话即回放，
+ * 直到用户处理或工具返回才释放（见 `applySharedAskCompletion`）。
+ */
+export function acceptSharedAskQuestion(payload: AskUserQuestionRequestPayload): void {
+  acceptAskQuestionInto(sharedTables, payload);
+}
+
+/** App 层：后台会话 `tool.completed` 的收尾（避免请求永远挂着） */
+export function applySharedAskCompletion(sessionId: string, details: unknown): void {
+  applyAskQuestionCompletionInto(sharedTables, sessionId, details);
+}
+
+/** 有进行中问卷的会话 id（响应式；侧栏 / 项目树徽标与岛同源） */
+export const pendingAskSessionIds: ComputedRef<string[]> = computed(() => [
+  ...sharedTables.requests.keys(),
+]);
+
+/**
  * @param getSessionId 当前会话 id 取值器（**必须读响应式源**，否则切换会话时
  *   `request` / `deadline` / `answered` 三个 computed 不会跟随刷新）
  * @param now 取当前时刻（测试注入用，默认 `Date.now`）
@@ -139,13 +222,7 @@ export function createAskQuestionStore(
   }
 
   function accept(payload: AskUserQuestionRequestPayload): void {
-    const sid = payload.sessionId;
-    // 题目先于 request 落表：request 一变真，面板就会渲染并读 questionsOf。
-    questionSets.set(sid, payload.questions);
-    answeredStates.delete(sid); // 新一轮问卷：上一轮摘要让位
-    suppressed.delete(sid); // 新问卷要能重新显示自己的已答摘要
-    deadlines.set(sid, now() + payload.timeoutMs);
-    requests.set(sid, payload);
+    acceptAskQuestionInto(tables, payload, now());
   }
 
   function settle(sessionId: string, state: AskUserAnsweredState): void {
@@ -154,18 +231,7 @@ export function createAskQuestionStore(
   }
 
   function applyCompletion(sessionId: string, details: unknown): void {
-    const authoritative = applyAskUserCompletion(questionSets.get(sessionId) ?? [], details);
-    if (authoritative !== null) {
-      // `deliveryFailed` 是**本地判定**（reply 是否送达），权威 `details` 里没有也管不着它。
-      // 不保留的话，回填失败的面板会等来一份「普通取消」摘要，把「答案没送出去」这个
-      // 事实抹掉 —— 那正是这个标记存在的意义。
-      const prev = answeredStates.get(sessionId);
-      answeredStates.set(
-        sessionId,
-        prev?.deliveryFailed === true ? { ...authoritative, deliveryFailed: true } : authoritative,
-      );
-    }
-    release(sessionId);
+    applyAskQuestionCompletionInto(tables, sessionId, details);
   }
 
   return {

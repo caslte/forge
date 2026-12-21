@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ref } from 'vue';
-import { createAskQuestionStore, createAskQuestionTables } from '../src/composables/askQuestionStore.ts';
+import { createAskQuestionStore, createAskQuestionTables, acceptAskQuestionInto, applyAskQuestionCompletionInto, isAskUserQuestionRequestPayload } from '../src/composables/askQuestionStore.ts';
 import type { AskUserQuestionItem, AskUserQuestionRequestPayload } from '../src/bridge.ts';
 
 const QUESTIONS: AskUserQuestionItem[] = [
@@ -366,4 +366,44 @@ test('表组默认跨实例共享（生产无需显式传参）', () => {
   // 收尾，避免污染后续用例
   after.settle('s1', { answers: [], cancelled: true, questions: QUESTIONS });
   after.dismissAnswered('s1');
+});
+
+// ===== 后台请求共享入口（App 层接收 / 收尾）=====
+
+test('acceptAskQuestionInto：后台会话的问卷写进表组，按会话键隔离且倒计时用注入时刻', () => {
+  const tables = createAskQuestionTables();
+  acceptAskQuestionInto(tables, payload({ sessionId: 'bg', timeoutMs: 60_000 }), 1_000_000);
+  assert.equal(tables.requests.get('bg')?.requestId, 'r1');
+  assert.equal(tables.deadlines.get('bg'), 1_060_000);
+  assert.equal(tables.requests.has('s1'), false, '只写目标会话');
+});
+
+test('applyAskQuestionCompletionInto：工具返回后释放请求与倒计时，并落权威已答摘要', () => {
+  const tables = createAskQuestionTables();
+  acceptAskQuestionInto(tables, payload({ sessionId: 'bg' }), 0);
+  applyAskQuestionCompletionInto(tables, 'bg', { answers: [], cancelled: true });
+  assert.equal(tables.requests.has('bg'), false);
+  assert.equal(tables.deadlines.has('bg'), false);
+  assert.equal(tables.answeredStates.get('bg')?.cancelled, true);
+});
+
+test('applyAskQuestionCompletionInto：details 非法也释放请求（工具已返回不能停在交互态）', () => {
+  const tables = createAskQuestionTables();
+  acceptAskQuestionInto(tables, payload({ sessionId: 'bg' }), 0);
+  applyAskQuestionCompletionInto(tables, 'bg', { nonsense: true });
+  assert.equal(tables.requests.has('bg'), false);
+});
+
+test('isAskUserQuestionRequestPayload：缺 sessionId/requestId/questions/timeoutMs 均判非法', () => {
+  assert.equal(isAskUserQuestionRequestPayload(payload()), true);
+  for (const bad of [
+    { ...payload(), sessionId: '' },
+    { ...payload(), requestId: '' },
+    { ...payload(), questions: [] },
+    { ...payload(), timeoutMs: 0 },
+    { ...payload(), timeoutMs: Number.NaN },
+    null,
+  ]) {
+    assert.equal(isAskUserQuestionRequestPayload(bad), false);
+  }
 });

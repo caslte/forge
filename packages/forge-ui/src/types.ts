@@ -70,6 +70,8 @@ export interface SessionItem {
   botId?: string | null;
   /** kind='group-topic' 时所属话题 id */
   topicId?: string | null;
+  /** 会话工作目录（P2b 返回；Bot/群话题用，删除转录与 P3a 列表用） */
+  workDir?: string | null;
 }
 
 /** git/getBranchInfo 响应 data（PM-S05，docs/api/01_project.md §10） */

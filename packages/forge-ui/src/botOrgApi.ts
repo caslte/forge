@@ -289,3 +289,74 @@ export function queryAgentList(): Promise<BotOrgResult<AgentOption[]>> {
     res.ok ? { ok: true, data: asList(res.data) } : res,
   );
 }
+
+// ── P3a 三线侧栏 / 新建浮层所需（FORGE-009）────────────────────────────────
+// 与上面的信封版共用同一文件与同一套错误码映射：不新增第二套信封，失败一律带
+// code + 中文 message，调用方展示 message 即可。
+
+/** 引擎清单项（agent/queryAgentList；v1 仅 pi） */
+export type EngineOption = AgentOption;
+
+/** 三线视角复用的记录别名（UI 模板调用点只认这些名字） */
+export type BotOption = BotRecord;
+export type GroupOption = GroupRecord;
+export type TopicOption = TopicRecord;
+
+/** 带三线字段的会话（session/querySessionList 的 UI 形状） */
+export interface BotOrgSession {
+  sessionId: string;
+  alias: string | null;
+  projectPath: string | null;
+  lastActiveAt: string;
+  status?: string;
+  kind?: 'single' | 'bot' | 'group-topic';
+  botId?: string | null;
+  topicId?: string | null;
+  workDir?: string | null;
+  engine?: string | null;
+  archivedAt?: string | null;
+}
+
+/** 新建三线会话的返回 */
+export interface CreatedSession {
+  sessionId: string;
+}
+
+/** 只列已接入引擎（v1 = pi），引擎下拉的唯一数据源 */
+export function listEngines(): Promise<BotOrgResult<EngineOption[]>> {
+  return queryAgentList().then((res) =>
+    res.ok ? { ok: true, data: res.data.filter((e) => e.available !== false) } : res,
+  );
+}
+
+/** 建普通会话：engine 来自引擎清单，projectPath=null 表示自由会话 */
+export function createPlainSession(
+  projectPath: string | null,
+  engine: string,
+): Promise<BotOrgResult<CreatedSession>> {
+  return invoke<{ session: CreatedSession }>('session/createSession', {
+    projectPath,
+    kind: 'single',
+    engine,
+  }).then((res) => (res.ok ? { ok: true, data: res.data.session } : res));
+}
+
+/** 建 Bot 单聊会话：projectPath 由服务端强制置 null */
+export function createBotSession(botId: string): Promise<BotOrgResult<CreatedSession>> {
+  return invoke<{ session: CreatedSession }>('session/createSession', { kind: 'bot', botId }).then(
+    (res) => (res.ok ? { ok: true, data: res.data.session } : res),
+  );
+}
+
+/** 建群话题：topic/createTopic 同事务写 SessionRecord，返回 sessionId 即话题会话 ID */
+export function createGroupTopic(input: {
+  groupId: string;
+  title: string;
+  objective: string;
+  participants: string[];
+}): Promise<BotOrgResult<CreatedSession>> {
+  return invoke<{ topic: TopicRecord; sessionId: string }>(
+    'topic/createTopic',
+    input as Record<string, unknown>,
+  ).then((res) => (res.ok ? { ok: true, data: { sessionId: res.data.sessionId } } : res));
+}

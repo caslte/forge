@@ -6,7 +6,8 @@
 > 层级映射：unit=forge-core 纯逻辑；API=IPC 方法契约 + pi session 对接 + forge-core 输出流管理；E2E=Electron 桌面 UI（含多窗口画布）
 >
 > **增量矩阵**：三线会话入参 / 列表字段与过滤 / 归档只读门禁 / workDir 删除（FORGE-007 / P2b）
-> 见 [coverage-matrix-p2b.md](coverage-matrix-p2b.md)（本文件保留 PRD-02 既有 AC 口径，P2b 增量单独承载）。
+> 见 [coverage-matrix-p2b.md](coverage-matrix-p2b.md)；三线 UI / 搜索 / 归档折叠 / 并发未读（FORGE-009 / P3a）
+> 见 [coverage-matrix-p3a.md](coverage-matrix-p3a.md)（本文件保留 PRD-02 既有 AC 口径，增量单独承载）。
 
 ---
 

@@ -7,7 +7,7 @@
 | 编号 | 模块 | 覆盖矩阵 | 状态 | 展开文档 | 对应 PRD |
 |---|---|---|---|---|---|
 | 01 | 项目管理 | test/01_project/coverage-matrix.md | 已确认 | unit/api/e2e 内嵌矩阵 | 01 |
-| 02 | 会话管理 | test/02_session/coverage-matrix.md + test/02_session/coverage-matrix-p2b.md（P2b 增量）| 已确认（P2b：三线会话/归档只读/回灌实测，开发中 `dev-v0.3.0-wt4`） | e2e.md（多窗口）| 02 |
+| 02 | 会话管理 | test/02_session/coverage-matrix.md + test/02_session/coverage-matrix-p2b.md（P2b 增量）+ test/02_session/coverage-matrix-p3a.md（P3a 三线 UI 增量）| 已确认（P2b 已合入主干；P3a：新建三线浮层/三线导航/搜索/归档折叠/并发未读，已交付待复测 `dev-v0.3.0-wt6`） | e2e.md（多窗口）| 02 |
 | 03 | 对话与消息 | test/03_conversation/coverage-matrix.md | 已确认（含 CV-S14 目标可见面、CV-S15 顶部灵动岛） | e2e.md（流式/XSS/会话历史导航/斜杠命令/Todo 面板/ask_user_question 问卷/目标可见面全路径/灵动岛全路径含流程图）；test-cases-change-log.md（本次变更说明） | 03 |
 | 04 | 工具执行展示 | test/04_tool/coverage-matrix.md | 已确认 | e2e.md（Diff）| 04 |
 | 05 | 模型与 Provider | test/05_model/coverage-matrix.md | 已确认 | api.md（keychain）+ 扩展 MP-S05/MP-S06（思考级别/上下文 1M）| 05 |

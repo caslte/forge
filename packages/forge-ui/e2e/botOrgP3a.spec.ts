@@ -1,0 +1,560 @@
+/**
+ * FORGE-009 / P3a E2E：三线新建浮层 + 三线侧栏 + 搜索/归档折叠 + 并发未读。
+ *
+ * 自动化等级：mock-backend（window.__forgeMock.seed / emit；无真实 pi、无真实 RPC）。
+ * 覆盖 docs/test/02_session/coverage-matrix-p3a.md 的 P3A-E2E-001~006 六条操作路径。
+ * 端口：FORGE_E2E_PORT（默认 51731 常被占，跑时另起，如 51734）。
+ */
+import { test, expect, type Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { attachHealthGuards, waitForMock, seedSessions, seedProjects, expandAllProjects } from './helpers/index';
+
+const EVIDENCE = 'C:\\works\\ai_work\\_pm\\forge\\evidence\\P3a-20261221';
+fs.mkdirSync(EVIDENCE, { recursive: true });
+
+const PROJECT = 'C:/works/demo/forge-e2e';
+const BOT = { botId: 'bot-e2e-1', name: '小墨', role: '开发', color: '#14b8a6', engine: 'pi' };
+const GROUP = {
+  groupId: 'grp-e2e-1',
+  name: '升级群',
+  notice: '把升级做完',
+  adminBotId: BOT.botId,
+  workDir: 'C:/works/demo/group',
+};
+const TOPIC = {
+  topicId: 'top-e2e-1',
+  groupId: GROUP.groupId,
+  sessionId: 'sess-topic-1',
+  title: '表行数核对',
+  objective: '对一遍升级前后行数',
+  participants: [BOT.botId],
+  state: 'open',
+  createdAt: new Date().toISOString(),
+  archivedAt: null,
+};
+
+function mkSession(id: string, alias: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    sessionId: id,
+    projectPath: PROJECT,
+    alias,
+    status: 'idle',
+    lastActiveAt: new Date().toISOString(),
+    kind: 'single',
+    botId: null,
+    topicId: null,
+    engine: 'pi',
+    archivedAt: null,
+    ...over,
+  };
+}
+
+/** 用 seed 覆盖三线 RPC；create 类会把新会话写回 mock 会话表 */
+async function seedBotOrg(
+  page: Page,
+  sessions: Array<Record<string, unknown>>,
+  topics: Array<Record<string, unknown>> = [],
+): Promise<void> {
+  await page.goto('/');
+  await waitForMock(page);
+  await seedProjects(page, [{ path: PROJECT, alias: '演示项目', trustState: 'trusted' }]);
+  await seedSessions(page, sessions);
+  await page.evaluate(
+    ({ bots, groups, topics: topicList }) => {
+      const mock = window.__forgeMock!;
+      const ok = (data: unknown) => ({ code: 0, message: 'success', data });
+      mock.seed('agent/queryAgentList', () =>
+        ok([
+          {
+            engine: 'pi',
+            label: 'pi',
+            available: true,
+            goal: true,
+            todo: true,
+            askUser: true,
+            approval: true,
+            subagents: true,
+          },
+        ]),
+      );
+      mock.seed('bot/listBots', () => ok({ bots }));
+      mock.seed('group/listGroups', () => ok({ groups }));
+      mock.seed('group/getGroup', (p: Record<string, unknown>) =>
+        ok({
+          group: groups.find((g: { groupId: string }) => g.groupId === p.groupId) ?? null,
+          members: [{ groupId: p.groupId, botId: bots[0]?.botId, joinedAt: '' }],
+        }),
+      );
+      mock.seed('topic/listTopics', (p: Record<string, unknown>) =>
+        ok({ topics: topicList.filter((t: { groupId: string }) => t.groupId === p.groupId) }),
+      );
+      mock.seed('session/createSession', (p: Record<string, unknown>) => {
+        const list = mock.getSessions() as Array<Record<string, unknown>>;
+        const id = `new-${Math.random().toString(36).slice(2, 9)}`;
+        const session = {
+          sessionId: id,
+          projectPath: p.kind === 'single' ? (p.projectPath ?? null) : null,
+          alias: null,
+          status: 'idle',
+          lastActiveAt: new Date().toISOString(),
+          kind: p.kind ?? 'single',
+          botId: p.botId ?? null,
+          topicId: p.topicId ?? null,
+          engine: p.engine ?? 'pi',
+          archivedAt: null,
+        };
+        mock.setSessions([...list, session]);
+        return ok({ session });
+      });
+      mock.seed('topic/createTopic', (p: Record<string, unknown>) => {
+        const list = mock.getSessions() as Array<Record<string, unknown>>;
+        const id = `topic-session-${Math.random().toString(36).slice(2, 9)}`;
+        topicList.push({
+          topicId: `top-${Math.random().toString(36).slice(2, 7)}`,
+          groupId: p.groupId,
+          sessionId: id,
+          title: p.title,
+          objective: p.objective,
+          participants: p.participants ?? [],
+          state: 'open',
+          archivedAt: null,
+        });
+        mock.setSessions([
+          ...list,
+          {
+            sessionId: id,
+            projectPath: null,
+            alias: p.title,
+            status: 'idle',
+            lastActiveAt: new Date().toISOString(),
+            kind: 'group-topic',
+            botId: null,
+            topicId: 'top-new',
+            engine: 'pi',
+            archivedAt: null,
+          },
+        ]);
+        return ok({ topic: { topicId: 'top-new' }, sessionId: id });
+      });
+      mock.seed('session/archiveSession', () => ok({ session: {} }));
+    },
+    { bots: [BOT], groups: [GROUP], topics: topics },
+  );
+  await page.reload();
+  await expect(page.locator('.tree-panel')).toBeVisible();
+  // reload 后 seed 处理器已丢（只有 sessions/projects 走 localStorage 持久化），
+  // 所以处理器在 reload 之后再装，再切一次视角强制重取三线数据。
+  await page.evaluate(
+    ({ bots, groups, topics: topicList }) => {
+      const mock = window.__forgeMock!;
+      const ok = (data: unknown) => ({ code: 0, message: 'success', data });
+      mock.seed('agent/queryAgentList', () =>
+        ok([
+          {
+            engine: 'pi',
+            label: 'pi',
+            available: true,
+            goal: true,
+            todo: true,
+            askUser: true,
+            approval: true,
+            subagents: true,
+          },
+        ]),
+      );
+      mock.seed('bot/listBots', () => ok({ bots }));
+      mock.seed('group/listGroups', () => ok({ groups }));
+      mock.seed('group/getGroup', (p: Record<string, unknown>) =>
+        ok({
+          group: groups.find((g: { groupId: string }) => g.groupId === p.groupId) ?? null,
+          members: [{ groupId: p.groupId, botId: bots[0]?.botId, joinedAt: '' }],
+        }),
+      );
+      mock.seed('topic/listTopics', (p: Record<string, unknown>) =>
+        ok({ topics: topicList.filter((t: { groupId: string }) => t.groupId === p.groupId) }),
+      );
+      mock.seed('session/createSession', (p: Record<string, unknown>) => {
+        const list = mock.getSessions() as Array<Record<string, unknown>>;
+        const id = `new-${Math.random().toString(36).slice(2, 9)}`;
+        const session = {
+          sessionId: id,
+          projectPath: p.kind === 'single' ? (p.projectPath ?? null) : null,
+          alias: null,
+          status: 'idle',
+          lastActiveAt: new Date().toISOString(),
+          kind: p.kind ?? 'single',
+          botId: p.botId ?? null,
+          topicId: p.topicId ?? null,
+          engine: p.engine ?? 'pi',
+          archivedAt: null,
+        };
+        mock.setSessions([...list, session]);
+        return ok({ session });
+      });
+      mock.seed('topic/createTopic', (p: Record<string, unknown>) => {
+        const list = mock.getSessions() as Array<Record<string, unknown>>;
+        const id = `topic-session-${Math.random().toString(36).slice(2, 9)}`;
+        topicList.push({
+          topicId: `top-${Math.random().toString(36).slice(2, 7)}`,
+          groupId: p.groupId,
+          sessionId: id,
+          title: p.title,
+          objective: p.objective,
+          participants: p.participants ?? [],
+          state: 'open',
+          archivedAt: null,
+        });
+        mock.setSessions([
+          ...list,
+          {
+            sessionId: id,
+            projectPath: null,
+            alias: p.title,
+            status: 'idle',
+            lastActiveAt: new Date().toISOString(),
+            kind: 'group-topic',
+            botId: null,
+            topicId: 'top-new',
+            engine: 'pi',
+            archivedAt: null,
+          },
+        ]);
+        return ok({ topic: { topicId: 'top-new' }, sessionId: id });
+      });
+      mock.seed('session/archiveSession', () => ok({ session: {} }));
+      // 记录选中会话的 attach 调用：证明「创建后真正进入该会话」，而不只是建了行
+      mock.seed('session/attachSessionWindow', (p: Record<string, unknown>) => {
+        (window as unknown as { __attachedSessionId?: string }).__attachedSessionId = String(
+          p.sessionId ?? '',
+        );
+        return ok({});
+      });
+    },
+    { bots: [BOT], groups: [GROUP], topics: topics },
+  );
+  // 切视角触发 watch(botOrgScope) → loadBotOrg 重取（处理器已就位）
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  await page.locator('[data-testid="botorg-scope-sessions"]').click();
+}
+
+/** 截图：同一路径模式覆盖 1440×900 与 1024×768 */
+async function shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: path.join(EVIDENCE, name) });
+}
+
+test('P3A-E2E-001 普通会话：＋新建 → 选项目/引擎 → 创建 → 进入新会话并入侧栏', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(page, [mkSession('sess-existing', '已有会话')]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-testid="new-session-dialog-btn"]').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toBeVisible();
+  await shot(page, '01-new-plain-1440.png');
+  await page.locator('[data-testid="ns-project"]').selectOption(PROJECT);
+  await page.locator('[data-testid="ns-engine"]').selectOption('pi');
+  await page.locator('[data-testid="ns-create"]').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  const sessions = await page.evaluate(() => window.__forgeMock!.getSessions());
+  expect(sessions.length).toBe(2);
+  expect(sessions[1]?.kind).toBe('single');
+  // 真正进入新会话：会话视图可见，且 attach 到的是刚建的 sessionId（不是只建了行）
+  const newId = sessions[1]!.sessionId as string;
+  await expect(page.locator('.conv-view')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __attachedSessionId?: string }).__attachedSessionId ?? null,
+      ),
+    )
+    .toBe(newId);
+  health.assertHealthy();
+});
+
+test('P3A-E2E-002 Bot 单聊：选 Bot → 创建 → Bot 视角出现该会话并进入', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(page, [mkSession('sess-existing', '已有会话')]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-testid="new-session-dialog-btn"]').click();
+  await page.locator('[data-testid="ns-tab-bot"]').click();
+  await page.locator('[data-testid="ns-bot"]').selectOption(BOT.botId);
+  await shot(page, '02-new-bot-1440.png');
+  await page.locator('[data-testid="ns-create"]').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  const sessions = await page.evaluate(() => window.__forgeMock!.getSessions());
+  const botSession = sessions.find((s) => s.kind === 'bot');
+  expect(botSession).toBeTruthy();
+  const botRow = page.locator(`[data-testid="botorg-session-${botSession!.sessionId}"]`);
+  await expect(botRow).toBeVisible();
+  // 进入 = 该行是当前会话（active），不是只出现在列表里
+  await expect(botRow).toHaveClass(/active/);
+  await shot(page, '03-bots-sidebar-1440.png');
+  health.assertHealthy();
+});
+
+test('P3A-E2E-003 群话题：选群 → 填标题/目标 → 创建 → 话题挂在群下', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(page, [mkSession('sess-existing', '已有会话')]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-testid="new-session-dialog-btn"]').click();
+  await page.locator('[data-testid="ns-tab-group"]').click();
+  await expect(page.locator('[data-testid="ns-group"]')).toBeVisible();
+  await page.locator('[data-testid="ns-group"]').selectOption(GROUP.groupId);
+  await page.locator('[data-testid="ns-topic-title"]').fill('行数再核对');
+  await page.locator('[data-testid="ns-topic-objective"]').fill('升级前后各数一遍');
+  await shot(page, '04-new-group-topic-1440.png');
+  await page.locator('[data-testid="ns-create"]').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  // 切走再切回：触发 Bot/群列表重取，新话题出现在群下
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
+  const topicRow = page.locator('[data-testid^="topic-row-"]').first();
+  await expect(topicRow).toBeVisible();
+  // 进入 = 用 createTopic 返回的 sessionId 选中该话题（行 active），不是只挂到群下
+  await expect(topicRow).toHaveClass(/active/);
+  await shot(page, '05-groups-sidebar-1440.png');
+  health.assertHealthy();
+});
+
+test('P3A-E2E-004 搜索：三线过滤 / 空态 / 清空恢复（含 1024 截图）', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(
+    page,
+    [
+      mkSession('sess-existing', '已有会话'),
+      mkSession('sess-bot-history', '机器人历史一', { kind: 'bot', botId: BOT.botId }),
+    ],
+    [TOPIC],
+  );
+  await page.setViewportSize({ width: 1024, height: 768 });
+
+  // Bot 线：Bot 名与历史会话别名都能命中
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  const botSearch = page.locator('[data-testid="botorg-search"]');
+  await botSearch.fill('小墨');
+  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
+  await botSearch.fill('机器人历史一');
+  await expect(page.locator('[data-testid="botorg-session-sess-bot-history"]')).toBeVisible();
+  await botSearch.fill('不存在的词');
+  await expect(page.locator('[data-testid="botorg-no-match"]')).toBeVisible();
+  await shot(page, '06-search-empty-1024.png');
+  await botSearch.fill('');
+  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
+
+  // 群线：话题标题命中时群保留并自动展开命中话题
+  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  const groupSearch = page.locator('[data-testid="botorg-search"]');
+  await groupSearch.fill('表行数');
+  await expect(page.locator(`[data-testid="group-row-${GROUP.groupId}"]`)).toBeVisible();
+  await expect(page.locator(`[data-testid="topic-row-${TOPIC.topicId}"]`)).toBeVisible();
+  await groupSearch.fill('');
+
+  // 会话线：项目树里的普通会话同样可搜，空态 / 清空恢复
+  await page.locator('[data-testid="botorg-scope-sessions"]').click();
+  const sessionSearch = page.locator('[data-testid="botorg-search"]');
+  await sessionSearch.fill('已有会话');
+  await expect(page.locator('.tree-session').filter({ hasText: '已有会话' })).toBeVisible();
+  await sessionSearch.fill('不存在的词');
+  await expect(page.locator('[data-testid="botorg-no-match"]')).toBeVisible();
+  await sessionSearch.fill('');
+  await expect(page.locator('.tree-session').filter({ hasText: '已有会话' })).toBeVisible();
+  health.assertHealthy();
+});
+
+test('P3A-E2E-005 归档折叠：Bot 历史会话与话题计数、展开、只读标识', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(
+    page,
+    [
+      mkSession('sess-open', '进行中'),
+      mkSession('sess-plain-archived', '旧普通会话', {
+        archivedAt: '2026-12-20T10:00:00.000Z',
+      }),
+      mkSession('sess-archived', '旧会话', {
+        kind: 'bot',
+        botId: BOT.botId,
+        archivedAt: '2026-12-20T10:00:00.000Z',
+      }),
+    ],
+    [{ ...TOPIC, state: 'archived', archivedAt: '2026-12-20T10:00:00.000Z' }],
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  await expect(page.locator('[data-testid="botorg-archive-bots"]')).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-archive-bots-count"]')).toHaveText('1');
+  await page.locator('[data-testid="botorg-archive-bots"]').click();
+  await expect(page.locator('[data-testid="botorg-session-sess-archived"]')).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-session-sess-archived"]')).toContainText('已归档');
+  await shot(page, '07-archived-bots-1440.png');
+  // 普通会话视角：归档会话进「已归档」折叠，计数不重复
+  await page.locator('[data-testid="botorg-scope-sessions"]').click();
+  await expect(page.locator('[data-testid="plain-archive-count"]')).toHaveText('1');
+  await page.locator('[data-testid="plain-archive-toggle"]').click();
+  await expect(page.locator('[data-testid="plain-archive-row-sess-plain-archived"]')).toBeVisible();
+  await expect(page.locator('[data-testid="plain-archive-row-sess-plain-archived"]')).toContainText('已归档');
+  await shot(page, '07b-archived-plain-1440.png');
+  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
+  await expect(page.locator(`[data-testid="botorg-archive-topics-${GROUP.groupId}"]`)).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-archive-topics-count"]')).toHaveText('1');
+  // 文件名标 1024：截图前切到 1024×768，避免 1440 的图冒名
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await shot(page, '08-archived-topics-1024.png');
+  health.assertHealthy();
+});
+
+test('P3A-E2E-008 普通会话行徽标：项目树里的待处理 / 新消息（§8.4）', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(page, [
+    mkSession('sess-plain-a', '普通会话A'),
+    mkSession('sess-plain-b', '普通会话B'),
+  ]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expandAllProjects(page);
+  // A 有待处理请求 → 项目树里 A 行打「待处理」徽标
+  await page.evaluate(() => {
+    window.__forgeMock!.emit('sess-plain-a', 'conversation.askUserQuestionRequested', {
+      sessionId: 'sess-plain-a',
+      requestId: 'req-plain-a',
+      questions: [
+        {
+          question: '普通会话的问题',
+          header: '普通',
+          options: [{ label: '好', description: '继续' }],
+        },
+      ],
+      timeoutMs: 60_000,
+    });
+  });
+  const treeRowA = page.locator('.tree-session').filter({ hasText: '普通会话A' }).first();
+  await expect(treeRowA.locator('[data-testid="tree-pending"]')).toBeVisible();
+  // 后台流式 → B 行打「新消息」徽标
+  await page.evaluate(() => {
+    window.__forgeMock!.emit('sess-plain-b', 'conversation.statusChanged', {
+      sessionId: 'sess-plain-b',
+      status: 'streaming',
+    });
+  });
+  const treeRowB = page.locator('.tree-session').filter({ hasText: '普通会话B' }).first();
+  await expect(treeRowB.locator('[data-testid="tree-unread"]')).toBeVisible();
+  // 选中即清「新消息」（待处理跟请求生命周期，选中不清）
+  await treeRowB.click();
+  await expect(treeRowB.locator('[data-testid="tree-unread"]')).toHaveCount(0);
+  await shot(page, '15-plain-badges-1440.png');
+  health.assertHealthy();
+});
+
+test('P3A-E2E-007 1024×768：浮层 / 三线侧栏 / 搜索 / 归档折叠 均无横向溢出', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(
+    page,
+    [
+      mkSession('sess-open', '进行中会话'),
+      mkSession('sess-archived-2', '旧会话', {
+        kind: 'bot',
+        botId: BOT.botId,
+        archivedAt: '2026-12-20T10:00:00.000Z',
+      }),
+    ],
+    [{ ...TOPIC, state: 'archived', archivedAt: '2026-12-20T10:00:00.000Z' }],
+  );
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const noOverflow = async (): Promise<void> => {
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
+  };
+  // 浮层
+  await page.locator('[data-testid="new-session-dialog-btn"]').click();
+  await shot(page, '09-new-dialog-1024.png');
+  await noOverflow();
+  await page.locator('[data-testid="ns-tab-group"]').click();
+  await shot(page, '10-new-dialog-group-1024.png');
+  await noOverflow();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-testid="new-session-overlay"]').click({ position: { x: 5, y: 5 } });
+  // 三线侧栏（Bot + 群）
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  await shot(page, '11-bots-sidebar-1024.png');
+  await noOverflow();
+  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
+  await shot(page, '12-groups-sidebar-1024.png');
+  await noOverflow();
+  // 搜索
+  await page.locator('[data-testid="botorg-search"]').fill('升级');
+  await shot(page, '13-search-1024.png');
+  await noOverflow();
+  // 归档折叠
+  await page.locator('[data-testid="botorg-search"]').fill('');
+  await page.locator(`[data-testid="botorg-archive-topics-${GROUP.groupId}"]`).click();
+  await shot(page, '14-archive-fold-1024.png');
+  await noOverflow();
+  health.assertHealthy();
+});
+
+test('P3A-E2E-006 并发：切换不中断 + 后台请求不抢岛 + 切回回放', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  // 两条都是 Bot 会话，才能在 Bot 视角的行上看到徽标
+  await seedBotOrg(page, [
+    mkSession('sess-a', '会话A', { projectPath: null, kind: 'bot', botId: BOT.botId }),
+    mkSession('sess-b', '会话B', { projectPath: null, kind: 'bot', botId: BOT.botId }),
+  ]);
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  await page.locator('[data-testid="botorg-session-sess-a"]').click();
+  // A 发送一条，mock 延迟脚本：切走之后才吐完
+  await page.evaluate(() => {
+    window.__forgeMock!.onSend('sess-a', [
+      { type: 'delta', delayMs: 600, payload: { sessionId: 'sess-a', text: '后台继续' } },
+      { type: 'message', delayMs: 200, payload: { sessionId: 'sess-a', role: 'assistant', content: '后台完成' } },
+    ]);
+  });
+  const input = page.locator('.compose-input');
+  await input.fill('跑一个长任务');
+  await input.press('Enter');
+  // 流式中切到 B
+  await page.locator('[data-testid="botorg-session-sess-b"]').click();
+  // A 的请求（合法载荷：必填 timeoutMs，options 必须是 {label, description} 对象）
+  // 只打 A 行徽标，不弹当前（B）的岛
+  await page.evaluate(() => {
+    window.__forgeMock!.emit('sess-a', 'conversation.askUserQuestionRequested', {
+      sessionId: 'sess-a',
+      requestId: 'req-a',
+      questions: [
+        {
+          question: '后台问题',
+          header: '后台',
+          options: [{ label: '好', description: '继续' }],
+        },
+      ],
+      timeoutMs: 60_000,
+    });
+  });
+  const pendingBadge = page.locator(
+    '[data-testid="botorg-session-sess-a"] [data-testid="botorg-pending"]',
+  );
+  await expect(pendingBadge).toBeVisible();
+  await expect(page.locator('.island-root .irow[data-kind="ask"]')).toHaveCount(0);
+  // 在 B 停留等待脚本吐完（期间不查看 A）
+  await page.waitForTimeout(1_600);
+  await expect(page.locator('[data-testid="botorg-session-sess-b"]')).toHaveClass(/active/);
+  // 切回 A：回复已上屏 = A 在后台继续跑完；且后台请求被回放到岛（不是丢失）
+  await page.locator('[data-testid="botorg-session-sess-a"]').click();
+  await expect(page.locator('.conversation, .conv-scroll, main').getByText('后台完成').first()).toBeVisible();
+  await expect(page.locator('.island-root .irow[data-kind="ask"]')).toBeVisible();
+  await expect(page.locator('.island-ask-card')).toBeVisible();
+  // 工具返回 → 请求释放，徽标与岛行一起消失（生命周期收尾，不是选中即清）
+  await page.evaluate(() => {
+    window.__forgeMock!.emit('sess-a', 'tool.completed', {
+      toolEventId: 'te-ask-a',
+      tool: { name: 'ask_user_question' },
+      result: { text: null, details: { answers: [], cancelled: true } },
+    });
+  });
+  await expect(pendingBadge).toHaveCount(0);
+  await expect(page.locator('.island-root .irow[data-kind="ask"]')).toHaveCount(0);
+  health.assertHealthy();
+});
