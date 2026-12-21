@@ -55,7 +55,7 @@ function runtime(overrides: Partial<AgentRuntime> = {}): AgentRuntime {
   };
 }
 
-test('能力表：v1 只有 pi 已接入，且六项能力齐全', () => {
+test('U-AG-001 能力表：v1 只有 pi 已接入，且六项能力齐全', () => {
   const engines = listAvailableEngines();
   assert.deepEqual(
     engines.map((e) => e.engine),
@@ -71,7 +71,7 @@ test('能力表：v1 只有 pi 已接入，且六项能力齐全', () => {
   assert.equal(pi.subagents, true);
 });
 
-test('isAgentEngineId：只认已声明引擎，其余（含 undefined/空串）为 false', () => {
+test('U-AG-002 isAgentEngineId：只认已声明引擎，其余（含 undefined/空串）为 false', () => {
   assert.equal(isAgentEngineId('pi'), true);
   assert.equal(isAgentEngineId('claude-cli'), false);
   assert.equal(isAgentEngineId(''), false);
@@ -79,7 +79,7 @@ test('isAgentEngineId：只认已声明引擎，其余（含 undefined/空串）
   assert.equal(isAgentEngineId(123), false);
 });
 
-test('effectiveAgentEngine：缺省/空串/空白 → pi（旧数据无 engine 字段）', () => {
+test('U-AG-003 effectiveAgentEngine：缺省/空串/空白 → pi（旧数据无 engine 字段）', () => {
   assert.equal(effectiveAgentEngine(undefined), 'pi');
   assert.equal(effectiveAgentEngine(null), 'pi');
   assert.equal(effectiveAgentEngine(''), 'pi');
@@ -87,7 +87,7 @@ test('effectiveAgentEngine：缺省/空串/空白 → pi（旧数据无 engine �
   assert.equal(effectiveAgentEngine('pi'), 'pi');
 });
 
-test('resolveAgentRuntime：未注册引擎抛 UnknownAgentEngineError（不静默回落 pi）', () => {
+test('U-AG-004 resolveAgentRuntime：未注册引擎抛 UnknownAgentEngineError（不静默回落 pi）', () => {
   assert.throws(
     () => resolveAgentRuntime({ pi: runtime() }, { sessionId: 's1', engine: 'claude-cli' }),
     (err: unknown) =>
@@ -95,7 +95,7 @@ test('resolveAgentRuntime：未注册引擎抛 UnknownAgentEngineError（不静�
   );
 });
 
-test('resolveAgentRuntime：同 registry 两个会话各取各自引擎', () => {
+test('U-AG-005 resolveAgentRuntime：同 registry 两个会话各取各自引擎', () => {
   const pi = runtime();
   const other = runtime({ engine: 'pi' });
   const registry = { pi, other };
@@ -103,7 +103,7 @@ test('resolveAgentRuntime：同 registry 两个会话各取各自引擎', () => 
   assert.equal(resolveAgentRuntime(registry, { sessionId: 'b', engine: 'other' }), other);
 });
 
-test('createRoutedAgentAdapter：按 engineOf 解析的引擎转发（纯委托，签名不变）', async () => {
+test('U-AG-006 createRoutedAgentAdapter：按 engineOf 解析的引擎转发（纯委托，签名不变）', async () => {
   const piAdapter = new FakeAdapter();
   const otherAdapter = new FakeAdapter();
   const routed = createRoutedAgentAdapter({
@@ -118,7 +118,7 @@ test('createRoutedAgentAdapter：按 engineOf 解析的引擎转发（纯委托�
   assert.deepEqual(otherAdapter.calls, ['send:s-b:world']);
 });
 
-test('createRoutedAgentAdapter：不注入 engineOf 时全部走 pi（v1 兼容）', async () => {
+test('U-AG-007 createRoutedAgentAdapter：不注入 engineOf 时全部走 pi（v1 兼容）', async () => {
   const piAdapter = new FakeAdapter();
   const routed = createRoutedAgentAdapter({ registry: { pi: runtime({ adapter: piAdapter }) } });
   await routed.sendMessage('s-a', 'x');
@@ -126,7 +126,7 @@ test('createRoutedAgentAdapter：不注入 engineOf 时全部走 pi（v1 兼容�
   assert.deepEqual(piAdapter.calls, ['send:s-a:x', 'cancel:s-a']);
 });
 
-test('createRoutedAgentAdapter：读方法同样按会话引擎路由', async () => {
+test('U-AG-008 createRoutedAgentAdapter：读方法同样按会话引擎路由', async () => {
   const piAdapter = new FakeAdapter();
   const otherAdapter = new FakeAdapter();
   const routed = createRoutedAgentAdapter({
@@ -139,7 +139,7 @@ test('createRoutedAgentAdapter：读方法同样按会话引擎路由', async ()
   assert.deepEqual(otherAdapter.calls, ['history:s-b']);
 });
 
-test('createRoutedAgentAdapter：未注册引擎的会话 → sendMessage 抛 UnknownAgentEngineError', async () => {
+test('U-AG-009 createRoutedAgentAdapter：未注册引擎的会话 → sendMessage 抛 UnknownAgentEngineError', async () => {
   const routed = createRoutedAgentAdapter({
     registry: { pi: runtime() },
     engineOf: () => 'claude-cli',
@@ -147,7 +147,7 @@ test('createRoutedAgentAdapter：未注册引擎的会话 → sendMessage 抛 Un
   await assert.rejects(() => routed.sendMessage('s-x', 'x'), UnknownAgentEngineError);
 });
 
-test('createRoutedAgentAdapter：目标引擎未实现可选方法 → 路由层不挂该方法（服务层按 undefined 降级）', () => {
+test('U-AG-010 createRoutedAgentAdapter：目标引擎未实现可选方法 → 路由层不挂该方法（服务层按 undefined 降级）', () => {
   const routed = createRoutedAgentAdapter({ registry: { pi: runtime() } });
   // FakeAdapter 只实现三个必需方法
   assert.equal(routed.compact, undefined);
@@ -159,7 +159,7 @@ test('createRoutedAgentAdapter：目标引擎未实现可选方法 → 路由层
   assert.equal(routed.sendQueuedMessageNow, undefined);
 });
 
-test('createRoutedAgentAdapter：目标引擎实现了可选方法 → 路由层挂上并转发', async () => {
+test('U-AG-011 createRoutedAgentAdapter：目标引擎实现了可选方法 → 路由层挂上并转发', async () => {
   class FullAdapter extends FakeAdapter {
     compactCalls: string[] = [];
     async compact(sessionId: string) {

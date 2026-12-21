@@ -19,7 +19,7 @@ const fakeAdapter = {
   cancelStream: async () => [],
 } as unknown as PiConversationAdapter;
 
-test('createPiAgentRuntime：engine=pi，能力表与 core 的 pi 一致', () => {
+test('U-AG-012 createPiAgentRuntime：engine=pi，能力表与 core 的 pi 一致', () => {
   const runtime = createPiAgentRuntime(fakeAdapter);
   assert.equal(runtime.engine, 'pi');
   assert.equal(runtime.adapter, fakeAdapter);
@@ -32,13 +32,13 @@ test('createPiAgentRuntime：engine=pi，能力表与 core 的 pi 一致', () =>
   assert.equal(runtime.capabilities.subagents, true);
 });
 
-test('createAgentRuntimeRegistry：v1 只注册 pi 一个引擎', () => {
+test('U-AG-013 createAgentRuntimeRegistry：v1 只注册 pi 一个引擎', () => {
   const registry = createAgentRuntimeRegistry(fakeAdapter);
   assert.deepEqual(Object.keys(registry), ['pi']);
   assert.equal(registry.pi?.engine, 'pi');
 });
 
-test('createAgentRuntimeRegistry：能力表是只读常量（同对象，不随调用变）', () => {
+test('U-AG-014 createAgentRuntimeRegistry：能力表是只读常量（同对象，不随调用变）', () => {
   const a = createAgentRuntimeRegistry(fakeAdapter);
   const b = createAgentRuntimeRegistry(fakeAdapter);
   assert.equal(a.pi?.capabilities, b.pi?.capabilities);

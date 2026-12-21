@@ -45,7 +45,7 @@ function entries(n: number, line: string, pinned = false): string {
   return out.join('\n');
 }
 
-test('computeResidentChars：clamp(2% × 窗口, 4000, scopeCap)', () => {
+test('U-MB-001 computeResidentChars：clamp(2% × 窗口, 4000, scopeCap)', () => {
   // 200k 窗口 → 2% = 4000（下限）
   assert.equal(computeResidentChars(200_000, MEMORY_SCOPE_CAPS.user), 4000);
   // 500k 窗口 → 2% = 10000
@@ -58,7 +58,7 @@ test('computeResidentChars：clamp(2% × 窗口, 4000, scopeCap)', () => {
   assert.equal(computeResidentChars(Number.NaN, MEMORY_SCOPE_CAPS.user), 4000);
 });
 
-test('三种 scope 各自读对文件（user/bot/group）', () => {
+test('U-MB-002 三种 scope 各自读对文件（user/bot/group）', () => {
   const root = tmpRoot();
   const userFile = path.join(root, 'agent', 'memory', 'MEMORY.md');
   const botFile = path.join(root, 'memory', 'bots', 'bot-1', 'MEMORY.md');
@@ -73,7 +73,7 @@ test('三种 scope 各自读对文件（user/bot/group）', () => {
   assert.match(store.read({ kind: 'group', groupId: 'g-1', file: groupFile }, 4000), /group entry/);
 });
 
-test('applyMemoryBridge：无 scopeFor 时不注入（旧调用兼容）', () => {
+test('U-MB-003 applyMemoryBridge：无 scopeFor 时不注入（旧调用兼容）', () => {
   const out = applyMemoryBridge('BASE', {
     sessionId: 's1',
     memoryScopeFor: undefined,
@@ -82,7 +82,7 @@ test('applyMemoryBridge：无 scopeFor 时不注入（旧调用兼容）', () =>
   assert.equal(out, 'BASE');
 });
 
-test('applyMemoryBridge：scope 解析为 null 时不注入', () => {
+test('U-MB-004 applyMemoryBridge：scope 解析为 null 时不注入', () => {
   const out = applyMemoryBridge('BASE', {
     sessionId: 's1',
     memoryScopeFor: () => null,
@@ -91,7 +91,7 @@ test('applyMemoryBridge：scope 解析为 null 时不注入', () => {
   assert.equal(out, 'BASE');
 });
 
-test('applyMemoryBridge：有 scope 时把记忆拼在 systemPrompt 之后（幂等，不重复拼）', () => {
+test('U-MB-005 applyMemoryBridge：有 scope 时把记忆拼在 systemPrompt 之后（幂等，不重复拼）', () => {
   const root = tmpRoot();
   const file = path.join(root, 'agent', 'memory', 'MEMORY.md');
   writeFile(file, '- 用户偏好：中文回复 [id: m1]');
@@ -109,7 +109,7 @@ test('applyMemoryBridge：有 scope 时把记忆拼在 systemPrompt 之后（幂
   assert.equal(twice, once);
 });
 
-test('applyMemoryBridge：文件不存在 → 空块（不抛，注入头也没有）', () => {
+test('U-MB-006 applyMemoryBridge：文件不存在 → 空块（不抛，注入头也没有）', () => {
   const scope: MemoryScope = { kind: 'user', file: path.join(tmpRoot(), 'nope', 'MEMORY.md') };
   const out = applyMemoryBridge('BASE', {
     sessionId: 's1',
@@ -119,7 +119,7 @@ test('applyMemoryBridge：文件不存在 → 空块（不抛，注入头也没�
   assert.equal(out, 'BASE');
 });
 
-test('同进程两个会话快照互不串（会话级 Map）', () => {
+test('U-MB-007 同进程两个会话快照互不串（会话级 Map）', () => {
   const root = tmpRoot();
   const fileA = path.join(root, 'a', 'MEMORY.md');
   const fileB = path.join(root, 'b', 'MEMORY.md');
@@ -138,7 +138,7 @@ test('同进程两个会话快照互不串（会话级 Map）', () => {
   assert.doesNotMatch(b, /A 的记忆/);
 });
 
-test('快照在文件 mtime 变化后刷新（会话内逐字节稳定，改文件才变）', () => {
+test('U-MB-008 快照在文件 mtime 变化后刷新（会话内逐字节稳定，改文件才变）', () => {
   const root = tmpRoot();
   const file = path.join(root, 'MEMORY.md');
   writeFile(file, '- 旧内容 [id: x1]');
@@ -157,15 +157,16 @@ test('快照在文件 mtime 变化后刷新（会话内逐字节稳定，改文�
   assert.doesNotMatch(second, /旧内容/);
 });
 
-test('超预算：保留最新 + pinned，附「另有 N 条未注入」', () => {
+test('U-MB-009 超预算：保留最新 + pinned，附「另有 N 条未注入」', () => {
   const root = tmpRoot();
   const file = path.join(root, 'MEMORY.md');
   // 预算下限是 4000 字（scope cap 之外还有 floor），所以要让总量**明显超过 4000**。
-  // bot 作用域 cap = 8000；这里造 120 条 × 约 60 字 ≈ 7200 字，落在 4000~8000 之间，
+  // bot 作用域 cap = 8000；这里造 120 条 × 约 47 字 ≈ 5600 字，落在 4000~8000 之间，
   // 预算 = max(2%×200k=4000, 4000) = 4000，必然截断。
+  // 注意：行尾 `[id: …]` 元数据在注入时会被剥掉，不计入正文长度。
   const lines: string[] = [];
   for (let i = 0; i < 120; i += 1) {
-    lines.push(`- 普通条目${i} 这是一段足够长的记忆正文用来占预算 [id: n${i}]`);
+    lines.push(`- 普通条目${i} ${'字'.repeat(40)} [id: n${i}]`);
   }
   lines.push('- 置顶条目 pinned [id: p1; pinned: user]');
   lines.push('- 最新条目 [id: z9]');
@@ -178,7 +179,7 @@ test('超预算：保留最新 + pinned，附「另有 N 条未注入」', () =>
   assert.match(out, /另有 \d+ 条未注入/);
 });
 
-test('预算下限 4000：小文件永不截断（普通会话不比今天少）', () => {
+test('U-MB-010 预算下限 4000：小文件永不截断（普通会话不比今天少）', () => {
   const root = tmpRoot();
   const file = path.join(root, 'MEMORY.md');
   // 3000 字 < 4000 下限 → 必须全量注入
@@ -194,13 +195,13 @@ test('预算下限 4000：小文件永不截断（普通会话不比今天少）
   assert.match(out, /条目59/);
 });
 
-test('scope cap：group 作用域注入上限不超过 12000 字', () => {
+test('U-MB-011 scope cap：group 作用域注入上限不超过 12000 字', () => {
   assert.equal(MEMORY_SCOPE_CAPS.user, 32_000);
   assert.equal(MEMORY_SCOPE_CAPS.bot, 8_000);
   assert.equal(MEMORY_SCOPE_CAPS.group, 12_000);
 });
 
-test('createMemoryBridgeExtension：InlineExtension 形态与名称正确，且未配 scopeFor 时不注入', async () => {
+test('U-MB-012 createMemoryBridgeExtension：InlineExtension 形态与名称正确，且未配 scopeFor 时不注入', async () => {
   const ext = createMemoryBridgeExtension({ scopeFor: undefined });
   assert.equal(ext.name, 'forge-memory-bridge');
   const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
@@ -220,7 +221,7 @@ test('createMemoryBridgeExtension：InlineExtension 形态与名称正确，且�
   assert.deepEqual(result, {});
 });
 
-test('createMemoryBridgeExtension：配了 scopeFor 时按会话注入', async () => {
+test('U-MB-013 createMemoryBridgeExtension：配了 scopeFor 时按会话注入', async () => {
   const root = tmpRoot();
   const file = path.join(root, 'MEMORY.md');
   writeFile(file, '- 注入内容 [id: i1]');
@@ -242,7 +243,7 @@ test('createMemoryBridgeExtension：配了 scopeFor 时按会话注入', async (
   assert.match(result.systemPrompt, /注入内容/);
 });
 
-test('createMemoryBridgeExtension：custom 轮次（非用户提问）原样放过', async () => {
+test('U-MB-014 createMemoryBridgeExtension：custom 轮次（非用户提问）原样放过', async () => {
   const root = tmpRoot();
   const file = path.join(root, 'MEMORY.md');
   writeFile(file, '- 不该注入到内部轮次 [id: c1]');
@@ -259,4 +260,54 @@ test('createMemoryBridgeExtension：custom 轮次（非用户提问）原样放�
     { model: { contextWindow: 200_000 }, sessionManager: { getSessionId: () => 's1' } },
   );
   assert.deepEqual(result, {});
+});
+
+test('U-MB-015 until 过期条目不再注入（有效条目照常注入）', () => {
+  const root = tmpRoot();
+  const file = path.join(root, 'MEMORY.md');
+  writeFile(
+    file,
+    ['- 有效条目 [id: a1; added: 2026-12-01]', '- 过期条目 [id: a2; until: 2020-01-02]'].join('\n'),
+  );
+  const store = new MemoryBridgeStore();
+  const out = store.snapshot('s1', { kind: 'user', file }, 200_000);
+  assert.match(out, /有效条目/);
+  assert.doesNotMatch(out, /过期条目/);
+});
+
+test('U-MB-016 注入块剥掉行尾元数据（与正文口径一致）', () => {
+  const root = tmpRoot();
+  const file = path.join(root, 'MEMORY.md');
+  writeFile(file, '- 正文条目 [id: a1; source: user; added: 2026-12-01]');
+  const store = new MemoryBridgeStore();
+  const out = store.snapshot('s1', { kind: 'user', file }, 200_000);
+  assert.match(out, /正文条目/);
+  assert.doesNotMatch(out, /\[id:/);
+  assert.doesNotMatch(out, /source:/);
+});
+
+test('U-MB-017 正文出现 pinned 一词不误判置顶（按元数据解析）', () => {
+  const root = tmpRoot();
+  const file = path.join(root, 'MEMORY.md');
+  const fake = `- 这条正文里出现了 pinned 这个词但它没置顶 ${'x'.repeat(1000)}`;
+  const realPinned = `- 真置顶条目 ${'y'.repeat(1000)} [id: p1; pinned: user]`;
+  const normals = [0, 1, 2, 3].map((i) => `- 普通条目${i} ${'n'.repeat(880)}`);
+  writeFile(file, [fake, realPinned, ...normals].join('\n'));
+
+  const store = new MemoryBridgeStore();
+  // bot cap 8000，窗口 200k → 预算 4000：装不下全部，必须按 pinned 优先级取舍
+  const out = store.snapshot('s1', { kind: 'bot', botId: 'b', file }, 200_000);
+  assert.match(out, /真置顶条目/);
+  assert.doesNotMatch(out, /出现了 pinned 这个词/);
+});
+
+test('U-MB-018 单条超预算时仍给出「另有 N 条未注入」提示（不静默空块）', () => {
+  const root = tmpRoot();
+  const file = path.join(root, 'MEMORY.md');
+  writeFile(file, `- ${'z'.repeat(4500)} [id: big; added: 2026-12-01]`);
+  const store = new MemoryBridgeStore();
+  const out = store.snapshot('s1', { kind: 'user', file }, 200_000);
+  assert.notEqual(out, '');
+  assert.match(out, /另有 1 条未注入/);
+  assert.doesNotMatch(out, /zzzz/);
 });

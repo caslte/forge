@@ -44,11 +44,11 @@ async function runBridge(
   return (result ?? {}) as { systemPrompt?: string };
 }
 
-test('未传 memoryScopeFor → 不产出 memoryBridge（默认关闭）', () => {
+test('U-AG-015 未传 memoryScopeFor → 不产出 memoryBridge（默认关闭）', () => {
   assert.equal(createSessionMemoryBridge({}, 's1'), undefined);
 });
 
-test('传了 memoryScopeFor → 按 forge 会话 ID 注入对应记忆', async () => {
+test('U-AG-016 传了 memoryScopeFor → 按 forge 会话 ID 注入对应记忆', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-mem-bridge-'));
   try {
     const file = path.join(root, 'MEMORY.md');
@@ -73,7 +73,7 @@ test('传了 memoryScopeFor → 按 forge 会话 ID 注入对应记忆', async (
   }
 });
 
-test('解析器抛错 → 不注入且不抛（会话创建不受影响）', async () => {
+test('U-AG-017 解析器抛错 → 不注入且不抛（会话创建不受影响）', async () => {
   const ext = createSessionMemoryBridge(
     {
       memoryScopeFor: () => {

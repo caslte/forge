@@ -48,10 +48,12 @@ const MEMORY_BLOCK_HEADER = '<!-- forge-memory -->';
 
 /** 单条记忆（只读解析结果） */
 interface MemoryEntry {
-  /** 原始文本（不含 id 标记以外的处理） */
+  /** 正文（**已剥掉行尾 `[id: …]` 元数据**，与 P1a 序列化口径一致） */
   text: string;
-  /** 是否 pinned（超预算时优先保留） */
+  /** 是否 pinned（**只认元数据**，正文里出现 pinned 一词不算） */
   pinned: boolean;
+  /** 过期日（`until` 元数据，ISO 日期）；缺失 = 不过期 */
+  until?: string;
   /** 出现顺序（越大越新） */
   index: number;
 }
@@ -67,26 +69,80 @@ interface SessionSnapshot {
 }
 
 /**
+ * 剥出行尾元数据块 `… [id: …; source: …; pinned: …; added: …; until: …]`。
+ *
+ * 只认「方括号内含 `id:`」的结尾块：正文里偶然出现的 `[note]` 之类不算元数据，
+ * 否则会把正常正文切掉一截。字段按 `;` 切、`:` 取值，键名小写归一。
+ *
+ * pinned **只认元数据**（`pinned: user|true|1`）：正文里出现 "pinned" 一词不算置顶，
+ * 否则一条普通记忆会因为写了这个词而被当成置顶，把真正该保留的挤掉。
+ */
+function splitEntryMeta(text: string): { body: string; pinned: boolean; until?: string } {
+  const match = /\s*\[([^\]]*)\]\s*$/.exec(text);
+  const inner = match?.[1] ?? '';
+  if (match === null || !/\bid\s*:/.test(inner)) {
+    return { body: text.trim(), pinned: false };
+  }
+  const fields = new Map<string, string>();
+  for (const part of inner.split(';')) {
+    const sep = part.indexOf(':');
+    if (sep < 0) continue;
+    fields.set(part.slice(0, sep).trim().toLowerCase(), part.slice(sep + 1).trim());
+  }
+  const pinnedRaw = fields.get('pinned');
+  const untilRaw = fields.get('until');
+  const out: { body: string; pinned: boolean; until?: string } = {
+    body: text.slice(0, match.index).trim(),
+    pinned: pinnedRaw !== undefined && /^(?:user|true|1)$/i.test(pinnedRaw),
+  };
+  if (untilRaw !== undefined && untilRaw !== '') out.until = untilRaw;
+  return out;
+}
+
+/** 今天（本地时区）的 ISO 日期；`until` 过期判断用 */
+function todayIsoDate(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/** 条目是否已过期（`until` 早于今天；缺失 = 不过期，契约 §3.6.2） */
+function isExpired(entry: MemoryEntry, today: string): boolean {
+  return entry.until !== undefined && entry.until < today;
+}
+
+/**
  * 解析 MEMORY.md 为条目列表（只读子集）。
  *
  * 兼容两种形态（契约 §3.6.2）：
  * - 新格式：`- 正文 [id: …; pinned: user]`，一行一条；
  * - 旧格式：`<!-- ts [sid] -->` 分段 + 段内 `#tag` 行 + `- ` 明细行，**整段算一条**
  *   （旧文件 28 段 / 188 明细，按段保留才不把一条拆成十几条）。
+ *
+ * 注意：本解析只服务「注入」这一个用途，是**只读子集**。写入侧的权威解析是
+ * `@forge/core` 的 memoryFormat（P1a）；两者对旧/新混合文件的边界规则必须一致，
+ * 不一致会在合并后表现为「注入块条目数对不上」——P1b 合并 P1a 后改用其解析（见任务卡）。
  */
 function parseEntries(content: string): MemoryEntry[] {
   const entries: MemoryEntry[] = [];
   const lines = content.split(/\r?\n/);
   let index = 0;
 
+  const push = (raw: string): void => {
+    const meta = splitEntryMeta(raw);
+    if (meta.body === '') return;
+    entries.push({
+      text: meta.body,
+      pinned: meta.pinned,
+      ...(meta.until === undefined ? {} : { until: meta.until }),
+      index: index++,
+    });
+  };
+
   // 旧格式分段：遇到 `<!-- ... -->` 就把上一段收尾
   let legacyBuffer: string[] = [];
   const flushLegacy = (): void => {
     if (legacyBuffer.length === 0) return;
-    const text = legacyBuffer.join('\n').trim();
-    if (text !== '') {
-      entries.push({ text, pinned: hasPinnedMarker(text), index: index++ });
-    }
+    push(legacyBuffer.join('\n'));
     legacyBuffer = [];
   };
 
@@ -109,7 +165,7 @@ function parseEntries(content: string): MemoryEntry[] {
         legacyBuffer.push(trimmed);
         continue;
       }
-      entries.push({ text: trimmed, pinned: hasPinnedMarker(trimmed), index: index++ });
+      push(trimmed);
       continue;
     }
     // 其它行（`#tag` / 正文）：归入当前旧格式段
@@ -117,11 +173,6 @@ function parseEntries(content: string): MemoryEntry[] {
   }
   flushLegacy();
   return entries;
-}
-
-/** 条目是否 pinned（`pinned: user` / `pinned: true` / `pinned`） */
-function hasPinnedMarker(text: string): boolean {
-  return /pinned\s*:\s*(?:user|true|1)\b/.test(text) || /\bpinned\b(?!\s*:)/.test(text);
 }
 
 /**
@@ -202,15 +253,18 @@ export class MemoryBridgeStore {
 
     const raw = this.readOrEmpty(scope.file);
     const budget = computeResidentChars(contextWindow, MEMORY_SCOPE_CAPS[scope.kind]);
-    const { body, omitted } = fitToBudget(parseEntries(raw), budget);
-    if (body === '') {
+    // 过期条目直接不注入（契约 §3.6.2：第一版只过滤，不清理文件）
+    const today = todayIsoDate();
+    const entries = parseEntries(raw).filter((entry) => !isExpired(entry, today));
+    const { body, omitted } = fitToBudget(entries, budget);
+    // 一条都放不下（例如单条就超预算）也要给出提示：静默返回空块会让用户
+    // 以为「记忆里没东西」，实际是超预算被截掉了。
+    const hint = `（另有 ${omitted} 条未注入，可用 recall 查询）`;
+    const block = body === '' ? (omitted > 0 ? hint : '') : omitted > 0 ? `${body}\n${hint}` : body;
+    if (block === '') {
       this.snapshots.delete(sessionId);
       return '';
     }
-    const block =
-      omitted > 0
-        ? `${body}\n（另有 ${omitted} 条未注入，可用 recall 查询）`
-        : body;
     this.snapshots.set(sessionId, { block, mtimeMs: stat.mtimeMs, size: stat.size });
     return block;
   }

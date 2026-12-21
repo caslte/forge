@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 
 import { createAgentApi } from '../../src/rpc/agentMethods.ts';
 
-test('agent/queryAgentList：v1 只返回 pi', () => {
+test('A-AG-001 agent/queryAgentList：v1 只返回 pi', () => {
   const api = createAgentApi();
   const result = api.methods['agent/queryAgentList']?.({});
   assert.ok(result);
@@ -26,7 +26,7 @@ test('agent/queryAgentList：v1 只返回 pi', () => {
   );
 });
 
-test('agent/queryAgentList：每个引擎带齐六项能力与 label', () => {
+test('A-AG-002 agent/queryAgentList：每个引擎带齐六项能力与 label', () => {
   const api = createAgentApi();
   const result = api.methods['agent/queryAgentList']?.({});
   assert.ok(result && result.code === 0);
@@ -42,7 +42,7 @@ test('agent/queryAgentList：每个引擎带齐六项能力与 label', () => {
   assert.equal(pi.subagents, true);
 });
 
-test('agent/queryAgentList：无参数也能调用（params 为 undefined）', () => {
+test('A-AG-003 agent/queryAgentList：无参数也能调用（params 为 undefined）', () => {
   const api = createAgentApi();
   const result = api.methods['agent/queryAgentList']?.(undefined);
   assert.ok(result);
