@@ -321,8 +321,8 @@
 
 ### 数字与来源
 
-- forge-ui 全量单测 **646/646**（来源：本次灵动岛生产接入的交付陈述）；typecheck exit 0。
-- e2e：ISLAND-E2E-001~009 **本轮未跑**——e2e 改造由另一开发并行进行，实际 passed / 耗时以其交付为准；本设计文档不预填数字。
+- forge-ui 全量单测 **661/661**（合并远端后）、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：QA 复核 2026-12-21 独立复跑，合并提交 `540495f` 之后；后续如再变以最终为准）。
+- e2e：ISLAND-E2E-001~009 已全部落地并执行——`island.spec.ts` **10 passed（35.2s）**、六个相关 spec 合并 **53 passed（1.8m）**（来源同上）。
 - 旧 TRACK-E2E-001~007 的历史数字（`trackGoalPanel` 7 passed）属抽屉形态，随 spec 删除不再作为当前口径。
 
 ---
@@ -354,10 +354,49 @@
 | 手风琴与展开态复位（AC-CV-077） | ISLAND-E2E-002 | 排序口径与几何改写不动展开/收起语义 |
 | 请求回填链路（AC-CV-078 / A-CV-016 / A-CV-023） | ISLAND-E2E-005/006 | 只改行序口径，回填载荷与 `askUserQuestion/reply`、`goal/uiReply` 一行未改 |
 | 消息区滚动（AC-CV-011） | ISLAND-E2E-008 | 下推量公式改为「超出顶栏下沿部分 + 14」，贴底重钉底 / 上滚补偿不得变 |
-| 目标状态位与旧入口移除（AC-CV-075/083） | ISLAND-E2E-009 | 状态位点击展开岛内目标行不变 |
+| 目标行与旧入口移除（AC-CV-075/083） | ISLAND-E2E-009 | 点岛内目标行展开目标卡；状态位移除不改回填链路 |
 
 ### 数字与来源
 
 - 几何基准数字（岛顶 46 / 上移量 = 顶栏高 43 / 单行收起 岛高 36 / 多行收起 岛高 104 / 展开 岛高 134 / padTop 18·75·105 / 净间距 25·14·14 / 1024 岛宽 292.5）**来自项目经理转达的生产接入最终交付陈述与 e2e 实测**，本设计文档不自行重测。
 - 文档明确：**净间距不是常量、按公式推导**——`belowToolbar = max(0, 岛高 − 上移量)`，`padTop = belowToolbar > 0 ? belowToolbar + 14 : 18`（实现 `ConversationView.vue` 的 `islandPadPx`）。岛体**伸出顶栏下沿**（岛高 > 43）时净间距**恒 14**（多行收起 104 → padTop 75；展开 134 → padTop 105）；岛体**完全落在顶栏带内**（岛高 ≤ 43，如单行收起 36）时**不下推**、padTop 回落 18、净间距 **25**。QA 按公式核验，**不得拿 25 或 14 单独当通用标准**。
 - **2026-12-21 二次修正**：初版曾把「岛底到首条消息净间距」写成常量 14，与实现不符——收起态未必是单行（ISLAND-E2E-008 中途注入 ask 请求，岛收起后仍多行，实测岛高 104、padTop 75、净间距 14）；单行收起时净间距为 25。已改为「按公式推导 + 三种情形期望值」，并同步 PRD AC-CV-082、`coverage-matrix` 的迁移说明 / AC-CV-082 / ISLAND-E2E-008 三处。
+---
+
+## 本次口径修正 · 与最终实现收口（2026-12-21，只改文档口径，未增删用例）
+
+QA 复核 `540495f` 指出「PRD / 测试设计与最终实现没收口」，本轮按实现把三处口径改准，**用例编号与数量不变**。
+
+### ① 改了哪些
+
+| 文件 | 位置 | 改动 |
+|---|---|---|
+| `prd/03_conversation.md` | CV-S14「状态位」 | 加注：2026-12-21 起输入框侧不再渲染该运行态状态位（改由 CV-S15 岛内目标行表达），本段保留历史口径 |
+| 同上 | CV-S15「旧入口替换」 | 「状态位保留、点击展开岛内目标行」→「运行态状态位移除（`hide-status-chip`、非目标模式 `showChip` 恒 false），目标模式「目标」标记保留；点岛内目标行展开目标卡」 |
+| 同上 | AC-CV-069 | 「completed ✓ / in_progress ● / pending ○」→「已完成显 ✓、未完成显步骤编号，标签 完成/当前/待办」 |
+| 同上 | AC-CV-075、AC-CV-083 | 状态位口径改为「岛内目标行 + 输入框状态位移除（非目标模式 `.goal-chip` 计数为 0）」 |
+| `test/03_conversation/coverage-matrix.md` | 数据关系网 `goal/status` 行；验证关系网 AC-CV-068/069/074/075/080/083；覆盖基线 AC-CV-069/075/083；ISLAND-E2E-003/009 | 同上口径同步 |
+| `test/03_conversation/e2e.md` | ISLAND-E2E-003 断言、ISLAND-E2E-009（标题/操作/断言/负向）、覆盖汇总表 009 行、GOAL-E2E-004 前置与操作、GOAL-E2E-006 负向、业务关系网流程图与「谁发起」 | 节点形态与状态位口径同步；补「非目标模式 `.goal-chip` 计数为 0」断言 |
+| `changelog.md` | 「替换的四处旧入口」「布局」「验证」 | 状态位移除、岛上移到顶栏行、验证数字更新 |
+| `test/index.md`、本文件 | 数字段 | 661/661 等实测数字 |
+
+### ② 为什么
+
+- **输入框状态位已被产品移除**：`InstructionInput.vue` 传 `hide-status-chip`，`GoalTools.vue` 的 `showChip` 在非目标模式恒 false（目标模式的「目标」标记走 `goalMode` 分支，仍保留）。岛内目标行已经表达「目标在跑」，输入框再挂一个就是重复表达。文档若继续写「状态位保留、点击展开」，QA 会拿一条永远不过的断言判产品。
+- **任务卡节点不是圆点**：`IslandTaskCard.vue` 的 `nodeGlyph` 已完成返回 `✓`、其余返回步骤编号，`nodeLabel` 返回 完成/当前/待办；旧文档的 `●`/`○` 与实现和 v8 原型都不一致。
+- **数字过期**：合并 `540495f` 后全量已变为 661/661、`island.spec` 10 passed、六 spec 合并 53 passed，旧文档仍写 646/646 与「ISLAND-E2E 未跑」。
+
+### ③ 回归项
+
+| 回归项 | 关联 | 说明 |
+|---|---|---|
+| 目标操作与取消流时序（AC-CV-059/061/074） | GOAL-E2E-004/006、ISLAND-E2E-004 | 只改承载位置与文案口径，命令语义、`cancelStream` 时序一行未改 |
+| 手风琴与展开态（AC-CV-077） | ISLAND-E2E-002 | 点岛内行展开不变，点岛外 / Esc 收起由另一返工项补 |
+| 任务快照投影（AC-CV-069/072/073） | ISLAND-E2E-003 | 只改节点视觉口径，`todoSnapshot` 全量、跨轮已完成、deleted 过滤不变 |
+| 布局与下推（AC-CV-082） | ISLAND-E2E-008 | 数字与公式不变，仅措辞与验证数字更新 |
+
+### 数字与来源
+
+- 661/661、609、109、502/499/3 skipped、`island.spec` 10 passed（35.2s）、六 spec 合并 53 passed（1.8m）**均来自 QA 复核 2026-12-21 的独立复跑**（合并提交 `540495f` 之后），本设计文档不自行重测；后续如再变以最终为准。
+- 状态位移除依据：`packages/forge-ui/src/components/InstructionInput.vue`（传 `hide-status-chip`）、`GoalTools.vue:99-102`（`showChip`）、`e2e/island.spec.ts` ISLAND-E2E-009（断言 `.goal-chip` 计数为 0）。
+- 节点形态依据：`packages/forge-ui/src/components/IslandTaskCard.vue:63-72`（`nodeGlyph` / `nodeLabel`）。

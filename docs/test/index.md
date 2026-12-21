@@ -68,7 +68,7 @@
 
 **追加（2026-12-19，Goal 气泡顺序修复）**：新增用例 U-CV-041（`loadPiSessionHistory.test.ts` +1：system 消息不得渲染成无名字工具行，用户 Goal 消息必须在工具行之前），挂 AC-CV-011；desktop 由 488 → **489**（483 pass / 3 存量 fail / 3 skipped）。`e2e.md` / PRD 已评估，无需调整（缺陷在 desktop 历史加载层，mock e2e 不经过该层；无 AC 口径变化）。详见 `test/03_conversation/test-cases-change-log.md`。
 
-**追加（2026-12-21，CV-S15 改为顶部灵动岛）**：PRD CV-S15 由「右侧抽屉」重写为「顶部灵动岛」（统一容器 + 等宽行 + 手风琴；条目：需处理请求 → 目标 → 任务；替换右侧抽屉、输入框上方 TodoPanel、AskUserQuestionPanel、GoalDialog 四处旧入口）。测试设计同步重写第 0 步业务关系网（数据关系网 8 实体、验证关系网 16 条 AC，写入类全挂一跳连带，覆盖率 100%）、边界契约新增 BC-CV-012/013；覆盖基线扩到 AC-CV-068~083；新增 unit（U-CV-042 `islandEntries.test.ts` 7 例、U-CV-043 `islandAsk.test.ts` 12 例）、api（A-CV-023 `goal/uiReply` 契约）、e2e（ISLAND-E2E-001~009）；旧 TRACK-E2E-001~007、TODO-E2E、抽屉几何用例的去向已在 `e2e.md`「旧用例去向」表逐条登记。**数字**：forge-ui 全量单测 **646/646**（来源：本次灵动岛生产接入的交付陈述）；ISLAND-E2E-001~009 本轮未跑（e2e 改造由另一开发并行进行，passed/耗时以其交付为准，本索引不预填）。详见 `test/03_conversation/test-cases-change-log.md`。
+**追加（2026-12-21，CV-S15 改为顶部灵动岛）**：PRD CV-S15 由「右侧抽屉」重写为「顶部灵动岛」（统一容器 + 等宽行 + 手风琴；条目：需处理请求 → 目标 → 任务；替换右侧抽屉、输入框上方 TodoPanel、AskUserQuestionPanel、GoalDialog 四处旧入口）。测试设计同步重写第 0 步业务关系网（数据关系网 8 实体、验证关系网 16 条 AC，写入类全挂一跳连带，覆盖率 100%）、边界契约新增 BC-CV-012/013；覆盖基线扩到 AC-CV-068~083；新增 unit（U-CV-042 `islandEntries.test.ts` 7 例、U-CV-043 `islandAsk.test.ts` 12 例）、api（A-CV-023 `goal/uiReply` 契约）、e2e（ISLAND-E2E-001~009）；旧 TRACK-E2E-001~007、TODO-E2E、抽屉几何用例的去向已在 `e2e.md`「旧用例去向」表逐条登记。**数字（合并提交 `540495f` 之后，QA 2026-12-21 独立复跑）**：forge-ui **661/661**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；`island.spec.ts` **10 passed（35.2s）**、六个相关 spec 合并 **53 passed（1.8m）**；后续如再变以最终为准。详见 `test/03_conversation/test-cases-change-log.md`。
 
 ## 指标口径
 
