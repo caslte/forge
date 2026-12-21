@@ -333,7 +333,7 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
             <span class="rmeta">{{ statusElapsed(row.goal) }}</span>
             <!-- 行级执行者：谁在跑这个目标 -->
             <span class="iowner" :title="row.owner.label">
-              <span class="iavatar" :class="{ working: row.owner.working }">{{ avatarLabel(row.owner.label) }}</span>
+              <span class="iavatar" :class="{ working: row.owner.working }" :style="row.owner.color ? { background: row.owner.color } : undefined">{{ avatarLabel(row.owner.label) }}</span>
               <span class="oname">{{ row.owner.label }}</span>
             </span>
           </template>
@@ -346,7 +346,7 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
             <span class="rmeta">{{ taskSummary.completed }}/{{ taskSummary.total }}</span>
             <!-- 行级执行者：谁负责这组任务 -->
             <span class="iowner" :title="row.owner.label">
-              <span class="iavatar" :class="{ working: row.owner.working }">{{ avatarLabel(row.owner.label) }}</span>
+              <span class="iavatar" :class="{ working: row.owner.working }" :style="row.owner.color ? { background: row.owner.color } : undefined">{{ avatarLabel(row.owner.label) }}</span>
               <span class="oname">{{ row.owner.label }}</span>
             </span>
           </template>
