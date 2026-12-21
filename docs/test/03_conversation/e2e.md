@@ -499,13 +499,13 @@
 - **负向**：编辑态残留时新建目标不得发成 `/goal edit`（P1-4 回归锁）。
 - **证据 / 可自动化**：mock-backend，命令文本断言，可自动化。
 
-### GOAL-E2E-003 状态位出现与清除（AC-CV-058，P0）
+### GOAL-E2E-003 目标状态由岛内目标行呈现（AC-CV-058，P0）
 
 - **前置 / 数据**：mock `goal/statusChanged` 事件通道。
-- **操作**：依次发 active 带轮次 `active 3m · automatic 12/25`（0.58.3 前的旧格式，仍兼容）、paused、blocked、waiting、complete 状态串 → 观察状态位 → 发清除。
-- **断言**：状态位出现；所有相位显示状态词（active 显示「进行中」），界面任何位置不出现 `12/25` / `∞` 等轮次计数；active 状态位悬停 title 不含 `automatic` 与轮次；waiting 状态位悬停 title 仍显示等待原因；浮窗标题为「进行中」不带「自动 x/y」；complete 后点清除状态位消失。0.58.3 新格式（`82k tok left`→进行中+剩余、`20k tok over`→预算用尽+超出、`token limit`→预算用尽、`usage limit`→额度用尽）由 `goalStatus.test.ts` 表驱动覆盖。
-- **负向**：无状态/未激活会话不渲染；迟到的旧状态串不覆盖新状态（取最后一条）；多会话并排时 A 的状态不出现在 B。
-- **证据 / 可自动化**：mock-backend，DOM + 事件通道，可自动化。
+- **操作**：依次发 active 带轮次 `active 3m · automatic 12/25`（0.58.3 前的旧格式，仍兼容）、paused、blocked、waiting、complete 状态串 → 观察**岛内目标行** → 发清除。
+- **断言**：岛内出现目标行；各相位显示状态词（active「进行中」、paused「已暂停」、blocked「受阻」、waiting「等待中」），界面任何位置不出现 `12/25` / `∞` 等轮次计数；waiting 的等待原因在**展开目标卡内**展示；complete 后目标行与整岛都不残留（R04）；**输入框侧运行态状态位不渲染**（非目标模式 `.goal-chip` 计数为 0；目标模式下的「目标」标记保留）。0.58.3 新格式（`82k tok left`→进行中+剩余、`20k tok over`→预算用尽+超出、`token limit`→预算用尽、`usage limit`→额度用尽）由 `goalStatus.test.ts` 表驱动覆盖。
+- **负向**：无状态/未激活会话不渲染目标行；迟到的旧状态串不覆盖新状态（取最后一条）；多会话并排时 A 的状态不出现在 B。
+- **证据 / 可自动化**：mock-backend，DOM + 事件通道，可自动化（`goalVisibleSurface.spec.ts` GOAL-E2E-003 已改为岛内目标行口径）。
 
 ### GOAL-E2E-004 岛内目标卡操作区（AC-CV-059，P0）
 
@@ -605,9 +605,17 @@ flowchart TD
 
 - **前置 / 数据**：目标行 + 任务行并存（seed 同 ISLAND-E2E-001 场景一）。
 - **操作**：点目标行 → 点任务行 → 再点任务行 → 点岛外空白 → 按 Esc。
-- **断言**：任一时刻展开区数量 ≤ 1；点目标行后展开的是目标卡，点任务行后切换为任务卡（内容对应）；再点该行收起；点岛外收起；按 Esc 收起；某行消失（如任务全完成）后其展开态自动复位，不残留悬空展开区。
+- **断言**：任一时刻展开区数量 ≤ 1；点目标行后展开的是目标卡，点任务行后切换为任务卡（内容对应）；再点该行收起；**点岛外空白收起**（实现为展开态下在捕获阶段监听 `document` 的 `pointerdown`，点在 `.island` 之外即收起；不 `preventDefault` / 不 `stopPropagation`，故顶栏、输入框与岛内按钮交互不受影响）；按 Esc 收起；某行消失（如任务全完成）后其展开态自动复位，不残留悬空展开区；**收起后行本身仍在**（只收起详情，不移除行）。
 - **负向**：不得同时展开两行；切换后不得残留上一行的内容。
 - **证据 / 可自动化**：mock-backend，计数与文本断言，可自动化。
+
+### ISLAND-E2E-002b 目标卡长文与快照迟到（AC-CV-077/080，P0）
+
+- **前置 / 数据**：单段长目标（**小于旧阈值 240 字、但 360px 宽下必然超过 2 行**——QA P1-2 查出的漏网场景）；另跑 `goal/status` **延迟 900ms** 到达。
+- **操作**：展开目标行 → 观察「展开全文」按钮 → 点开 → 观察全文 → 点收起；再展开目标行 → 等迟到快照到达 → 观察展开态。
+- **断言**：正文被 2 行 clamp 截断时**必须**出现「展开全文」（判定以实际 `scrollHeight > clientHeight` 为准，不再用字数 / 行数阈值）；展开后 `scrollHeight <= clientHeight` 且显示全文；收起后回到 2 行、按钮回到「展开全文」；**迟到快照到达后已展开态不塌陷**（`.idetail` 仍在、`aria-expanded=true`、行仍在并继续走秒）。
+- **负向**：不得因字数阈值判断而漏给「展开全文」入口；不得因快照到达把已展开的卡收起；不得把「最多重试 N 次」当通过条件（重试兜底已删除，必须直接断言）。
+- **证据 / 可自动化**：mock-backend，可自动化（`island.spec.ts` ISLAND-E2E-002b）。
 
 ### ISLAND-E2E-003 任务卡：步骤轨道与单块描述区（AC-CV-069/072/073/081，P0）
 
@@ -675,7 +683,7 @@ flowchart TD
 
 | 旧用例 | 去向 |
 |---|---|
-| TRACK-E2E-001 打开/关闭右侧抽屉 | → ISLAND-E2E-001（容器与行）+ ISLAND-E2E-002（手风琴开合）+ ISLAND-E2E-009（状态位改展开） |
+| TRACK-E2E-001 打开/关闭右侧抽屉 | → ISLAND-E2E-001（容器与行）+ ISLAND-E2E-002（手风琴开合）+ ISLAND-E2E-009（输入框运行态状态位移除） |
 | TRACK-E2E-002 步骤全量展示与跨轮保留 | → ISLAND-E2E-003（任务卡步骤与描述区；步骤轨道并入任务卡） |
 | TRACK-E2E-003 步骤归属 | → ISLAND-E2E-004（目标卡操作序列） |
 | TRACK-E2E-004 重启与历史会话恢复 | → ISLAND-E2E-003（切会话 / 重载 / 迟到守卫） |
@@ -727,7 +735,7 @@ flowchart TD
 | GEOM-E2E-001~007 | CV-S14（065/066，「+」浮窗 005/007） | P1 | mock-backend | 几何：「+」浮窗贴卡片外侧、拖高后间隙不漂移。（原 CV-S15 抽屉几何部分随抽屉移除，岛布局几何改由 ISLAND-E2E-008 覆盖） |
 | GOAL-E2E-001 | 056 | P0 | mock-backend | 「+」两项 + 附件零回归 + 目标模式进入 + 活跃/complete 门控 |
 | GOAL-E2E-002 | 057 | P0 | mock-backend | 空目标不发 + `/goal` 原样发送 + 编辑标记复位 |
-| GOAL-E2E-003 | 058 | P0 | mock-backend | 状态位状态词（不显轮次）/悬停无 automatic/完成清除不残留 + 多会话隔离 |
+| GOAL-E2E-003 | 058 | P0 | mock-backend | 岛内目标行状态词（不显轮次）/waiting 原因在目标卡内/输入框侧 `.goal-chip` 为 0/完成不残留 + 多会话隔离 |
 | GOAL-E2E-004 | 059 | P0 | mock-backend | 岛内目标卡操作区：active/paused/blocked 相位动作 + waiting 恢复入口（原抽屉底部操作区随抽屉移除迁入岛内） |
 | GOAL-E2E-005 | 060 | P1 | mock-backend | 编辑回填全文 + `/goal edit` + 读不到目标提示 |
 | GOAL-E2E-006 | 061 | P0 | mock-backend | pause/resume/clear + cancelStream 时序 + 竞态 |
@@ -735,7 +743,8 @@ flowchart TD
 | GOAL-E2E-008 | 064 | P0 | mock-backend | 三类终局 details 证据卡渲染 + 三个工具行摘要/展开正文英文前缀不出现、中文保留（9 passed 组） |
 | SETTINGS-E2E-001 | 063 | P0 | mock-backend | 设置卡留空/写值/默认/非法/局部保存 + 数字框不崩 |
 | ISLAND-E2E-001 | 068/080/081 | P0 | mock-backend | 单一外框/等宽行/行间分隔线/排序 请求>目标>任务/目标行仅已运行/任务行 x/y/无条目整岛不渲染 |
-| ISLAND-E2E-002 | 077 | P0 | mock-backend | 手风琴：同时只展开一条/切换内容对应/再点收起/点外与 Esc 收起/行消失后展开态复位 |
+| ISLAND-E2E-002 | 077 | P0 | mock-backend | 手风琴：同时只展开一条/切换内容对应/再点收起/点外与 Esc 收起/行消失后展开态复位/点岛外收起后行仍在 |
+| ISLAND-E2E-002b | 077/080 | P0 | mock-backend | 长目标按实际 2 行截断给「展开全文」/展开后显示全文/收起复原/迟到 900ms 快照到达不塌陷 |
 | ISLAND-E2E-003 | 069/072/073/081 | P0 | mock-backend | 任务卡三态/单块描述区点节点切换/默认当前步/跨轮已完成仍显示/deleted 过滤/无任务不渲染任务行/重启与切会话恢复/迟到响应不污染新会话 |
 | ISLAND-E2E-004 | 074/071/080 | P0 | mock-backend | 目标卡 edit/pause/resume/clear 命令与 cancelStream 时序/静默无气泡/新建清除清空任务、编辑恢复保留/卡内无步骤 |
 | ISLAND-E2E-005 | 078/079 | P0 | mock-backend | ask 请求置顶强调色 + 自动展开/单选自动进题/多选勾选后提交/多题只显示当前题/提交后行消失其余保留 |
