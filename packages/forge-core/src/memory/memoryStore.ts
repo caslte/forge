@@ -245,26 +245,28 @@ export class MemoryStore {
         };
       }
       const entries = [...current.entries, entry];
-      const moved = this.overflowToEarlier(resolved, entries);
-      if (moved === null) {
+      // 本次写入的条目受保护：溢流只能移走本次未触碰的旧条目（契约 §3.6.4 / PM 追加）
+      const toMove = this.planOverflow(entries, resolved.cap, new Set([entry]));
+      if (toMove === null) {
         return {
           ok: false,
           code: 1008,
-          message: `记忆超出上限且全部条目均已 pinned，无法移出（上限 ${resolved.cap} 字）`,
+          message: `记忆超出上限且没有可移出的旧条目（其余均已钉扎或为本次写入），上限 ${resolved.cap} 字`,
         };
       }
-      const serialized = serializeMemoryFile(entries);
-      this.writeFileSync(resolved.filePath, serialized);
+      const kept = entries.filter((candidate) => !toMove.includes(candidate));
+      const serialized = serializeMemoryFile(kept);
+      this.commitOverflow(resolved, toMove, serialized);
       return {
         ok: true,
         data: {
           text: serialized,
-          entries,
-          chars: totalChars(entries),
+          entries: kept,
+          chars: totalChars(kept),
           mtimeMs: this.mtimeOf(resolved.filePath),
           filePath: resolved.filePath,
           cap: resolved.cap,
-          moved: moved.count,
+          moved: toMove.length,
         },
       };
     });
@@ -377,26 +379,28 @@ export class MemoryStore {
       };
       const entries = [...current.entries];
       entries[idx] = next;
-      const moved = this.overflowToEarlier(resolved, entries);
-      if (moved === null) {
+      // 本次改写的条目同样受保护，不能被当作溢流对象移走
+      const toMove = this.planOverflow(entries, resolved.cap, new Set([next]));
+      if (toMove === null) {
         return {
           ok: false,
           code: 1008,
-          message: `记忆超出上限且全部条目均已 pinned，无法移出（上限 ${resolved.cap} 字）`,
+          message: `记忆超出上限且没有可移出的旧条目（其余均已钉扎或为本次写入），上限 ${resolved.cap} 字`,
         };
       }
-      const serialized = serializeMemoryFile(entries);
-      this.writeFileSync(resolved.filePath, serialized);
+      const kept = entries.filter((candidate) => !toMove.includes(candidate));
+      const serialized = serializeMemoryFile(kept);
+      this.commitOverflow(resolved, toMove, serialized);
       return {
         ok: true,
         data: {
           text: serialized,
-          entries,
-          chars: totalChars(entries),
+          entries: kept,
+          chars: totalChars(kept),
           mtimeMs: this.mtimeOf(resolved.filePath),
           filePath: resolved.filePath,
           cap: resolved.cap,
-          moved: moved.count,
+          moved: toMove.length,
         },
       };
     });
@@ -543,23 +547,39 @@ export class MemoryStore {
   }
 
   /**
-   * 满额溢流：从最旧的非 pinned 条目开始移到 `earlier.md`，直到不超过上限。
-   * @returns 移出条数；全部 pinned 仍超限返回 null（调用方报 1008）
+   * 满额溢流规划（纯计算，不写文件）：只从**本次未触碰**的非 pinned 条目里按最旧移出。
+   *
+   * 先完整规划再落盘 —— 若移无可移（其余全 pinned，或只剩本次写入/改写的那条）返回 null，
+   * 调用方报 1008，earlier.md 与 MEMORY.md 一个字节都不动。
    */
-  private overflowToEarlier(
-    target: { filePath: string; earlierPath: string; cap: number },
+  private planOverflow(
     entries: MemoryEntry[],
-  ): { count: number } | null {
-    let count = 0;
-    while (totalChars(entries) > target.cap) {
-      const idx = entries.findIndex((entry) => entry.pinned === undefined || entry.pinned === '');
-      if (idx === -1) return null;
-      const removed = entries.splice(idx, 1)[0];
-      if (removed === undefined) return null;
-      this.appendEarlier(target.earlierPath, removed);
-      count += 1;
+    cap: number,
+    touched: ReadonlySet<MemoryEntry>,
+  ): MemoryEntry[] | null {
+    if (totalChars(entries) <= cap) return [];
+    const remaining = [...entries];
+    const toMove: MemoryEntry[] = [];
+    for (const entry of entries) {
+      if (totalChars(remaining) <= cap) break;
+      if (entry.pinned !== undefined && entry.pinned !== '') continue;
+      if (touched.has(entry)) continue;
+      const idx = remaining.indexOf(entry);
+      if (idx === -1) continue;
+      remaining.splice(idx, 1);
+      toMove.push(entry);
     }
-    return { count };
+    return totalChars(remaining) > cap ? null : toMove;
+  }
+
+  /** 规划确认后落盘：先写 earlier.md，再写 MEMORY.md */
+  private commitOverflow(
+    target: { filePath: string; earlierPath: string },
+    toMove: MemoryEntry[],
+    serialized: string,
+  ): void {
+    for (const entry of toMove) this.appendEarlier(target.earlierPath, entry);
+    this.writeFileSync(target.filePath, serialized);
   }
 
   /** 追加到 earlier.md（溢流留档） */

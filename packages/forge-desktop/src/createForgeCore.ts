@@ -514,6 +514,7 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       return typeof archivedAt === 'string' && archivedAt !== '';
     },
     enabled: () => store.getSetting('memory.autoReview') !== false,
+    adminBotIdOf: (groupId: string) => store.getGroup(groupId)?.adminBotId,
   });
   // 悬空模型自愈（回归：改完模型后发消息报「模型未配置或不可用: MiniMax M3.1-Flash-Preview」，
   // 且该会话此后每条消息都报同一个错）。

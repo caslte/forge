@@ -21,8 +21,33 @@ import type {
   ReviewMemoryPort,
 } from '@forge/core';
 
-import { completeAuxModel } from './piAuxModel.ts';
+import { completeAuxModel, type AuxModelRequest } from './piAuxModel.ts';
 import { readReviewLines } from './piReviewTranscript.ts';
+
+/** 作用域 → 复盘条目写入者（契约 §3.6.9：user='user' / bot=botId / group=管理员 botId） */
+export function reviewByOf(
+  scope: MemoryScope,
+  adminBotIdOf: (groupId: string) => string | undefined,
+): string | undefined {
+  if (scope.kind === 'user') return 'user';
+  if (scope.kind === 'bot') return scope.botId;
+  return adminBotIdOf(scope.groupId);
+}
+
+/** 组装辅助调用参数：把 core 的 AbortSignal 透传下去（15s 超时能真正 abort 底层请求） */
+export function auxRequestOf(
+  request: { system: string; user: string; signal?: AbortSignal },
+  model: string,
+  modelsPath: string,
+): AuxModelRequest {
+  return {
+    model,
+    system: request.system,
+    user: request.user,
+    modelsPath,
+    ...(request.signal !== undefined ? { signal: request.signal } : {}),
+  };
+}
 
 /** 复盘装配依赖 */
 export interface PiMemoryReviewDeps {
@@ -42,6 +67,8 @@ export interface PiMemoryReviewDeps {
   isArchived(sessionId: string): boolean;
   /** 开关 `memory.autoReview`（默认开） */
   enabled(): boolean;
+  /** 群作用域的写入者：管理员 botId（契约 §3.6.9 by: <botId|user>） */
+  adminBotIdOf(groupId: string): string | undefined;
 }
 
 /**
@@ -65,12 +92,7 @@ export function createPiMemoryReview(deps: PiMemoryReviewDeps): MemoryReview {
       if (model === undefined || model === '') {
         throw new Error('会话没有可用模型，无法复盘');
       }
-      return completeAuxModel({
-        model,
-        system: request.system,
-        user: request.user,
-        modelsPath: deps.modelsPath,
-      });
+      return completeAuxModel(auxRequestOf(request, model, deps.modelsPath));
     },
   };
   // MemoryReview 的构造函数在 core 里；这里只做端口装配（便于单测用替身）
@@ -85,7 +107,7 @@ export function createPiMemoryReview(deps: PiMemoryReviewDeps): MemoryReview {
       return `群 ${scope.groupId}`;
     },
     isArchived: (sessionId) => deps.isArchived(sessionId),
-    byOf: (scope) => (scope.kind === 'bot' ? scope.botId : undefined),
+    byOf: (scope) => reviewByOf(scope, deps.adminBotIdOf),
     transcript,
     memory: deps.memory,
     complete,

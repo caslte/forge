@@ -280,3 +280,25 @@ test('U-MT-018 落盘格式可被解析回来（工具写的内容与 memoryForm
   assert.equal(entries[0]!.text, '用户要求回复用中文', '正文口径不含行首 "- "');
   assert.equal(entries[0]!.source, 'user');
 });
+
+test('U-MT-019 remember：溢流移无可移时把 1008 作为失败回执告知模型（不静默丢）', async () => {
+  const { store } = newStore();
+  const bot: MemoryScope = { kind: 'bot', botId: 'bot-full' };
+  // 21 条 pinned 各 300 字 → 7685 字；再写 300 字会 1008 且两文件不变
+  for (let i = 0; i < 21; i += 1) {
+    const r = await store.append(bot, {
+      text: `${String(i).padStart(2, '0')}${'字'.repeat(298)}`,
+      source: 'user',
+      pinned: 'user',
+    });
+    assert.ok(r.ok);
+  }
+  const resolved = store.resolve(bot);
+  assert.ok(resolved.ok);
+  const before = fs.readFileSync(resolved.data.filePath, 'utf8');
+  const result = await runRemember(makeDeps(store, bot), 's-full', { text: '新'.repeat(300) });
+  assert.equal(result.details.ok, undefined, '失败不该报 ok');
+  assert.match(String(result.details.error ?? ''), /超出上限|移出/, '1008 原因要回给模型');
+  assert.match(result.content[0]?.text ?? '', /记不下来/, '明确告知写失败');
+  assert.equal(fs.readFileSync(resolved.data.filePath, 'utf8'), before, '失败时不回退也不改动已有内容');
+});

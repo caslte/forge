@@ -401,3 +401,121 @@ test('U-MEM-113 写入只落作用域文件，不碰其它作用域', async () =
     cleanup(root);
   }
 });
+
+// ===== 返工回归（QA 复测 P2a 副作用 / PM 追加口径）=====
+
+/** 21 条 pinned 各 300 字（单条上限）→ 总 7725 ≤ 8000，留约 275 字空档 */
+async function fillPinned(store: MemoryStore, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    const text = `${String(i).padStart(2, '0')}${'字'.repeat(298)}`; // 300 字
+    const r = await store.append(BOT, { text, source: 'user', pinned: 'user' });
+    assert.ok(r.ok, `第 ${i} 条 pinned 应写入成功`);
+  }
+}
+
+test('U-MEM-118 全 pinned 满额追加 → 1008 且 MEMORY.md/earlier.md 字节不变', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    await fillPinned(store, 21);
+    const resolved = store.resolve(BOT);
+    assert.ok(resolved.ok);
+    const memoryPath = resolved.data.filePath;
+    const earlierPath = resolved.data.earlierPath;
+    const beforeMemory = fs.readFileSync(memoryPath, 'utf8');
+    const beforeEarlier = fs.existsSync(earlierPath) ? fs.readFileSync(earlierPath, 'utf8') : null;
+
+    // 新条目 300 字（单条上限）：加进来 8037 字超上限，但其余全 pinned → 移无可移
+    const added = await store.append(BOT, { text: '新'.repeat(300), source: 'user' });
+    assert.equal(added.ok, false);
+    assert.equal(!added.ok && added.code, 1008);
+    assert.equal(fs.readFileSync(memoryPath, 'utf8'), beforeMemory, 'MEMORY.md 字节不变');
+    assert.equal(
+      fs.existsSync(earlierPath) ? fs.readFileSync(earlierPath, 'utf8') : null,
+      beforeEarlier,
+      'earlier.md 字节不变',
+    );
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-119 仅一条旧非 pinned 可移但需移两条 → 1008（不移本次条目）', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    await fillPinned(store, 21);
+    await store.append(BOT, { text: '旧', source: 'user' }); // 唯一可移的旧非 pinned（约 51 字）
+    const added = await store.append(BOT, { text: '新'.repeat(300), source: 'user' });
+    assert.equal(added.ok, false, '移掉唯一旧条目仍不够，不能移走本次写入的条目');
+    assert.equal(!added.ok && added.code, 1008);
+    const read = await store.read(BOT);
+    assert.ok(read.ok);
+    assert.equal(read.data.entries.some((e) => e.text === '新'.repeat(300)), false, '本次条目没落盘');
+    assert.equal(read.data.entries.some((e) => e.text === '旧'), true, '旧条目不该被移走');
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-120 正常溢流只移最旧非 pinned，本次写入的条目留下', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    // 先填到接近 bot 上限，再写入一条 300 字标记条目，必然触发溢流
+    for (let i = 0; ; i += 1) {
+      const before = await store.read(BOT);
+      assert.ok(before.ok);
+      if (before.data.chars > 7_600) break;
+      assert.ok(i < 100, '构造夹具失败');
+      const r = await store.append(BOT, {
+        text: `${textOf(280)}#${String(i).padStart(2, '0')}`,
+        source: 'user',
+      });
+      assert.ok(r.ok);
+    }
+    const freshText = `本次新写入的条目${'字'.repeat(292)}`; // 300 字
+    const fresh = await store.append(BOT, { text: freshText, source: 'user' });
+    assert.ok(fresh.ok);
+    assert.equal(fresh.ok && fresh.data.moved > 0, true, '应发生溢流');
+    const read = await store.read(BOT);
+    assert.ok(read.ok);
+    assert.ok(read.data.entries.some((e) => e.text === freshText), '本次条目必须留在 MEMORY.md');
+    const resolved = store.resolve(BOT);
+    assert.ok(resolved.ok);
+    const earlierText = fs.readFileSync(resolved.data.earlierPath, 'utf8');
+    assert.ok(earlierText.includes('#00'), '最早那条应被移进 earlier.md');
+    assert.ok(!earlierText.includes('本次新写入的条目'), '本次条目不该进 earlier.md');
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-121 append 恰好满额不溢流，多一字才溢流', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    for (let i = 0; i < 23; i += 1) {
+      const r = await store.append(BOT, { text: textOf(280), source: 'user' });
+      assert.ok(r.ok);
+    }
+    const filler = await store.append(BOT, { text: textOf(200), source: 'user' });
+    assert.ok(filler.ok);
+    const before = await store.read(BOT);
+    assert.ok(before.ok);
+    // 新条目多占 text.length + 50(元数据) + 2(分隔符)
+    const exactLen = before.data.cap - before.data.chars - 52;
+    assert.ok(exactLen >= 1 && exactLen <= 300, `边界长度应在合法区间，实际 ${exactLen}`);
+    const exact = await store.append(BOT, { text: textOf(exactLen), source: 'user' });
+    assert.ok(exact.ok);
+    assert.equal(exact.ok && exact.data.moved, 0, '恰好满额不该溢流');
+    const after = await store.read(BOT);
+    assert.ok(after.ok);
+    assert.equal(after.data.chars, after.data.cap, '总字数应恰好等于上限');
+    const over = await store.append(BOT, { text: '超', source: 'user' });
+    assert.ok(over.ok);
+    assert.ok(over.ok && over.data.moved >= 1, '多一字应触发溢流');
+  } finally {
+    cleanup(root);
+  }
+});

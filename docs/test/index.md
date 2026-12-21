@@ -91,13 +91,13 @@
 
 **追加（2026-12-21，CV-S15 改为顶部灵动岛）**：PRD CV-S15 由「右侧抽屉」重写为「顶部灵动岛」（统一容器 + 等宽行 + 手风琴；条目：需处理请求 → 目标 → 任务；替换右侧抽屉、输入框上方 TodoPanel、AskUserQuestionPanel、GoalDialog 四处旧入口）。测试设计同步重写第 0 步业务关系网（数据关系网 9 实体、验证关系网 17 条 AC，写入类全挂一跳连带，覆盖率 100%）、边界契约新增 BC-CV-012/013；覆盖基线扩到 **AC-CV-068~084**；新增 unit（U-CV-042 `islandEntries.test.ts` 行构建与可见性、U-CV-043 `islandAsk.test.ts` 12 例、**U-CV-044 行摘要执行者归属 4 例**）、api（A-CV-023 `goal/uiReply` 契约）、e2e（ISLAND-E2E-001~**010**）；旧 TRACK-E2E-001~007、TODO-E2E、抽屉几何用例的去向已在 `e2e.md`「旧用例去向」表逐条登记。**数字（2026-12-21 定稿后实测）**：forge-ui **665/665**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；`island.spec.ts` **13 passed（46.3s）**、五个相关 spec 合并 **49 passed（1.8m）**、`islandEntries.test.ts` **14/14**；ISLAND-E2E 已登记 002b / 004b / **010**，008 几何断言已收紧（居中/宽度/不压按钮/内部滚动）；**执行者归属已按最终实现登记**（AC-CV-084 + ISLAND-E2E-010 + U-CV-044：只在行摘要标、请求行不标、展开卡不展示人、不做岛顶头像条）；后续如再变以最终为准。详见 `test/03_conversation/test-cases-change-log.md`。
 
-## 本次测试用例变更说明（P2c 记忆写工具 + 自动复盘，2026-12-21）
+## 本次测试用例变更说明（P2c 记忆写工具 + 自动复盘 + 返工，2026-12-21）
 
-> 对应 FORGE-008 / P2c（契约 §3.6.2、§3.6.4、§3.6.9、§8.7），矩阵见 `test/12_memory/coverage-matrix.md` 的「P2c 增补」段。
+> 对应 FORGE-008 / P2c（契约 §3.6.2、§3.6.4、§3.6.9、§8.7），矩阵见 `test/12_memory/coverage-matrix.md` 主覆盖基线（段二）。
 
-- **①改了哪些用例**：`12_memory/coverage-matrix.md` 新增「P2c 增补」覆盖基线 **52 行**（工具 U-MT-001~018 / 复盘 U-MR-001~021 / 游标 U-RC-001~008 / 转录 U-RT-001~005）+ P2c 覆盖汇总；「未覆盖项与原因」把原「自动复盘待 P2b」「三工具待 P2」两条改写为已覆盖，并新增「真实模型联调无自动化（由准真实探针覆盖）」一条。新增测试文件 4 个：`forge-core/test/memory/memoryReview.test.ts`（21）、`forge-core/test/memory/reviewCursors.test.ts`（8）、`forge-extensions/test/memoryBridge/tools.test.ts`（18）、`forge-desktop/test/pi/piReviewTranscript.test.ts`（5）。
-- **②为什么改**：P2c 是新增能力（记忆写工具 + 空闲自动复盘），P1a 矩阵里这两项当时明确列为「P2/P2b 未实现，无用例」；本轮实现后必须把口径落成可核验的设计，否则 QA 无据可依。同时把契约 §3.6.9 的两条 PM 验收用例（长转录首次复盘 ≤16000 字/≤4 轮、关闭期间积压重开补读）写成自动化断言（U-MR-010/012、U-MR-005）。
-- **③哪些是回归项**：`memoryFormat` / `memoryStore` / `memoryService` / `memoryMethods` 既有 42 条（P1a）、`memoryBridge` 注入 22 条（U-MB-001~022，P1b）、`piGoalSettings` / `goalPromptFilter` / `readLatestGoalState`、`createForgeCore` 装配相关；均共享同一份 store / 转录 / 作用域解析，优先级不低于 P1。**回归实跑（2026-12-21，本分支）**：forge-core **700/700**、forge-extensions **149/149**、forge-desktop **523 tests / 520 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
+- **①改了哪些用例**：`12_memory/coverage-matrix.md` 把原「P2c 增补」52 行**并入主覆盖基线**（段二），补「必测 / 关联验证 ID / 边界契约 ID」三列，状态行改为「P2c 已实现并返工」，第 0 步数据关系网补写工具三路径 / 复盘写回 / 游标 / 模型调用 / 转录（含一跳连带），验证关系网补 7 条写入类 AC，风险表补「后台复盘」与资源生命周期（15s 超时 + 单飞释放），新增 BC-01~07 边界契约表。新增测试文件 4 个 + `piMemoryReview.test.ts` 1 个（原 52 条：U-MT-001~018 / U-MR-001~021 / U-RC-001~008 / U-RT-001~005）。**返工新增 13 条**：U-MR-022~027（>4000 条回夹 / seq 不连续 / 15s 超时 / 省略号计入上限 / 现有记忆围栏 / 复盘 1008）、U-MEM-118~121（全 pinned 1008 两文件不变 / 移无可移 / 只移旧条目 / 满额边界）、U-MT-019（remember 1008 回执）、U-RV-001/002（by 全作用域 / 超时信号透传）。
+- **②为什么改**：P2c 是新增能力，P1a 矩阵当时明确列为「P2/P2b 未实现，无用例」，实现后必须落成可核验设计；QA 独立复测又指出三条 P1（游标按 `lines.length` 回夹导致重复读、缺 15s 超时、测试设计门禁未过），PM 追加 memoryStore 溢流规则（只移本次未触碰旧条目、移无可移 1008 且两文件字节不变）与三条 P2（记忆列表进围栏、by 全作用域、省略号计入上限）。本轮按 `gen-doc-test-cases` 并入基线并补齐深度门禁，全部写成自动化断言。
+- **③哪些是回归项**：`memoryFormat` / `memoryStore` / `memoryService` / `memoryMethods` 既有 42 条（P1a）、`memoryBridge` 注入 22 条（U-MB-001~022，P1b）、`piGoalSettings` / `goalPromptFilter` / `readLatestGoalState`、`createForgeCore` 装配；均共享同一份 store / 转录 / 作用域解析，优先级不低于 P1。**回归实跑（2026-12-21，本分支，返工后）**：forge-core **710/710**、forge-extensions **150/150**、forge-desktop **525 tests / 522 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
 
 
 
