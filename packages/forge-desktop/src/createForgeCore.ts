@@ -928,6 +928,10 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       // 所以必须在调用**之前**置 streaming（之后置会把已结束的轮次永远按在 streaming）。
       // 失败则回滚到原状态。
       const prev = conversationService.getStatus(sessionId);
+      // 回滚要连错误信息一起恢复：setStatus(streaming) 会清掉 lastError/lastErrorInfo，
+      // 只回状态会让 error 变成空横幅（QA P3）。
+      const prevError = conversationService.getLastError(sessionId);
+      const prevErrorInfo = conversationService.getLastErrorInfo(sessionId);
       conversationService.setStatus(sessionId, 'streaming');
       const injected = await conversationAdapter.sendCustomMessage(
         sessionId,
@@ -936,7 +940,13 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       );
       if (!injected) {
         // 失败回滚到调用前的原状态（error/canceled 也不能被写成 done）
-        conversationService.setStatus(sessionId, prev);
+        conversationService.setStatus(
+          sessionId,
+          prev,
+          prev === 'error'
+            ? { lastError: prevError ?? undefined, lastErrorInfo: prevErrorInfo ?? undefined }
+            : undefined,
+        );
       }
       return injected;
     },

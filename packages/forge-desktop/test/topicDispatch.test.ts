@@ -143,9 +143,6 @@ function makeHarness(): Harness {
     setCustomGate: (gate: Promise<void>) => {
       customGate.value = gate;
     },
-    setCustomGate: (gate: Promise<void>) => {
-      customGate.value = gate;
-    },
   } as Harness;
 }
 

@@ -232,7 +232,8 @@
 | U-P4-INJ-007~010 | 真实记忆哨兵（私有记忆不入群话题）、顺序、每轮现算、只取最终一条 | 注入 | unit |
 | U-P4-RPC-001/002 | 1010 信封 `data.conflicts`（含 requestedBy）；getMessages 1001/1002、归档可回看 | RPC | unit |
 | P4-INT-007~009 | 回灌空闲时 await 返回即完成、triggerTurn:false 不登记、已在 streaming 走 steer 不补发 | 回灌时序 | 集成（adapter） |
-| P4-CORE-001~004 | 穿过 `createForgeCore`：事件四路径；onMessage 去重；两批串行；session 归档停成员/stopped/认领/runtime | 装配 | 集成（真装配） |
+| P4-INT-010 | 回灌轮终态 error：不补发 mainTurnEnd、error 状态保留 | 回灌时序 | 集成（adapter） |
+| P4-CORE-001~005 | 穿过 `createForgeCore`：事件四路径；onMessage 去重；两批串行；session 归档停成员/stopped/认领/runtime；归档批次 summarized 不再注入 | 装配 | 集成（真装配） |
 | U-MB 扩展 | `extraSystemBlocks`：真实记忆哨兵、已有记忆头仍拼、每轮现算 | 注入 | unit（extensions） |
 
 反向验证：MEN / CLAIM / DSP / RESTART / GATE 各 1 组实跑「红→绿」；LOG / INJ / BATCH / MSG / P4-INT-007 / DSP-012 在开发与 QA 复测中先红后修。

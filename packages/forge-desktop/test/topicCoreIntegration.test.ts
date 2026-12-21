@@ -79,10 +79,14 @@ class FakeSession implements MinimalPiSession {
     this.promptCalls.push(text);
     // 真实 pi 在提交轮次时回调 preflightResult（释放发送串行门）
     options?.preflightResult?.();
-    // 流式中再次 prompt = followUp 入队：真实 pi 会落一条 user 消息但不产出 assistant 回答
+    // 流式中再次 prompt = followUp 入队：真实 pi 先 queue_update（入队），
+    // 派发时再 queue_update（离队）+ message_start(user)。适配器只在
+    // pendingDelivery 非空（由离队填充）时把 message_start 转成 onMessage。
     if (this.isStreaming) {
       for (const listener of this.listeners) {
-        listener({ type: 'message_end', message: { role: 'user', content: text } });
+        listener({ type: 'queue_update', followUp: [text] });
+        listener({ type: 'queue_update', followUp: [] });
+        listener({ type: 'message_start', message: { role: 'user', content: text } });
       }
       return;
     }
@@ -341,11 +345,33 @@ test('P4-CORE-004 session/archiveSession（群话题）：停成员 → stopped 
     (t) => t.topicId === h.topicId,
   )!;
   assert.deepEqual(archivedTopic.claims, [], '认领已释放');
-  // 批次已 summarized：归档后即使再来在途终态事件，也不再注入
-  const injectedAfterArchive = h.session.custom.length;
-  h.bus.emit('subagents:completed', { id: 'ag-late', type: `bot-${h.memberBotId}`, result: '迟到结果' });
-  await settle();
-  assert.equal(h.session.custom.length, injectedAfterArchive, '归档后不再注入');
   const remaining = fs.existsSync(runtimeDir) ? fs.readdirSync(runtimeDir).filter((f) => f.endsWith('.runtime.json')) : [];
   assert.deepEqual(remaining, [], '归档后 runtime.json 删除');
+});
+
+test('P4-CORE-005 归档时批次标 summarized：管理员轮结束后不得再注入', async () => {
+  const h = await makeHarness();
+  let release!: () => void;
+  // 卡住管理员轮：tryFlushBatch 因 streaming 不冲，批次停「已完成未汇总」
+  h.session.promptGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const turn = invoke(h.methodTable, 'conversation/sendMessage', { sessionId: h.topicSessionId, content: '@' + h.memberName + ' 干活'});
+  await settle();
+  assert.ok(h.bus.spawnedIds.length >= 1, '成员已 spawn');
+  const agentId = h.bus.spawnedIds[0]!;
+  h.bus.emit('subagents:started', { id: agentId, type: 'bot-' + h.memberBotId });
+  h.bus.emit('subagents:completed', { id: agentId, type: 'bot-' + h.memberBotId, result: '成员结果\n未决项：无' });
+  await settle();
+  assert.equal(h.session.custom.length, 0, '管理员轮进行中，汇总被 streaming 挡住');
+
+  // 走 topic/archiveTopic：不释放会话 lease，管理员轮结束后 flushPending 仍可达（真风险路径）
+  const archived = await invoke(h.methodTable, 'topic/archiveTopic', { topicId: h.topicId, conclusion: '结论' });
+  assert.equal(archived.code, 0, archived.message);
+  await settle();
+  // 释放轮次：done → onAdminStatus → flushPending；批次若未在归档时标 summarized，这里会注入
+  release();
+  await turn;
+  await settle(10);
+  assert.equal(h.session.custom.length, 0, '归档后管理员轮结束也不得再注入');
 });
