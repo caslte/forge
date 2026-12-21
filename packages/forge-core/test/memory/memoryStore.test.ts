@@ -247,6 +247,81 @@ test('U-MEM-112 per-scope 串行队列：20 个并发 append 不丢条', async (
   }
 });
 
+test('U-MEM-114 append 正文含换行被拒（1001，P1-2）', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const result = await store.append(USER, { text: '第一行\n第二行', source: 'user' });
+    assert.equal(result.ok, false);
+    assert.equal(!result.ok && result.code, 1001);
+    assert.match(!result.ok ? result.message : '', /换行/);
+    const read = await store.read(USER);
+    assert.ok(read.ok);
+    assert.equal(read.data.entries.length, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+/** 本机真实旧记忆文件（只读使用；测试只操作它的临时副本） */
+const REAL_LEGACY_MEMORY = 'C:/Users/chenmo/AppData/Roaming/Electron/agent/memory/MEMORY.md';
+
+test('U-MEM-115 真实旧记忆副本：append→read→remove→read 不污染旧条目（P0-1）', async (t) => {
+  if (!fs.existsSync(REAL_LEGACY_MEMORY)) {
+    t.skip('本机无真实旧记忆文件');
+    return;
+  }
+  const root = makeRoot();
+  try {
+    const realBefore = fs.readFileSync(REAL_LEGACY_MEMORY);
+    const target = path.join(root, 'agent', 'memory', 'MEMORY.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(REAL_LEGACY_MEMORY, target);
+    const before = parseMemoryFile(fs.readFileSync(target, 'utf8'));
+    assert.ok(before.length > 0);
+
+    const store = new MemoryStore(root);
+    const appended = await store.append(USER, { text: '回归探针：追加一条新记忆', source: 'user' });
+    assert.ok(appended.ok, 'append 应成功');
+    assert.equal(appended.data.entries.length, before.length + 1);
+
+    const afterAppend = await store.read(USER);
+    assert.ok(afterAppend.ok);
+    assert.equal(afterAppend.data.entries.length, before.length + 1, '重读条数必须 +1');
+    assert.deepEqual(
+      afterAppend.data.entries.slice(0, before.length).map((entry) => entry.text),
+      before.map((entry) => entry.text),
+      '旧条目正文必须逐字不变',
+    );
+    assert.deepEqual(
+      afterAppend.data.entries.slice(0, before.length).map((entry) => entry.comment),
+      before.map((entry) => entry.comment),
+      '旧条目注释行不得丢失',
+    );
+    const newId = afterAppend.data.entries[afterAppend.data.entries.length - 1]?.id;
+    assert.ok(newId);
+
+    const removed = await store.remove(USER, { id: newId });
+    assert.ok(removed.ok);
+    const afterRemove = await store.read(USER);
+    assert.ok(afterRemove.ok);
+    assert.equal(afterRemove.data.entries.length, before.length, '删除新条目后应回到原条数');
+    assert.deepEqual(
+      afterRemove.data.entries.map((entry) => entry.text),
+      before.map((entry) => entry.text),
+      '删除新条目不得连带删除旧内容',
+    );
+    assert.deepEqual(
+      afterRemove.data.entries.map((entry) => entry.comment),
+      before.map((entry) => entry.comment),
+    );
+    // 真实文件全程只读
+    assert.deepEqual(fs.readFileSync(REAL_LEGACY_MEMORY), realBefore);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test('U-MEM-113 写入只落作用域文件，不碰其它作用域', async () => {
   const root = makeRoot();
   try {

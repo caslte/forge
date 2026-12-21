@@ -201,6 +201,14 @@ export class MemoryStore {
     if (text === '') {
       return { ok: false, code: 1001, message: '参数错误：text 必须为非空字符串' };
     }
+    // 新格式条目一行一条：正文带换行落盘后会被解析成多条碎片（P1-2），直接拒绝
+    if (text.includes('\n') || text.includes('\r')) {
+      return {
+        ok: false,
+        code: 1001,
+        message: '参数错误：单条记忆不支持换行，请拆成多条追加',
+      };
+    }
     return this.runExclusive(resolved.filePath, async () => {
       const conflict = this.checkMtime(resolved.filePath, input.expectedMtimeMs);
       if (conflict !== null) return conflict;

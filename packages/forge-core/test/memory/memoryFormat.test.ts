@@ -55,6 +55,58 @@ test('U-MEM-011 旧格式段内空行与多个 #tag 属于同一条目（不按�
   assert.equal(again[0]?.comment, '<!-- 2026-10-01 09:00:00 [forge-x] -->');
 });
 
+test('U-MEM-012 混合格式：旧段后接新条目不得被吞进旧段（P0-1 回归）', () => {
+  const raw = [
+    '<!-- 2026-10-01 09:00:00 [forge-x] -->',
+    '#preference 甲',
+    '- 甲明细',
+    '',
+    '<!-- 2026-10-02 09:00:00 [forge-y] -->',
+    '#decision 乙',
+    '- 乙明细',
+    '',
+    '- 新条目 [id: aaaaaaaa; source: user; added: 2026-12-21]',
+    '',
+  ].join('\n');
+  const entries = parseMemoryFile(raw);
+  assert.equal(entries.length, 3, '旧段 2 条 + 新条目 1 条，新条目不得并入旧段');
+  assert.equal(entries[2]?.id, 'aaaaaaaa');
+  assert.equal(entries[2]?.source, 'user');
+  assert.equal(entries[2]?.legacy, false);
+  assert.equal(entries[1]?.text, '#decision 乙\n- 乙明细');
+  // 往返稳定：条数、id、正文、注释都不变
+  const again = parseMemoryFile(serializeMemoryFile(entries));
+  assert.equal(again.length, 3);
+  assert.deepEqual(
+    again.map((entry) => [entry.id, entry.text, entry.comment]),
+    entries.map((entry) => [entry.id, entry.text, entry.comment]),
+  );
+});
+
+test('U-MEM-013 混合格式：旧段末尾空行后紧跟新条目（无注释头）也能分开', () => {
+  const raw = [
+    '<!-- 2026-10-01 09:00:00 [forge-x] -->',
+    '#preference 甲',
+    '- 甲明细 [id: 11111111; source: legacy]',
+    '',
+    '- 追加条目 [id: 22222222; source: user]',
+    '',
+  ].join('\n');
+  const entries = parseMemoryFile(raw);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0]?.id, '11111111');
+  assert.equal(entries[0]?.text, '#preference 甲\n- 甲明细');
+  assert.equal(entries[1]?.id, '22222222');
+  assert.equal(entries[1]?.text, '- 追加条目');
+});
+
+test('U-MEM-014 新条目含换行被拒绝（P1-2：一行一条）', () => {
+  assert.throws(
+    () => createEntry({ text: '第一行\n第二行', source: 'user' }),
+    /不支持换行/,
+  );
+});
+
 test('U-MEM-001 旧格式：注释分段 + #tag + 明细行解析为条目', () => {
   const entries = parseMemoryFile(LEGACY_SAMPLE);
   assert.equal(entries.length, 2);

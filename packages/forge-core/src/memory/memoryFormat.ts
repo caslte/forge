@@ -101,7 +101,7 @@ export function deriveEntryId(text: string): string {
  * 构造新条目（补 id / added / source），并校验正文非空。
  * @param input 正文与元数据；`added` 缺省取今天（本地日期 YYYY-MM-DD）
  * @returns 新条目（legacy=false）
- * @throws Error 正文为空
+ * @throws Error 正文为空，或正文含换行（新格式一行一条，落盘后再解析会被拆碎）
  */
 export function createEntry(input: {
   text: string;
@@ -116,9 +116,12 @@ export function createEntry(input: {
   if (text === '') {
     throw new Error('记忆条目正文不能为空');
   }
+  if (text.includes('\n') || text.includes('\r')) {
+    throw new Error('记忆条目不支持换行：一行一条（多行请拆成多条）');
+  }
   return {
-    id: deriveEntryId(text),
-    text,
+    id: deriveEntryId(canonicalText(text)),
+    text: canonicalText(text),
     source: input.source,
     by: input.by,
     added: input.added ?? today(),
@@ -127,6 +130,11 @@ export function createEntry(input: {
     topic: input.topic,
     legacy: false,
   };
+}
+
+/** 新格式条目正文规范形态：以 `- ` 开头（契约 `- 正文 [id: …]`） */
+function canonicalText(text: string): string {
+  return text.startsWith('- ') ? text : `- ${text}`;
 }
 
 /** 今天（本地日期，YYYY-MM-DD） */
@@ -151,7 +159,7 @@ export function serializeEntry(entry: MemoryEntry): string {
     lines[lines.length - 1] = `${lines[lines.length - 1]} ${meta}`;
     return [entry.comment, ...lines].join('\n');
   }
-  return `${entry.text} ${meta}`;
+  return `${canonicalText(entry.text)} ${meta}`;
 }
 
 /**
@@ -177,6 +185,7 @@ export function totalChars(entries: MemoryEntry[]): number {
 export function parseMemoryFile(raw: string): MemoryEntry[] {
   const entries: MemoryEntry[] = [];
   if (raw.trim() === '') return entries;
+  const lines = raw.split(/\r?\n/);
   let current: { comment?: string; lines: string[] } | null = null;
   const flush = (): void => {
     if (current === null) return;
@@ -186,7 +195,8 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
     }
     current = null;
   };
-  for (const line of raw.split(/\r?\n/)) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
     const trimmed = line.trim();
     const comment = SECTION_COMMENT_RE.exec(trimmed);
     if (comment !== null) {
@@ -194,9 +204,21 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
       current = { comment: trimmed, lines: [] };
       continue;
     }
-    // 旧格式段内：空行、`#tag`、`- ` 明细全部属于同一条目（注释才是分隔符）。
-    // 段内空行原样保留，序列化时 trimBlankLines 只裁首尾。
     if (current !== null && current.comment !== undefined) {
+      // 旧格式段：注释才是条目起点。段内空行默认保留（真实旧文件里空行后常跟
+      // 另一个 `#tag` 小节），但「空行 + 下一行不是 #tag」= 段已结束：
+      // 其后若为无注释头的新格式条目（`- 正文 [id: …]`），必须另起一条，
+      // 否则会被吞进上一条旧记忆（P0-1）。
+      if (trimmed === '') {
+        const next = nextNonBlankLine(lines, i + 1);
+        // 只有「下一行确实是一条新格式条目」才断段；普通续行（正文/缩进说明）仍归本段。
+        if (next !== null && isStandaloneEntryLine(next)) {
+          flush();
+        } else {
+          current.lines.push(line);
+        }
+        continue;
+      }
       current.lines.push(line);
       continue;
     }
@@ -214,6 +236,23 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
   }
   flush();
   return entries;
+}
+
+/** 向后找第一条非空行（trim 后）；没有返回 null */
+function nextNonBlankLine(lines: string[], from: number): string | null {
+  for (let i = from; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? '').trim();
+    if (trimmed !== '') return trimmed;
+  }
+  return null;
+}
+
+/**
+ * 该行是否是一条独立的新格式条目（`- 正文 [id: …]`）。
+ * 旧格式正文里没有行尾 `[id:]` 元数据，故用它区分「旧段续行」与「新条目」。
+ */
+function isStandaloneEntryLine(trimmed: string): boolean {
+  return /^-\s.*\[id:\s*[0-9a-zA-Z_-]+[^\]]*\]\s*$/.test(trimmed);
 }
 
 /**
