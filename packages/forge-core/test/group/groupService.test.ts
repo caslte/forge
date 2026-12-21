@@ -133,7 +133,7 @@ test('U-GRP-003 create：管理员不存在 1002 / 非 pi 1001 / workDir 无效 
   }
 });
 
-test('U-GRP-004 create：成员超 12 → 1005；成员不存在 → 1001', () => {
+test('U-GRP-004 create：成员超 12 → 1011；成员不存在 → 1001', () => {
   const env = makeEnv();
   try {
     const admin = env.bots.create({ name: '管理员' });
@@ -151,7 +151,7 @@ test('U-GRP-004 create：成员超 12 → 1005；成员不存在 → 1001', () =
       workDir: env.workDir,
       members: ids,
     });
-    assert.equal(!tooMany.ok && tooMany.code, 1005);
+    assert.equal(!tooMany.ok && tooMany.code, 1011);
     const badMember = env.groups.create({
       name: '小群',
       adminBotId: admin.data.bot.botId,
@@ -220,6 +220,46 @@ test('U-GRP-009 update：换管理员时新管理员自动进入成员', () => {
       switched.data.members.some((bot) => bot.botId === other.data.bot.botId),
       '新管理员必须自动成为成员',
     );
+  } finally {
+    cleanup(env.root);
+  }
+});
+
+test('U-GRP-010 update：满 12 人换管理员（新管理员不在群）→ 1011 且成员不变', () => {
+  const env = makeEnv();
+  try {
+    const admin = env.bots.create({ name: '管理员' });
+    assert.ok(admin.ok);
+    // 管理员 + 11 成员 = 12 人（满员）
+    const ids: string[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      const bot = env.bots.create({ name: `成员${i}` });
+      assert.ok(bot.ok);
+      ids.push(bot.data.bot.botId);
+    }
+    const group = env.groups.create({
+      name: '满员群',
+      adminBotId: admin.data.bot.botId,
+      workDir: env.workDir,
+      members: ids,
+    });
+    assert.ok(group.ok);
+    assert.equal(group.data.members.length, 12);
+    const groupId = group.data.group.groupId;
+
+    // 新管理员不在群里，自动入群会变成 13 人 → 拒绝且成员不变
+    const outsider = env.bots.create({ name: '接手人' });
+    assert.ok(outsider.ok);
+    const switched = env.groups.update({
+      groupId,
+      adminBotId: outsider.data.bot.botId,
+    });
+    assert.equal(!switched.ok && switched.code, 1011);
+    const detail = env.groups.get(groupId);
+    assert.ok(detail.ok);
+    assert.equal(detail.data.members.length, 12, '拒绝后成员数必须不变');
+    assert.equal(detail.data.group.adminBotId, admin.data.bot.botId, '拒绝后管理员不变');
+    assert.ok(!detail.data.members.some((bot) => bot.botId === outsider.data.bot.botId));
   } finally {
     cleanup(env.root);
   }

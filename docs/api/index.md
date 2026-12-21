@@ -26,6 +26,7 @@ forge-core 暴露 **方法（Method）+ 事件（Event）** 两类接口，**不
 | 0 | 成功 |
 | 1001 | 参数错误 |
 | 1002 | 资源不存在 |
+| 1003 | 重名（Bot 名 / 群名全局唯一） |
 | 1004 | provider 未配置 |
 | 1005 | 信任未通过 |
 | 1006 | 模型连通性测试失败（网络/超时/鉴权/模型不可用；message 不含密钥，见 api/05_model.md §10） |
@@ -33,6 +34,7 @@ forge-core 暴露 **方法（Method）+ 事件（Event）** 两类接口，**不
 | 1008 | 超出字数上限（记忆条目 >300 字 / 作用域超出上限，见 api/12_memory.md） |
 | 1009 | 文件已被外部修改（记忆文件 mtime 与调用方读到的不一致，需重读） |
 | 1010 | 文件认领冲突（`data.conflicts: [{ path, botId }]`，见契约 §2.1 认领表） |
+| 1011 | 群成员超上限（≤12；换管理员自动入群同样计入，见 api/14_bot_group_topic.md） |
 | 4090 | skill 同名冲突待用户确认（data.conflictPath；正常分支，UI 弹确认后带 overwrite=true 重调） |
 | 6001 | git 切换失败（data.stderr 附 git 原始错误） |
 | 6002 | 组件更新失败（data.output 附更新器输出尾部） |

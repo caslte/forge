@@ -8,7 +8,7 @@
  * - `notice` ≤2000（1001）；
  * - `adminBotId` 必须存在且 `engine='pi'`（群话题会话由它的引擎持有，1001）；
  * - `workDir` 必填、绝对且已存在目录（1001）；
- * - `members` 只接受已存在 Bot、去重、≤12（1005）；管理员自动计入。
+ * - `members` 只接受已存在 Bot、去重、≤12（1011）；管理员自动计入。
  *
  * 删除级联（契约 §2.1 / §3.5）：群内话题置 archived、其会话 `archivedAt=now`、
  * 解除全部 `groupMembers`、删群记录；**群记忆文件保留**（服务层不碰文件）。
@@ -20,10 +20,10 @@ import { randomUUID } from 'node:crypto';
 import type { ForgeStore } from '../store/forgeStore.ts';
 import type { BotRecord, GroupMemberRecord, GroupRecord, SessionRecord, TopicRecord } from '../types/forge-store.ts';
 
-/** 群操作结果（错误码与 RPC 信封一致；1005 = 成员超限） */
+/** 群操作结果（错误码与 RPC 信封一致；1011 = 成员超限） */
 export type GroupResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: 1001 | 1002 | 1003 | 1005; message: string };
+  | { ok: false; code: 1001 | 1002 | 1003 | 1011; message: string };
 
 /** 群名上限 / 公告上限 / 成员上限（契约 §1.2 / §2.1） */
 export const GROUP_LIMITS = { name: 60, notice: 2000, members: 12 } as const;
@@ -106,7 +106,7 @@ export class GroupService {
     const memberIds = this.normalizeMembers(input.members, adminBotId);
     if (typeof memberIds === 'string') {
       return memberIds === 'LIMIT'
-        ? { ok: false, code: 1005, message: `群成员不能超过 ${GROUP_LIMITS.members} 人` }
+        ? { ok: false, code: 1011, message: `群成员不能超过 ${GROUP_LIMITS.members} 人` }
         : { ok: false, code: 1001, message: memberIds };
     }
 
@@ -171,7 +171,7 @@ export class GroupService {
       const next = this.normalizeMembers(input.members, adminBotId);
       if (typeof next === 'string') {
         return next === 'LIMIT'
-          ? { ok: false, code: 1005, message: `群成员不能超过 ${GROUP_LIMITS.members} 人` }
+          ? { ok: false, code: 1011, message: `群成员不能超过 ${GROUP_LIMITS.members} 人` }
           : { ok: false, code: 1001, message: next };
       }
       memberIds = next;
@@ -179,6 +179,10 @@ export class GroupService {
       // 换管理员但没传 members：新管理员必须自动进入成员，否则该 Bot 在群里没有成员身份
       const currentIds = this.store.listGroupMembers(groupId).map((member) => member.botId);
       memberIds = currentIds.includes(adminBotId) ? currentIds : [adminBotId, ...currentIds];
+      // 换管理员自动入群同样计入 ≤12，超限则拒绝且成员不变（Q2 复测 P1）
+      if (memberIds.length > GROUP_LIMITS.members) {
+        return { ok: false, code: 1011, message: `群成员不能超过 ${GROUP_LIMITS.members} 人` };
+      }
     }
 
     const group: GroupRecord = {

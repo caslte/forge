@@ -21,7 +21,8 @@ import type { SessionRecord, TopicRecord } from '../types/forge-store.ts';
 /** 话题操作结果（错误码与 RPC 信封一致；1007 = 已归档，1008 = 群记忆超上限） */
 export type TopicResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: 1001 | 1002 | 1005 | 1007 | 1008; message: string };
+  // 自身码 1001/1002/1007/1008；archive 的 memoryStore 错误码（1001/1008/1009…）原样透传
+  | { ok: false; code: number; message: string };
 
 /** 建话题入参 */
 export interface CreateTopicInput {
@@ -155,6 +156,10 @@ export class TopicService {
    * 归档话题：结论写群记忆 → 话题归档 → 会话只读。
    * @param topicId 话题 ID
    * @param conclusion 归档结论（空串 = 不写记忆）
+   *
+   * 结论正文（契约 §3.6.4）：写群记忆前把换行折叠为空格、连续空白压成一个并 trim，
+   * 成为一条单行记忆；`topics.conclusion` 仍保存用户原文（含换行）。折叠后 >300 字
+   * 返回 1008 且话题保持 open、不写盘；memoryStore 的错误码原样透传。
    */
   async archive(topicId: string, conclusion: string): Promise<TopicResult<ArchiveTopicData>> {
     const id = this.normalizeId(topicId);
@@ -169,16 +174,26 @@ export class TopicService {
       return { ok: false, code: 1007, message: '该话题已归档，只读' };
     }
 
-    const text = typeof conclusion === 'string' ? conclusion.trim() : '';
+    // 原文（可含换行）保存进 topics.conclusion；记忆正文折叠成单行
+    const original = typeof conclusion === 'string' ? conclusion : '';
+    const oneLine = original.replace(/\r\n|\r|\n/g, ' ').replace(/\s+/g, ' ').trim();
     let memoryAppended = false;
-    if (text !== '') {
+    if (oneLine !== '') {
+      if (oneLine.length > 300) {
+        return {
+          ok: false,
+          code: 1008,
+          message: '参数错误：归档结论折叠为单行后超过 300 字，请缩短结论',
+        };
+      }
       const appended = await this.memory.appendSession(topic.sessionId, {
-        text,
+        text: oneLine,
         source: 'archive',
         topic: topic.topicId,
       });
       if (!appended.ok) {
-        return { ok: false, code: appended.code === 1008 ? 1008 : 1002, message: appended.message };
+        // memoryStore 的错误码（1001/1008/1009…）原样透传，不改码
+        return { ok: false, code: appended.code, message: appended.message };
       }
       memoryAppended = true;
     }
@@ -188,7 +203,7 @@ export class TopicService {
       ...topic,
       state: 'archived',
       archivedAt: nowIso,
-      conclusion: text === '' ? topic.conclusion : text,
+      conclusion: original === '' ? topic.conclusion : original,
     };
     this.store.saveTopic(archived);
     const session = this.store.getSession(topic.sessionId);

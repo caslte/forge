@@ -7,7 +7,7 @@
 ## 0. 共同约定
 
 - 信封：成功 `{ code: 0, message: "success", data }`；失败 `{ code, message, data: null }`（`docs/api/index.md`）。
-- 错误码：1001 参数 / 1002 不存在 / 1003 重名 / 1005 成员超限 / 1007 已归档 / 1008 记忆超字数。
+- 错误码：1001 参数 / 1002 不存在 / 1003 重名 / 1007 已归档 / 1008 记忆超字数 / 1011 成员超限（1005 = 信任未通过，不得复用）。
 - 服务层纯数据、RPC 层发事件（与 projectMethods / memoryMethods 同构）。
 - 所有写入沿用 forge-store 单文件原子写；话题归档的结论写入走 memoryStore 的 per-scope 串行队列。
 
@@ -41,8 +41,8 @@
 
 | method | 入参 | 返回 data | 错误码 |
 |---|---|---|---|
-| `group/createGroup` | `name`, `adminBotId`, `workDir`, `notice?`, `members?` | `{ group, members }` | 1001 / 1002 / 1003 / 1005 |
-| `group/updateGroup` | `groupId` + 上述任意字段（缺省 = 不改） | `{ group, members }` | 1001 / 1002 / 1003 / 1005 |
+| `group/createGroup` | `name`, `adminBotId`, `workDir`, `notice?`, `members?` | `{ group, members }` | 1001 / 1002 / 1003 / 1011 |
+| `group/updateGroup` | `groupId` + 上述任意字段（缺省 = 不改） | `{ group, members }` | 1001 / 1002 / 1003 / 1011 |
 | `group/deleteGroup` | `groupId` | `{ groupId, archivedTopics, archivedSessions }` | 1001 / 1002 |
 | `group/listGroups` | — | `{ groups }` | — |
 | `group/getGroup` | `groupId` | `{ group, members, memberRecords }` | 1001 / 1002 |
@@ -52,7 +52,7 @@
 - `name` 非空、≤60、全局唯一（1003）；`notice` ≤2000（1001）。
 - `adminBotId` 必须存在（1002）且 `engine='pi'`（1001）——群话题会话由它的引擎持有。
 - `workDir` 必填、绝对且已存在目录（1001）。
-- `members` 只接受已存在 Bot（不存在 1001）、自动去重、**管理员自动计入**；总数 ≤12（1005）。
+- `members` 只接受已存在 Bot（不存在 1001）、自动去重、**管理员自动计入**；总数 ≤12（1011）。**换管理员时新管理员若不在群内会自动入群，同样计入 ≤12，超限返回 1011 且成员不变**。
 
 删除级联（契约 §3.5）：
 
@@ -68,7 +68,7 @@
 |---|---|---|---|
 | `topic/createTopic` | `groupId`, `title`, `objective?`, `participants?` | `{ topic, sessionId }` | 1001 / 1002 |
 | `topic/listTopics` | `groupId` | `{ topics }` | 1001 / 1002 |
-| `topic/archiveTopic` | `topicId`, `conclusion?` | `{ topic, sessionId, memoryAppended }` | 1001 / 1002 / 1007 / 1008 |
+| `topic/archiveTopic` | `topicId`, `conclusion?` | `{ topic, sessionId, memoryAppended }` | 1001 / 1002 / 1007 / 1008（记忆错误码原样透传） |
 
 `createTopic` 口径（**1 话题 = 1 会话**）：
 
@@ -83,9 +83,15 @@
 
 - 已归档再归档 → 1007。
 - `conclusion` 非空时经 `MemoryService.appendSession` 写群记忆（按群不按话题，
-  `source: archive` + `topic: <topicId>`，走 memoryStore 串行队列；超上限先移最旧非 pinned 到 `earlier.md`，全 pinned 仍超限返回 1008 且**不归档**）。
-- 随后话题 `state='archived'`、`archivedAt=now`、`conclusion=结论`；会话 `archivedAt=now`。
-- `conclusion` 为空串/空白：不写记忆（`memoryAppended=false`），仍完成归档。
+  `source: archive` + `topic: <topicId>`，走 memoryStore 串行队列）。
+- **结论正文规范化**：写记忆前把换行（`\r\n|\r|\n`）折叠为空格、连续空白压成一个并 trim，
+  写成**一条单行**记忆；`topics.conclusion` 仍保存用户原文（含换行）。折叠后正文
+  >300 字 → **1008**（message 提示缩短结论），话题保持 open、会话不归档、不写盘。
+- 记忆写入失败（含 1008「全 pinned 且移无可移」）时错误码**原样透传**，话题保持 open、
+  会话不归档、状态不落盘；memoryStore 溢流规则见 `api/12_memory.md` 与契约 §3.6.4
+  （本次写入条目不参与溢流移出）。
+- 随后话题 `state='archived'`、`archivedAt=now`、`conclusion=结论原文`；会话 `archivedAt=now`。
+- `conclusion` 为空串/纯空白：不写记忆（`memoryAppended=false`），仍完成归档。
 
 ## 4. 事件（契约 §2.4）
 

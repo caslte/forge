@@ -38,7 +38,7 @@
 | AC ID | 功能点 | 验收标准 |
 |---|---|---|
 | AC-BG-006 | 创建群 | name 非空 ≤60 且全局唯一；notice ≤2000；adminBotId 必须存在且 engine='pi'；workDir 必填且为已存在绝对目录 |
-| AC-BG-007 | 群成员 | 只接受已存在 Bot、自动去重、管理员自动计入、总数 ≤12（超限 1005） |
+| AC-BG-007 | 群成员 | 只接受已存在 Bot、自动去重、管理员自动计入、总数 ≤12（超限 1011）；换管理员自动入群同样计入上限 |
 | AC-BG-008 | 更新群 | 字段缺省 = 不改；换名仍受唯一约束；换成员按覆盖式写入并保留既有 joinedAt |
 | AC-BG-009 | 读群 | `group/getGroup` 返回群 + 解析后的成员 Bot + 成员关系行 |
 
@@ -49,7 +49,7 @@
 | AC-BG-010 | 建话题 = 建会话 | 同一事务写 `topics` 行与 `SessionRecord{kind='group-topic', workDir=群 workDir, engine='pi', projectPath=null}`；返回 `{ topic, sessionId }`；sessionId 唯一 |
 | AC-BG-011 | 参与者校验 | participants 必须都是群成员（否则 1001），自动去重 |
 | AC-BG-012 | 话题列表 | 按群返回话题；群不存在 1002 |
-| AC-BG-013 | 归档话题 | 结论非空时经 memoryStore 写群记忆（`source: archive` + `topic`）；话题 `state='archived'` + `archivedAt`；会话 `archivedAt=now`；已归档再归档 1007 |
+| AC-BG-013 | 归档话题 | 结论非空时经 memoryStore 写群记忆（`source: archive` + `topic`）；正文换行折叠为空格、连续空白压成一个并 trim 成单行（`topics.conclusion` 保留原文含换行）；折叠后 >300 字 → 1008 且话题保持 open；写记忆失败错误码原样透传、不归档；话题 `state='archived'` + `archivedAt`；会话 `archivedAt=now`；已归档再归档 1007 |
 | AC-BG-014 | 空结论归档 | 空/空白结论不写记忆（`memoryAppended=false`），仍完成归档 |
 
 ### FP-4 级联与事件

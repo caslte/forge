@@ -212,3 +212,83 @@ test('U-TOP-006 archive：空结论不写记忆；重复归档 1007；不存在 
     cleanup(env.root);
   }
 });
+
+test('U-TOP-007 archive：多行结论折叠为单行写记忆，topics.conclusion 保留原文含换行', async () => {
+  const env = makeEnv();
+  try {
+    const created = env.topics.create({ groupId: env.groupId, title: 't1' });
+    assert.ok(created.ok);
+    const original = '第一行\n第二行  第三行\r\n第四行';
+    const result = await env.topics.archive(created.data.topic.topicId, original);
+    assert.ok(result.ok);
+    assert.equal(result.data.memoryAppended, true);
+    // topics.conclusion 保存用户原文（含换行）
+    assert.equal(result.data.topic.conclusion, original);
+    assert.equal(env.store.getTopic(created.data.topic.topicId)?.conclusion, original);
+
+    // 群记忆正文是折叠后的单行：换行→空格、连续空白压成一个、trim
+    const memoryFile = path.join(env.root, 'memory', 'groups', env.groupId, 'MEMORY.md');
+    const entries = parseMemoryFile(fs.readFileSync(memoryFile, 'utf8'));
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0]?.text, '第一行 第二行 第三行 第四行');
+    assert.equal(entries[0]?.source, 'archive');
+    assert.equal(entries[0]?.topic, created.data.topic.topicId);
+  } finally {
+    cleanup(env.root);
+  }
+});
+
+test('U-TOP-008 archive：折叠后正文 >300 字 → 1008，话题保持 open、不写盘', async () => {
+  const env = makeEnv();
+  try {
+    const created = env.topics.create({ groupId: env.groupId, title: 't1' });
+    assert.ok(created.ok);
+    // 301 字单行（折叠后仍 301）
+    const tooLong = '长'.repeat(301);
+    const result = await env.topics.archive(created.data.topic.topicId, tooLong);
+    assert.equal(!result.ok && result.code, 1008);
+    assert.match(!result.ok ? result.message : '', /300 字/);
+
+    const topic = env.store.getTopic(created.data.topic.topicId);
+    assert.ok(topic);
+    assert.equal(topic.state, 'open', '超限时话题必须保持 open');
+    assert.equal(topic.conclusion, null, '超限时不得写 conclusion');
+    assert.equal(env.store.getSession(created.data.sessionId)?.archivedAt, null, '会话不得归档');
+    const memoryFile = path.join(env.root, 'memory', 'groups', env.groupId, 'MEMORY.md');
+    assert.equal(fs.existsSync(memoryFile), false, '超限时不得落盘');
+
+    // 恰好 300 字可写
+    const exact = await env.topics.archive(created.data.topic.topicId, '长'.repeat(300));
+    assert.ok(exact.ok);
+    assert.equal(exact.data.memoryAppended, true);
+  } finally {
+    cleanup(env.root);
+  }
+});
+
+test('U-TOP-009 archive：memoryStore 返回 1008 时错误码原样透传且话题保持 open', async () => {
+  const env = makeEnv();
+  try {
+    const created = env.topics.create({ groupId: env.groupId, title: 't1' });
+    assert.ok(created.ok);
+    // 用替身 MemoryService：appendSession 恒返回 1008（模拟全 pinned 移无可移）
+    const stubMemory = {
+      appendSession: async () => ({ ok: false as const, code: 1008, message: '记忆已满且无法移出' }),
+    };
+    const topics = new TopicService({
+      store: env.store,
+      memoryService: stubMemory as unknown as MemoryService,
+      now: () => new Date('2026-12-21T00:00:00.000Z'),
+    });
+    const result = await topics.archive(created.data.topic.topicId, '结论');
+    assert.equal(!result.ok && result.code, 1008);
+    assert.equal(!result.ok ? result.message : '', '记忆已满且无法移出', '错误码与文案必须原样透传');
+
+    const topic = env.store.getTopic(created.data.topic.topicId);
+    assert.ok(topic);
+    assert.equal(topic.state, 'open', '1008 时话题必须保持 open');
+    assert.equal(env.store.getSession(created.data.sessionId)?.archivedAt, null, '1008 时会话不得归档');
+  } finally {
+    cleanup(env.root);
+  }
+});

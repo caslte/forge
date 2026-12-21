@@ -17,7 +17,7 @@
 | 13 | 引擎管理（引擎清单 / 能力表 / 会话路由 / 常驻记忆注入） | test/13_agent/coverage-matrix.md | 待 QA 复测（P1b 已与 P1a 合并后接线：生产装配 + 改用 P1a 解析）| 内嵌矩阵（unit U-AG-001~022 / U-MB-001~022 + API A-AG-001~003，共 47 行）；无 e2e（引擎下拉与右栏记忆属 P3）| —（契约 §8.1/§3.6，PRD 待 P3 补） |
 | 14 | 首次使用指引蒙层 | test/14_onboarding/coverage-matrix.md | 已确认（2026-10-09 随代码交付）| e2e.md（逐步骤量洞/卡片 rect、锚点可见性探针、红探针记录、实拍脚本）；unit 内嵌矩阵（`resolveStartupFlags` 5 例）| 14 |
 | 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 已实现（FORGE-004，2026-12-21；无 UI，E2E 待 P2/P3）| 矩阵内嵌 unit/API（26 行覆盖基线、后端 14 维全适用）；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块** | 无（P3 建 Bot/群 UI 时补 AC） |
-| 15 | Bot / 群 / 话题（存储与 API 层） | test/15_bot_group_topic/coverage-matrix.md | P2a 已实现（FORGE-006，2026-12-21；无 UI，E2E 待 P3）| 矩阵内嵌 unit/API（18 行覆盖基线 = AC-BG-001~018，后端 15 维全适用）；unit U-BOT/U-GRP/U-TOP + API U-RPC-BGT 共 28 条 | 15 |
+| 15 | Bot / 群 / 话题（存储与 API 层） | test/15_bot_group_topic/coverage-matrix.md | P2a 已实现并自测（FORGE-006，2026-12-21；QA 返工 1011/多行结论后复核；无 UI，E2E 待 P3）| 矩阵内嵌 unit/API（20 行覆盖基线 = AC-BG-001~018 + 013a/013b，后端 15 维全适用）；unit U-BOT/U-GRP/U-TOP + API U-RPC-BGT 共 33 条 | 15 |
 
 ## 跨模块集成（forge-core）
 
@@ -39,7 +39,7 @@
 | 12 | 44/44 (100%) | 19/19 适用 (100%) | 33/33 (100%) | 33/33 (100%) | 11/11 (100%) | AC-CE-001~044 连续无缺口。基线 AC-CE-001~031 为已交付能力，既有 E-CE-01~29 登记追溯；扩展 CE-S11（AC-CE-032~044）新增 U-CE-03~18 / A-CE-02~12 / E-CE-30~37。3 项风险维度不适用有据（后端状态流转=服务层无状态机；后端持久化完整性=本模块无持久化；前端表单校验视图=只读视图无输入表单）。**偏差说明**：契约要求 P0 断言由 unit/api 覆盖，但 AC-CE-005/006/007/009/012/013/014/016 本质为几何与交互断言（宽度相等、elementFromPoint、拖拽手势、中键配对），只能在浏览器观测，已设计为 Playwright **自动化** e2e（非 manual）；纯逻辑部分已下沉 unit/api |
 | 13 | 15/15 (100%) | 13/13 适用 (100%) | 100% | 100% | 100% | 无 PRD 功能点（引擎下拉与右栏记忆属 P3），AC 列引用契约 §8.1/§3.6；47 行 = 44 unit（U-AG-001~022 + U-MB-001~022）+ 3 API（A-AG-001~003），与测试函数名一一映射，E2E 本轮无。3 项风险维度不适用有据（权限角色=单用户无角色；查询组合=清单无查询条件；持久化完整性=本模块不写盘，写入属 P1a）。7 条边界契约 BC-13-01~07 均有官方文档或真库实测依据，无「假设」条目。**P1-1/P1-2 已关闭**：`memoryScopeFor`+`memoryRead` 已在 `createForgeCore` 接线，memoryBridge 删自带解析改用 `MemoryStore.read`；混合格式与真实旧文件 append 由 U-MB-021/022 回归（core 671 / ext 131 / desktop 515+3 skip / ui 665） |
 | 14 | 21/21 (100%) | 10/10 适用 (100%) | 100% | 100% | 100% | AC-OB-001~021 连续无缺口。unit=U-SF-001~005（`resolveStartupFlags` 五态）；e2e=ONB-E2E-001~004（`e2e/onboarding.spec.ts`，1280×800 逐步骤量 rect，含零项目退路一例）。权限角色不适用（单用户本地应用）。AC-OB-015（无桥降级）与 AC-OB-018（暗/亮 × 中/英 视觉档位）为 manual 有据：前者要构造无 `window.forge.startupFlags` 的环境，后者是档位目测，写成断言等于自证。**偏差说明**：本模块 P0 的几何与可见性断言（AC-OB-008~010）只能在浏览器观测，已设计为 Playwright 自动化 e2e；纯判定逻辑已下沉 unit。红探针已做两条（摘掉 `html.ob-tour-active` 那一档 CSS → ONB-E2E-001 第 2 步必红；删掉步骤表的 `alt` → ONB-E2E-004 掉成 4 步必红） |
-| 15 | 18/18 (100%) | 15/15 适用 (100%) | 15/15 = 100% | 15/15 = 100% | 3/3 = 100% | AC-BG-001~018 连续无缺口。18 行覆盖基线 = 15 P0 + 3 P1（幂等/查询类），unit 23 条（U-BOT-001~008 / U-GRP-001~009 / U-TOP-001~006）+ API 6 条（U-RPC-BGT-001~006），共 29 条，与测试函数名一一映射。E2E 本轮无（无 UI）。3 项风险维度不适用有据（状态流转=仅 open→archived 单向；资源生命周期=无长驻句柄；前端 4 维=无页面）。归档走真实记忆文件（不 mock），删 Bot/删群保留记忆文件由 U-BOT-007/U-GRP-007 断言。**不在本模块**：`topic/dispatch`（P4）、会话归档 guard（P2b）、UI（P3） |
+| 15 | 20/20 (100%) | 15/15 适用 (100%) | 17/17 = 100% | 17/17 = 100% | 3/3 = 100% | AC-BG-001~018 + 013a/013b。20 行覆盖基线 = 17 P0 + 3 P1（幂等/查询类），unit 27 条（U-BOT-001~008 / U-GRP-001~010 / U-TOP-001~009）+ API 6 条（U-RPC-BGT-001~006），共 33 条，与测试函数名一一映射。E2E 本轮无（无 UI）。3 项风险维度不适用有据（状态流转=仅 open→archived 单向；资源生命周期=无长驻句柄；前端 4 维=无页面）。归档走真实记忆文件（不 mock），删 Bot/删群保留记忆文件由 U-BOT-007/U-GRP-007 断言。多行结论折叠与 >300/1008 保持 open 由 U-TOP-007/008/009 断言；满 12 人换管理员 1011 由 U-GRP-010 断言。**不在本模块**：`topic/dispatch`（P4）、会话归档 guard（P2b）、UI（P3） |
 
 > P0 断言由自动化用例（unit/api）覆盖；P0 的 manual/visual E2E 仅补充（E-CV-004/E-TE-004/E-MP-008，安全/动画类，P0 断言已由对应 unit 覆盖）。P1 不满足自动化的已注明原因与替代验证方式。
 
@@ -55,9 +55,9 @@
 
 > 对应 FORGE-006 / P2a（PRD 15 · AC-BG-001~018），矩阵见 `test/15_bot_group_topic/coverage-matrix.md`。
 
-- **①改了哪些用例**：新增 `test/15_bot_group_topic/coverage-matrix.md`（第 0 步数据关系网 7 实体 + 验证关系网 11 条写入类全挂一跳连带 + 后端 15 维风险适用性 + 覆盖基线 18 行 + 未覆盖项说明）；新增 core 单测 **29 条**：`U-BOT-001~008`（Bot 校验与删除级联）、`U-GRP-001~009`（群校验与删群级联）、`U-TOP-001~006`（建话题=建会话、参与者校验、归档沉淀）、`U-RPC-BGT-001~006`（RPC 信封与五类事件）；`docs/test/index.md` 登记模块 15 + 覆盖率汇总行。
-- **②为什么改**：P2a 是新模块（Bot/群/话题服务 + RPC + 事件），无既有用例可挂；契约 §2.1/§2.4 的校验、级联与事件口径必须逐条钉住（QA 高风险：删 Bot/删群不得删记忆文件、归档必须真写群记忆）。
-- **③哪些是回归项**：`forgeStore` 的 4 张新表 CRUD 与 sessionId 唯一性、`MemoryService.appendSession`（归档结论走它）、P1b 能力表的引擎可用性、`createForgeCore` 的 methodTable 装配——均共享同一份 store 与记忆文件，优先级不低于 P1。回归实跑：core **700**（基线 671 + 新增 29）、desktop 515+3 skip、ui 665、extensions 131；typecheck 0。
+- **①改了哪些用例**：新增 `test/15_bot_group_topic/coverage-matrix.md`（第 0 步数据关系网 7 实体 + 验证关系网 11 条写入类全挂一跳连带 + 后端 15 维风险适用性 + 覆盖基线 20 行 + 未覆盖项说明）；新增 core 单测 **33 条**：`U-BOT-001~008`（Bot 校验与删除级联）、`U-GRP-001~010`（群校验与删群级联，含满 12 人换管理员 1011）、`U-TOP-001~009`（建话题=建会话、参与者校验、归档沉淀、多行结论折叠与 1008 保持 open）、`U-RPC-BGT-001~006`（RPC 信封与五类事件）；`docs/test/index.md` 登记模块 15 + 覆盖率汇总行。
+- **②为什么改**：P2a 是新模块（Bot/群/话题服务 + RPC + 事件），无既有用例可挂；契约 §2.1/§2.4 的校验、级联与事件口径必须逐条钉住（QA 高风险：删 Bot/删群不得删记忆文件、归档必须真写群记忆）。QA 返工追加：成员超限码 1005→1011（1005 已被信任未通过占用）、多行结论折叠为单行且 >300→1008 保持 open、memoryStore 错误码原样透传——各补一条回归用例（U-GRP-010 / U-TOP-007/008/009）。
+- **③哪些是回归项**：`forgeStore` 的 4 张新表 CRUD 与 sessionId 唯一性、`MemoryService.appendSession`（归档结论走它）、P1b 能力表的引擎可用性、`createForgeCore` 的 methodTable 装配——均共享同一份 store 与记忆文件，优先级不低于 P1。本轮在 5f6e497（含 P2b）基线上回归实跑：core **730**、desktop **519（516 pass + 3 skip）**、ui 665、extensions 131，typecheck 0。
 
 ## 更新规则
 
