@@ -93,7 +93,9 @@ function showBots(): void { view.value = 'bots'; void loadBots(); }
 async function loadGroupDetail(groupId: string): Promise<boolean> {
   const res = await getGroup(groupId);
   if (!res.ok || !res.data) {
-    emit('toast', res.ok ? t('botOrg.error.groupNotFound') : res.message);
+    // 1002 = 不存在（含后端「群不存在: id」与 wrapper 空数据兜底），统一走 i18n，不直接显示服务端中文
+    const message = !res.ok && res.code !== 1002 ? res.message : t('botOrg.error.groupNotFound');
+    emit('toast', message);
     return false;
   }
   currentGroup.value = res.data.group;

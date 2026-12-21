@@ -79,7 +79,7 @@ async function load(): Promise<void> {
     editMembers.value = g.data.memberRecords.map((m) => m.botId);
   } else {
     hintTone.value = 'error';
-    hint.value = g.ok ? t('botOrg.error.groupNotFound') : g.message;
+    hint.value = g.ok || g.code === 1002 ? t('botOrg.error.groupNotFound') : g.message;
   }
   if (topicRes.ok) topics.value = topicRes.data.topics;
   const mem = await getGroupMemory(props.groupId);

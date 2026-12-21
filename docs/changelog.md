@@ -1,4 +1,6 @@
-## v6.49（P3b 返工：右栏成员取群成员、Bot 单聊真建会话、群话题归档终态、E2E 断言对齐：三线 MVP 的 P3b 二轮）
+# 变更日志
+
+## v6.49（Bot/群/话题 UI：可收起右侧栏、Bot 设置、建群、群页、话题壳、归档只读 + 返工收口：三线 MVP 的 P3b）
 
 > 来源：QA2 对 `788a546` 的「不可签字」结论（4 个 P1 + P2）+ PM 裁定（契约 §8.5 群话题归档为终态、合并顺序 P3b → P3a）。本段只记已实现的 UI 行为。
 
@@ -31,11 +33,11 @@
 - 覆盖矩阵 UI 段基线扩到 10 行（必测 9/9 → 10/10）、后端段 AC 行回填 E2E 列、消除「本模块无 UI」自相矛盾；`docs/test/index.md` 模块 15 行与变更说明同步；`docs/prd/15` AC-BG-019~026 按实现校准；`docs/api/14` §6 补 UI 消费口径。
 
 
-## v6.48（Bot/群/话题 UI：可收起右侧栏、Bot 设置、建群、群页、话题壳、归档只读：三线 MVP 的 P3b）
+### 首轮交付（2026-12-21）
 
 > 来源：P0 契约 §1.2 / §2.1 / §2.4 / §3.5 / §3.6.4 / §8.5；PRD 15（AC-BG-019~026）。本段只记已实现的 UI 行为。
 
-### 新增前端组件（`packages/forge-ui/src/components/`）
+#### 新增前端组件（`packages/forge-ui/src/components/`）
 
 - `BotOrgShell.vue`：Bot/群/话题容器，自管理视图切换、数据加载与事件订阅（`bot.changed` / `group.changed` / `topic.created|archived` / `session.archived|unarchived`），入口在应用工具栏「Bot / 群」。
 - `BotSettingsPanel.vue`：Bot 列表 + 新建/编辑（名字/角色/颜色/引擎/私有指令/工作目录/私有记忆），保存 `bot/createBot|updateBot`；改引擎提示「对之后新建的会话生效，已有会话不变」；删除确认（管理员拒绝显示「请先移交管理员」）。
@@ -45,13 +47,13 @@
 - `RightSidebar.vue`：每个会话都有，三类形态（群话题=成员+群共享；Bot 单聊=Bot 信息+私有记忆；普通=项目/引擎/上下文摘要）；记忆查看/编辑带 mtime，1009 提示「文件已被改过，请重读」并可重读；切换会话按序号防旧请求回写；开合状态 localStorage 持久。
 - `botOrgApi.ts`：`invokeRaw` 封装 P2 方法，保留错误码信封并映射中文文案（1003/1011/1002/1008/1009/1007），不弹裸码。
 
-### 改动
+#### 改动
 
 - `bridge.ts`：`ForgeMethod` 登记 bot/group/topic/memory/session 归档/agent 方法，`ForgeEvent` 登记五类新事件（与 `ipc-contract.ts` 同步）。
 - `ConversationView.vue`：新增 `readOnly` prop（归档时顶部「该会话已归档，只读」徽标、发送拦截）；`InstructionInput.vue` 新增 `archivedReadonly` 并入输入锁定。
 - `App.vue`：追加 Bot/群入口、普通会话可收起右栏、归档只读条与「取消归档」（`session/unarchiveSession`）；`types.ts` 的 `SessionItem` 补 `archivedAt` / `engine` 可选字段。
 
-### 测试与文档
+#### 测试与文档
 
 - 新增 `test/botOrgApi.test.ts`（U-BO-001~006，错误码中文映射）与 `e2e/botOrg.spec.ts`（P3B-E2E-001~007：入口/列表、建群计数、话题头无引擎标记、归档占位不假归档、1009 重读、归档只读+取消归档、1440/1024 截图）。
 - 覆盖矩阵补 UI 段（第 0 步 UI 关系网 + AC-BG-019~026 基线 + 边界契约）；`docs/test/index.md` 登记；`docs/api/14` 补 UI 消费口径。

@@ -184,7 +184,7 @@ export function getGroup(groupId: string): Promise<BotOrgResult<{
   } | null>('group/getGroup', { groupId }).then((res) => {
     if (!res.ok) return res;
     const d = res.data;
-    if (!d || !d.group) return { ok: false, code: 1002, message: '群不存在' };
+    if (!d || !d.group) return { ok: false, code: 1002, message: 'group not found' };
     return {
       ok: true,
       data: {
