@@ -713,10 +713,15 @@ export class TopicRuntime {
           spawned.push(result.agentId);
           this.emitMemberStatus(run, 'queued');
         } else if (TERMINAL.has(run.status)) {
-          // 占位期间已被停止/归档/删 Bot：pi 侧真成员还活着 → 立即停（P2-1）
-          void this.ports.stopMember(run.sessionId, result.agentId).catch((err: unknown) => {
-            this.ports.warn(`[TopicRuntime] stop terminal member failed: ${run.runId}`, err);
-          });
+          if (run.status === 'stopped') {
+            // 占位期间已被停止/归档/删 Bot：pi 侧真成员还活着 → 立即停（P2-1）
+            void this.ports.stopMember(run.sessionId, result.agentId).catch((err: unknown) => {
+              this.ports.warn(`[TopicRuntime] stop terminal member failed: ${run.runId}`, err);
+            });
+          } else {
+            // completed/failed 是正常终态：成员确实 spawn 过，agentIds 要回真 id，不能再 stop
+            spawned.push(result.agentId);
+          }
         } else {
           // 早到 started 已认领：agentIds 仍要回真 id（合同：已真正 spawn 的）
           spawned.push(result.agentId);

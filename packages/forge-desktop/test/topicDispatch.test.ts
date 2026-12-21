@@ -61,6 +61,7 @@ interface Harness {
   mainTurnEnds: string[];
   emitTo: (sid: string, event: unknown) => void;
   setStreaming: (value: boolean) => void;
+  setCustomGate: (gate: Promise<void>) => void;
 }
 
 function makeHarness(): Harness {
@@ -72,6 +73,7 @@ function makeHarness(): Harness {
   const sessionListeners = new Map<string, (event: unknown) => void>();
   const mainTurnEnds: string[] = [];
   const streaming = { value: false };
+  const customGate: { value: Promise<void> | null } = { value: null };
 
   const factory = async (options: { sessionId?: string }) => {
     factoryCalls.push({ sessionId: options.sessionId, options: options as unknown as Record<string, unknown> });
@@ -86,7 +88,11 @@ function makeHarness(): Harness {
       },
       prompt: async () => undefined,
       abort: async () => undefined,
-      sendCustomMessage: async () => undefined,
+      sendCustomMessage: async () => {
+        const gate = customGate.value;
+        customGate.value = null;
+        if (gate) await gate;
+      },
       get isStreaming() {
         return streaming.value;
       },
@@ -133,6 +139,12 @@ function makeHarness(): Harness {
     emitTo: (sid: string, event: unknown) => sessionListeners.get(sid)?.(event),
     setStreaming: (value: boolean) => {
       streaming.value = value;
+    },
+    setCustomGate: (gate: Promise<void>) => {
+      customGate.value = gate;
+    },
+    setCustomGate: (gate: Promise<void>) => {
+      customGate.value = gate;
     },
   } as Harness;
 }
@@ -258,4 +270,21 @@ test('P4-INT-009 调用时已在 streaming：pi 走 steer 不产生新轮，不�
   );
   assert.equal(ok, true);
   assert.deepEqual(h.mainTurnEnds, ['s1'], 'steer 不产生新轮，不得补发完成');
+});
+
+test('P4-INT-010 回灌轮终态 error 不被 done 覆盖：不补发 mainTurnEnd', async () => {
+  const h = makeHarness();
+  await h.adapter.sendMessage('s1', 'hi', { sessionId: 's1' });
+  let release!: () => void;
+  h.setCustomGate(new Promise<void>((resolve) => { release = resolve; }));
+  const pending = h.adapter.sendCustomMessage(
+    's1',
+    { customType: 'forge-topic-summary', content: '汇总', display: true },
+    { triggerTurn: true },
+  );
+  // 轮中模型终态错误（真实 pi 的 agent.prompt 仍正常 resolve）
+  h.emitTo('s1', { type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: '模型调用失败' } });
+  release();
+  assert.equal(await pending, true);
+  assert.deepEqual(h.mainTurnEnds, ['s1'], 'error 轮不补发完成，error 状态保留');
 });

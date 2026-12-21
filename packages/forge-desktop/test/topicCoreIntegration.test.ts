@@ -69,20 +69,34 @@ class FakeSession implements MinimalPiSession {
   custom: Array<{ payload: Record<string, unknown>; options?: Record<string, unknown> }> = [];
   stopCalls: string[] = [];
   isStreaming = false;
+  /** 可选的 prompt 阻塞门：模拟管理员轮次进行中 */
+  promptGate: Promise<void> | null = null;
   subscribe(listener: (e: unknown) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  async prompt(text: string): Promise<void> {
+  async prompt(text: string, options?: { preflightResult?: () => void }): Promise<void> {
     this.promptCalls.push(text);
-    // 流式中再次 prompt = followUp 入队：真实 pi 不会立刻产出 assistant 消息
-    if (this.isStreaming) return;
+    // 真实 pi 在提交轮次时回调 preflightResult（释放发送串行门）
+    options?.preflightResult?.();
+    // 流式中再次 prompt = followUp 入队：真实 pi 会落一条 user 消息但不产出 assistant 回答
+    if (this.isStreaming) {
+      for (const listener of this.listeners) {
+        listener({ type: 'message_end', message: { role: 'user', content: text } });
+      }
+      return;
+    }
+    this.isStreaming = true;
+    const gate = this.promptGate;
+    this.promptGate = null;
+    if (gate) await gate;
     // 一轮里两条 assistant 消息（工具中间文本 + 最终回答）+ 用户排队消息的 message_start
     for (const listener of this.listeners) {
       listener({ type: 'message_start', message: { role: 'user' } });
       listener({ type: 'message_end', message: { role: 'assistant', content: '工具中间文本' } });
       listener({ type: 'message_end', message: { role: 'assistant', content: '最终回答' } });
     }
+    this.isStreaming = false;
   }
   async abort(): Promise<void> {}
   /** 可选的注入阻塞门：模拟真实 pi「sendCustomMessage 在整轮结束后才 resolve」 */
@@ -95,9 +109,12 @@ class FakeSession implements MinimalPiSession {
     this.customDelay = null;
     if (delay) await delay;
     if (!wasStreaming) {
-      // 真实 pi：agent_end 在 promise resolve 之前发给订阅者
+      // 真实 pi：本轮先产出 assistant 消息，agent_end 在 promise resolve 之前发给订阅者
+      for (const listener of this.listeners) {
+        listener({ type: 'message_end', message: { role: 'assistant', content: '汇总回答' } });
+        listener({ type: 'agent_end' });
+      }
       this.isStreaming = false;
-      for (const listener of this.listeners) listener({ type: 'agent_end' });
     }
   }
   emit(event: unknown): void {
@@ -215,28 +232,47 @@ test('P4-CORE-001 user/member/admin/injected 四条路径都发 topic.message，
   h.bus.emit('subagents:started', { id: agentId, type: `bot-${h.memberBotId}` });
   h.bus.emit('subagents:completed', { id: agentId, type: `bot-${h.memberBotId}`, result: '成员结果\n未决项：无' });
   await settle();
-  // 回灌轮收尾 → admin 最终回答落日志
-  h.session.emit({ type: 'agent_end' });
-  await settle();
+  // 回灌轮的 assistant 文本 + 轮次结束都在 sendCustomMessage 内部按真实时序发生，无需手动 emit
 
   const roles = h.topicEvents.map((e) => e.role);
   assert.ok(roles.includes('user'), 'user 行');
   assert.ok(roles.includes('member'), 'member 行');
   assert.ok(roles.includes('admin'), 'admin 行');
   assert.ok(h.topicEvents.some((e) => e.injected === true), 'injected 标记');
+  assert.ok(
+    h.topicEvents.some((e) => e.role === 'admin' && e.text === '汇总回答'),
+    '回灌轮的 assistant 回答落日志',
+  );
   const first = h.topicEvents[0]!;
   for (const key of ['topicId', 'sessionId', 'seq', 'role', 'text']) {
     assert.ok(key in first, `payload 缺 ${key}`);
   }
 });
 
-test('P4-CORE-002 onMessage 去重：一轮两条 assistant 只写最终一条，排队 user 不写', async () => {
+test('P4-CORE-002 onMessage 去重：一轮两条 assistant 只写最终一条；流式中排队 user 不写进管理员日志', async () => {
   const h = await makeHarness();
-  await invoke(h.methodTable, 'conversation/sendMessage', { sessionId: h.topicSessionId, content: '普通问题' });
+  let release!: () => void;
+  h.session.promptGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // 第一轮阻塞在 prompt 里（管理员轮次进行中）
+  const first = invoke(h.methodTable, 'conversation/sendMessage', { sessionId: h.topicSessionId, content: '第一问' });
+  await settle();
+  // 流式中发第二条：pi 走 followUp，落 user 条目但不产出 assistant 回答
+  await invoke(h.methodTable, 'conversation/sendMessage', { sessionId: h.topicSessionId, content: '排队的问题' });
   await settle();
   const adminTexts = h.topicEvents.filter((e) => e.role === 'admin').map((e) => e.text);
-  assert.deepEqual(adminTexts, ['最终回答'], '工具中间文本不写');
-  assert.equal(adminTexts.includes('普通问题'), false, '排队 user 消息不进管理员日志');
+  assert.equal(adminTexts.includes('排队的问题'), false, '排队 user 消息不进管理员日志');
+  const queuedUserRows = h.topicEvents.filter((e) => e.role === 'user' && e.text === '排队的问题');
+  assert.equal(queuedUserRows.length, 1, '排队 user 消息在话题日志恰好 1 条');
+  release();
+  await first;
+  await settle();
+  assert.deepEqual(
+    h.topicEvents.filter((e) => e.role === 'admin').map((e) => e.text),
+    ['最终回答'],
+    '工具中间文本不写',
+  );
 });
 
 test('P4-CORE-003 两批串行：第二批的汇总注入等第一批轮次结束', async () => {
@@ -274,6 +310,19 @@ test('P4-CORE-004 session/archiveSession（群话题）：停成员 → stopped 
   const agentId = h.bus.spawnedIds[0]!;
   h.bus.emit('subagents:started', { id: agentId, type: `bot-${h.memberBotId}` });
   await settle();
+  // 先经 topic/dispatch 带 claims 种一条真实认领（否则归档后断言 claims=[] 是恒真）
+  const dispatched = await invoke(h.methodTable, 'topic/dispatch', {
+    sessionId: h.topicSessionId,
+    botIds: [h.memberBotId],
+    text: '认领一个文件',
+    claims: [{ botId: h.memberBotId, paths: ['src/a.ts'] }],
+  });
+  assert.equal(dispatched.code, 0, dispatched.message);
+  const beforeTopics = await invoke(h.methodTable, 'topic/listTopics', { groupId: h.groupId });
+  const beforeTopic = (beforeTopics.data as { topics: Array<{ topicId: string; claims: unknown[] }> }).topics.find(
+    (t) => t.topicId === h.topicId,
+  )!;
+  assert.equal(beforeTopic.claims.length, 1, '归档前确有认领');
   const runtimeDir = path.join(h.root, 'topics');
   const runtimeFiles = fs.existsSync(runtimeDir) ? fs.readdirSync(runtimeDir).filter((f) => f.endsWith('.runtime.json')) : [];
   assert.ok(runtimeFiles.length >= 1, '运行中应有 runtime 文件');
@@ -281,7 +330,7 @@ test('P4-CORE-004 session/archiveSession（群话题）：停成员 → stopped 
   const archived = await invoke(h.methodTable, 'session/archiveSession', { sessionId: h.topicSessionId });
   assert.equal(archived.code, 0, archived.message);
   await settle();
-  assert.deepEqual(h.session.stopCalls, [agentId], '停的是真成员');
+  assert.ok(h.session.stopCalls.includes(agentId), '停的是真成员');
   assert.ok(
     h.memberStatuses.some((e) => e.status === 'stopped'),
     'memberStatus(stopped) 必须发出',
@@ -292,6 +341,11 @@ test('P4-CORE-004 session/archiveSession（群话题）：停成员 → stopped 
     (t) => t.topicId === h.topicId,
   )!;
   assert.deepEqual(archivedTopic.claims, [], '认领已释放');
+  // 批次已 summarized：归档后即使再来在途终态事件，也不再注入
+  const injectedAfterArchive = h.session.custom.length;
+  h.bus.emit('subagents:completed', { id: 'ag-late', type: `bot-${h.memberBotId}`, result: '迟到结果' });
+  await settle();
+  assert.equal(h.session.custom.length, injectedAfterArchive, '归档后不再注入');
   const remaining = fs.existsSync(runtimeDir) ? fs.readdirSync(runtimeDir).filter((f) => f.endsWith('.runtime.json')) : [];
-  assert.deepEqual(remaining, [], '归档后 runtime.json 删除（批次已 summarized 才会删）');
+  assert.deepEqual(remaining, [], '归档后 runtime.json 删除');
 });

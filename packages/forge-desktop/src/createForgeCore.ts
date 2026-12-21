@@ -935,7 +935,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         { triggerTurn: true },
       );
       if (!injected) {
-        conversationService.setStatus(sessionId, prev === 'streaming' ? 'streaming' : 'done');
+        // 失败回滚到调用前的原状态（error/canceled 也不能被写成 done）
+        conversationService.setStatus(sessionId, prev);
       }
       return injected;
     },

@@ -1194,9 +1194,14 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
     //   所以「await 返回」= 这一轮已经跑完，完成信号要在这里补发，等之后的 agent_end 永远等不到；
     // - 已在 streaming 时 pi 走 steer，不产生新轮，**不能**补发 mainTurnEnd。
     const wasStreaming = session.isStreaming === true;
+    const triggersTurn = opts?.triggerTurn ?? true;
+    // idle 起的新轮：先清上一轮的错误旗标，否则本轮出错后仍会被当成正常收尾
+    if (triggersTurn && !wasStreaming) this.errorEmittedThisTurn.delete(sessionId);
     try {
-      await session.sendCustomMessage(payload, { triggerTurn: opts?.triggerTurn ?? true });
-      if ((opts?.triggerTurn ?? true) && !wasStreaming) {
+      await session.sendCustomMessage(payload, { triggerTurn: triggersTurn });
+      // 本轮出错时 agent.prompt 也是正常 resolve 的（pi 只发 message_end(error) + agent_end），
+      // 有错误旗标就不补发主轮完成，让 error 状态保留（与普通 prompt 路径的 hadError 守卫一致）。
+      if (triggersTurn && !wasStreaming && !this.errorEmittedThisTurn.has(sessionId)) {
         this.mainTurnEndHandler?.(sessionId);
       }
       return true;
