@@ -97,7 +97,7 @@
 
 - **①改了哪些用例**：`12_memory/coverage-matrix.md` 把原「P2c 增补」52 行**并入主覆盖基线**（段二），补「必测 / 关联验证 ID / 边界契约 ID」三列，状态行改为「P2c 已实现并返工」，第 0 步数据关系网补写工具三路径 / 复盘写回 / 游标 / 模型调用 / 转录（含一跳连带），验证关系网补 7 条写入类 AC，风险表补「后台复盘」与资源生命周期（15s 超时 + 单飞释放），新增 BC-01~07 边界契约表。新增测试文件 4 个 + `piMemoryReview.test.ts` 1 个（原 52 条：U-MT-001~018 / U-MR-001~021 / U-RC-001~008 / U-RT-001~005）。**返工新增 16 条**：U-MR-022~027（>4000 条回夹 / seq 不连续 / 15s 超时 / 省略号计入上限 / 现有记忆围栏 / 复盘 1008）、U-MEM-118~121（全 pinned 1008 两文件不变 / 移无可移 / 只移旧条目 / 满额边界）、U-MT-019（remember 1008 回执）、U-RV-001/002（by 全作用域 / 超时信号透传）、U-RV-003/004/005（二轮返工：生产装配真起复盘 / 失败重试与清计时 / 装配层 15s 超时）。
 - **②为什么改**：P2c 是新增能力，P1a 矩阵当时明确列为「P2/P2b 未实现，无用例」，实现后必须落成可核验设计；QA 独立复测又指出三条 P1（游标按 `lines.length` 回夹导致重复读、缺 15s 超时、测试设计门禁未过），PM 追加 memoryStore 溢流规则（只移本次未触碰旧条目、移无可移 1008 且两文件字节不变）与三条 P2（记忆列表进围栏、by 全作用域、省略号计入上限）。本轮按 `gen-doc-test-cases` 并入基线并补齐深度门禁，全部写成自动化断言。
-- **③哪些是回归项**：`memoryFormat` / `memoryStore` / `memoryService` / `memoryMethods` 既有 42 条（P1a）、`memoryBridge` 注入 22 条（U-MB-001~022，P1b）、`piGoalSettings` / `goalPromptFilter` / `readLatestGoalState`、`createForgeCore` 装配；均共享同一份 store / 转录 / 作用域解析，优先级不低于 P1。**回归实跑（2026-12-21，本分支，返工后）**：forge-core **736/736**、forge-extensions **150/150**、forge-desktop **526 tests / 523 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
+- **③哪些是回归项**：`memoryFormat` / `memoryStore` / `memoryService` / `memoryMethods` 既有 42 条（P1a）、`memoryBridge` 注入 22 条（U-MB-001~022，P1b）、`piGoalSettings` / `goalPromptFilter` / `readLatestGoalState`、`createForgeCore` 装配；均共享同一份 store / 转录 / 作用域解析，优先级不低于 P1。**回归实跑（2026-12-21，本分支，二轮返工后 rebase 到 67cb004）**：forge-core **770/770**、forge-extensions **150/150**、forge-desktop **529 tests / 526 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
 
 
 
