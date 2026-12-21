@@ -15,10 +15,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ROOT = 'C:/works/ai_work/forge/.worktree/wt8';
-const MAIN = pathToFileURL('C:/works/ai_work/forge/node_modules').href;
+// 仓库根由脚本位置推导（scripts/ 的上一级），不硬编码 worktree 路径：换机/清理 wt 后仍可用
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MAIN = pathToFileURL(path.join(ROOT, 'node_modules')).href;
 const argAgentDir = process.argv.indexOf('--agent-dir') !== -1 ? process.argv[process.argv.indexOf('--agent-dir') + 1] : undefined;
 const REAL_AGENT = path.resolve(
   argAgentDir ?? process.env.FORGE_PROBE_AGENT_DIR ?? path.join(os.homedir(), 'AppData', 'Roaming', 'Electron', 'agent'),
@@ -49,7 +50,7 @@ fs.cpSync(subSrc, subDst, { recursive: true });
 const hostDeps = path.join(npmDst, '@earendil-works');
 fs.mkdirSync(hostDeps, { recursive: true });
 for (const dep of ['pi-coding-agent', 'pi-ai']) {
-  const src = path.join('C:/works/ai_work/forge/node_modules/@earendil-works', dep);
+  const src = path.join(ROOT, 'node_modules', '@earendil-works', dep);
   const dst = path.join(hostDeps, dep);
   if (fs.existsSync(src) && !fs.existsSync(dst)) {
     try { fs.symlinkSync(src, dst, 'junction'); } catch { /* ignore */ }
@@ -57,7 +58,7 @@ for (const dep of ['pi-coding-agent', 'pi-ai']) {
 }
 // 普通依赖（ajv/croner/nanoid）也从 wt8 补（真实 agentDir 里由 pi 安装管理）
 for (const dep of ['ajv', 'croner', 'nanoid', 'typebox']) {
-  const src = path.join('C:/works/ai_work/forge/node_modules', dep);
+  const src = path.join(ROOT, 'node_modules', dep);
   const dst = path.join(npmDst, dep);
   if (fs.existsSync(src) && !fs.existsSync(dst)) {
     try { fs.symlinkSync(src, dst, 'junction'); } catch { /* ignore */ }
