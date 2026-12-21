@@ -166,6 +166,7 @@ test('SC-E2E-007 @P0 @mock-backend 快捷键 Tab：3 组 12 行、滑动块落�
   await expect(page.locator('.settings-stage')).toBeVisible();
 
   // Tab 顺序：通用 / 个性化 / Skills / 快捷键 / 关于
+  // （v6.40 插件市场暂不开放，设置页已摘除「插件」Tab，故由 6 个变 5 个）
   const tabs = page.locator('.settings-tab');
   await expect(tabs).toHaveCount(5);
   await expect(tabs.nth(3)).toHaveText('快捷键');

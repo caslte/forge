@@ -22,7 +22,8 @@
 
 ## 三、技术栈与运行环境
 
-- **引擎**：Node.js ≥22 + TypeScript；pi（`@earendil-works/pi-coding-agent` 等）作 npm 依赖，进程内 SDK（`AgentSession`）
+- **引擎**：Node.js ≥22 + TypeScript；pi（`@earendil-works/pi-coding-agent` 等，当前 **1.4.0**，与 `pi-ai` 同版本锁定）作 npm 依赖，进程内 SDK（`AgentSession`）
+  - 版本约束：第三方扩展（如 `@tintinweb/pi-subagents`）的 `peerDependencies` 会随上游前进（0.20.0 起要求 pi ≥1.1.0），引擎版本过低会让扩展在**子进程启动阶段**直接崩掉。升级引擎用 `node scripts/bump-pi.mjs <x.y.z>`。
 - **桌面壳**：Electron + electron-builder + electron-updater
 - **前端**：Vue 3 + Vite + TS（复用 ai-coding），marked / prismjs / mermaid
 - **通信**：forge-core 传输无关接口（方法+事件）；桌面端 Electron IPC（不走 HTTP，避免本地端口攻击面），headless HTTP/SSE（v2+）；pi 事件映射到 `CanonicalEvent`
@@ -47,7 +48,7 @@
 |---|---|---|---|---|
 | 01 | 项目管理 | 本地目录注册为项目、项目列表、打开/移除、项目信任；扩展：分支查看与切换（PM-S05，输入框项目区徽标） | prd/01_project_management.md | PRD 已确认（含扩展 PM-S05） |
 | 02 | 会话管理 | 会话创建/切换/删除/重命名，多会话并行，多窗口跨项目并排观察；扩展：导出会话交接包（SM-S08，右键菜单导出 ZIP＝仅原始完整转录一份，不含图片/源码，供外部 agent 接手） | prd/02_session_management.md | PRD 已确认（含扩展 SM-S08） |
-| 03 | 对话与消息 | 发消息、流式响应、Markdown/代码/Mermaid 渲染、取消、历史；扩展：会话历史导航（主会话时间线+浮窗预览+点击定位）、斜杠命令（输入 / 浮窗选择 pi 生态命令/skills/模板，codex 风格美化，pi 原生识别）、消息队列（忙时入队+徽标，v1.1）、输入历史翻阅（空输入 ↑/↓，v1.1）、Todo 面板（输入框上方只读+折叠面板，复用 pi `todo` 工具 details 快照，v1.2，依赖模块 04 TE-S05 IPC 透传）、目标模式（CV-S14，v6.36：`+` 浮窗 → 输入框 goalMode 设定/编辑目标，状态位 + 浮窗暂停/恢复/清除，终局工具卡片，设置页轮次上限；即 pi-goal 宿主适配，不复制状态机） | prd/03_conversation.md | PRD 已确认（含扩展 CV-S06、CV-S08~S11、CV-S14） |
+| 03 | 对话与消息 | 发消息、流式响应、Markdown/代码/Mermaid 渲染、取消、历史；扩展：会话历史导航（主会话时间线+浮窗预览+点击定位）、斜杠命令（输入 / 浮窗选择 pi 生态命令/skills/模板，codex 风格美化，pi 原生识别）、消息队列（忙时入队+徽标，v1.1）、输入历史翻阅（空输入 ↑/↓，v1.1）、Todo 面板（输入框上方只读+折叠面板，复用 pi `todo` 工具 details 快照，v1.2，依赖模块 04 TE-S05 IPC 透传）、目标模式（CV-S14，v6.41：`+` 浮窗 → 输入框 goalMode 设定/编辑目标，状态位 + 浮窗暂停/恢复/清除，终局工具卡片，设置页轮次上限；即 pi-goal 宿主适配，不复制状态机） | prd/03_conversation.md | PRD 已确认（含扩展 CV-S06、CV-S08~S11、CV-S14） |
 | 04 | 工具执行展示 | tool call/result 卡片、并排 Diff、状态流转；扩展 TE-S05 `tool.completed.result` 增加可选 `details` 透传（为模块 03 CV-S11 等结构化消费场景提供 IPC 支撑，补充不重写） | prd/04_tool_execution.md | PRD 已确认（含扩展 TE-S05） |
 | 05 | 模型与 Provider 配置 | pi models.json 可视化编辑、密钥安全、模型选择；扩展：思考级别选择（输入框）、上下文 1M 配置 | prd/05_model_provider.md | PRD 已确认（含扩展 MP-S05/MP-S06） |
 | 06 | 子 Agent 管理 | 主会话状态与后台子 agent 联动、Tab 栏+结果视图监控、停止级联/单个终止 | prd/06_subagent_management.md | PRD 已确认 |
@@ -67,7 +68,7 @@
 | DB（forge 自有存储） | db/forge-store/schema.md | 已确认 |
 | API（forge-core 接口契约） | api/index.md + api/01~07, 09_skill.md, 11_git_commit_push.md（goal 通道见 api/03_conversation.md §goal 通道 + api/index.md 索引） | 已确认 |
 | 测试设计 | [test/index.md](test/index.md) + 各模块 coverage-matrix.md | 已确认 |
-| goal 可见面设计与实施 | plan/goal-integration-20261010101023.md（宿主适配）、plan/goal-ui-completion-20261103095500.md（用户可见面补全） | v6.36 已实施、返工中（见 changelog v6.36） |
+| goal 可见面设计与实施 | plan/goal-integration-20261010101023.md（宿主适配）、plan/goal-ui-completion-20261103095500.md（用户可见面补全） | v6.41 已实施、返工中（见 changelog v6.41） |
 
 ## 六、核心业务流程
 

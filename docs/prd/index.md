@@ -8,10 +8,10 @@
 |---|---|---|---|---|
 | 01 | 项目管理 | prd/01_project_management.md | PRD 已确认 | 工作台入口；对齐 pi cwd；信任继承 pi；扩展 PM-S05 分支查看与切换（输入框项目区徽标+浮窗切换） |
 | 02 | 会话管理 | prd/02_session_management.md | PRD 已确认 | 多会话并行；多窗口画布；复用 pi session；扩展 SM-S08 导出会话交接包（右键导出 ZIP＝仅原始完整转录一份不加旁挂元信息，零新增依赖自建打包器，落盘沿用「用户亲手选定路径」围栏） |
-| 03 | 对话与消息 | prd/03_conversation.md | PRD 已确认 | 流式响应、Markdown/Mermaid、取消、历史；扩展：会话历史导航 CV-S06（主会话时间线+浮窗预览+点击定位）、斜杠命令 CV-S08（输入 / 浮窗选择 pi 生态命令，codex 风格美化）、消息队列 CV-S09（忙时入队+徽标）、输入历史翻阅 CV-S10（空输入 ↑/↓）、Todo 面板 CV-S11（输入框上方只读+折叠面板，复用 pi todo 工具 details 快照，依赖模块 04 TE-S05 IPC 透传）、目标可见面 CV-S14（v6.36，「+」浮窗目标入口+状态位+操作浮窗+设置卡+终局证据卡，三 RPC，消费 pi-goal details）、目标跟踪面板 CV-S15（步骤级，右侧抽屉，复用 rpiv-todo 转录全量 + 新 RPC conversation/getTodoSnapshot） |
+| 03 | 对话与消息 | prd/03_conversation.md | PRD 已确认 | 流式响应、Markdown/Mermaid、取消、历史；扩展：会话历史导航 CV-S06（主会话时间线+浮窗预览+点击定位）、斜杠命令 CV-S08（输入 / 浮窗选择 pi 生态命令，codex 风格美化）、消息队列 CV-S09（忙时入队+徽标）、输入历史翻阅 CV-S10（空输入 ↑/↓）、Todo 面板 CV-S11（输入框上方只读+折叠面板，复用 pi todo 工具 details 快照，依赖模块 04 TE-S05 IPC 透传）、目标可见面 CV-S14（v6.41，「+」浮窗目标入口+状态位+操作浮窗+设置卡+终局证据卡，三 RPC，消费 pi-goal details）、目标跟踪面板 CV-S15（步骤级，右侧抽屉，复用 rpiv-todo 转录全量 + 新 RPC conversation/getTodoSnapshot） |
 | 04 | 工具执行展示 | prd/04_tool_execution.md | PRD 已确认 | tool 卡片、并排 Diff、状态流转；扩展 TE-S05 tool.completed.result 增加可选 details 透传（为模块 03 CV-S11 等结构化消费场景提供 IPC 支撑） |
 | 05 | 模型与 Provider 配置 | prd/05_model_provider.md | PRD 已确认 | models.json 可视化编辑、密钥安全、全局+会话模型；扩展：思考级别选择（输入框）、上下文 1M 配置 |
-| 06 | 子 Agent 管理 | prd/06_subagent_management.md | PRD 已确认 | 主会话状态联动、Tab 栏+结果视图监控、停止级联/单个终止 |
+| 06 | 子 Agent 管理 | prd/06_subagent_management.md | PRD 已确认 | 主会话状态联动、消息流内 Agent 行监控（行内展开过程）、停止级联/单个终止 |
 | 07 | 版本更新与安装包（pi 运行时） | prd/07_installer_update.md | PRD 已确认 | 同一套完整更新体系：设置页「版本更新」分区（forge 版本 + 组件清单 + 手动更新，**已实现**）；Windows 安装包、首启静默预装推荐组件、应用自更新（GitHub Releases 提示+手动）、引擎-插件联动更新（**待开发**） |
 | 08 | UI 国际化（中/英） | prd/08_ui_i18n.md | 已完成 | 自研轻量 composable，仅 UI 静态文案；zh-CN/en/跟随系统，localStorage 持久化，主进程零改动；2026-09-22 交付（typecheck/单测/浏览器三态验收通过） |
 | 09 | Skill 管理 | prd/09_skill_management.md | 开发中 | 设置页 Skills 分区：列表（全局+项目级）、导入本地文件夹、模板新建、删除（回收站优先）；四方法 skill/* RPC；代码与单测/mock 链路已完成，真机（Electron 实应用 + Windows 回收站 AC-09-10）待验收 |
@@ -37,7 +37,7 @@
 | **CV-S11 ↔ TE-S05** | **CV-S11 消费 TE-S05 透传的 details 字段** | **模块 03 + 模块 04** | **输入框上方 todo 面板（2026-09-10）** |
 | 模块 12 ↔ 模块 11 | 代码树行尾复用 git/getStatus 变更集标注 M/A/D/U | 模块 12 + 11 | 内置代码浏览器（2026-10-01） |
 | **CE-S11 → 模块 12** | **Git 提交历史视图：新增 git/getCommitLog·git/getCommitDetail·git/getCommitFileDiff 三 RPC（复用模块 11 的 gitService 底座，不新增写入语义）；UI 落在模块 12 左栏第三视图** | **模块 12 自含** | **Zed 同款提交历史浏览 + 提交人（2026-10-08，PRD 12 §3.7 / api/11 §6~§8）** |
-| **CV-S14 → 模块 03/04** | **目标可见面：新增 goal/status·goal/getSettings·goal/saveSettings 三 RPC（读会话转录的 goal-state + 读写 `<agentDir>/pi-goal.json`）；CV-S14 消费 pi-goal 终局工具的 details（TE-S05）** | **模块 03 + 模块 04** | **输入框 `+` 浮窗（附件/目标）+ 目标状态位 + 操作浮窗（编辑/暂停/恢复/清除）+ 设置页目标卡 + 终局证据卡（v6.36）** |
+| **CV-S14 → 模块 03/04** | **目标可见面：新增 goal/status·goal/getSettings·goal/saveSettings 三 RPC（读会话转录的 goal-state + 读写 `<agentDir>/pi-goal.json`）；CV-S14 消费 pi-goal 终局工具的 details（TE-S05）** | **模块 03 + 模块 04** | **输入框 `+` 浮窗（附件/目标）+ 目标状态位 + 操作浮窗（编辑/暂停/恢复/清除）+ 设置页目标卡 + 终局证据卡（v6.41）** |
 | **CV-S15 → 模块 03/04** | **目标跟踪面板：新增 1 个 RPC `conversation/getTodoSnapshot`（读会话转录 `rpiv-todo-state`，返回 TodoSnapshot）；步骤只读 rpiv-todo 转录、不改插件源码；goalBridge 在 before_agent_start 补 todo 引导** | **模块 03 + 模块 04** | **点状态位打开右侧抽屉：目标全文/状态/用量 + 全量步骤清单（完成数/进度条/当前高亮）+ 编辑/暂停/恢复/清除，重启与历史会话可恢复** |
 
 ## 更新规则

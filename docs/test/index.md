@@ -11,7 +11,7 @@
 | 03 | 对话与消息 | test/03_conversation/coverage-matrix.md | 已确认（含 CV-S14 目标可见面、CV-S15 顶部灵动岛） | e2e.md（流式/XSS/会话历史导航/斜杠命令/Todo 面板/ask_user_question 问卷/目标可见面全路径/灵动岛全路径含流程图）；test-cases-change-log.md（本次变更说明） | 03 |
 | 04 | 工具执行展示 | test/04_tool/coverage-matrix.md | 已确认 | e2e.md（Diff）| 04 |
 | 05 | 模型与 Provider | test/05_model/coverage-matrix.md | 已确认 | api.md（keychain）+ 扩展 MP-S05/MP-S06（思考级别/上下文 1M）| 05 |
-| 06 | 子 Agent 管理 | test/06_subagent/coverage-matrix.md | 已确认 | unit.md（状态机/门控/兜底）+ e2e.md（Tab 栏/结果视图/停止级联）| 06 |
+| 06 | 子 Agent 管理 | test/06_subagent/coverage-matrix.md | 已确认 | unit.md（状态机/门控/兜底）+ e2e.md（Agent 行/行内展开/停止级联）| 06 |
 | 07 | 版本更新与安装包（pi 运行时） | test/07_pi/coverage-matrix.md | 已确认 | 内嵌矩阵（unit + e2e）| 07 |
 | 12 | 内置代码浏览器 | test/12_code_explorer/coverage-matrix.md | 已确认（含扩展 CE-S11）| unit.md（diff 解析/树聚合/布局降级/取数编排/头像派生）+ api.md（CE-S11 三 RPC，**真 git 仓库 fixture**）+ e2e.md（三视图/提交详情/两级取数时序/空态）| 12 |
 | 14 | 首次使用指引蒙层 | test/14_onboarding/coverage-matrix.md | 已确认（2026-10-09 随代码交付）| e2e.md（逐步骤量洞/卡片 rect、锚点可见性探针、红探针记录、实拍脚本）；unit 内嵌矩阵（`resolveStartupFlags` 5 例）| 14 |
@@ -48,7 +48,7 @@
 > 对应 PRD 03 CV-S14（AC-CV-056~067），完整版见 `test/03_conversation/test-cases-change-log.md`。
 
 - **①改了哪些用例**：`03_conversation/coverage-matrix.md` 新增第 0 步数据关系网（5 实体）/验证关系网（AC-CV-056~064 共 9 条，其中写入类 7 条）/边界契约表（BC-CV-005~009，均标注单测/fixture 或 e2e 测试路径）；新增「CV-S14 主流程」覆盖基线 9 条 AC（056~064）+ unit（U-CV-026~034）+ api（A-CV-017~020）+ e2e 索引（GOAL-E2E-001~008 / SETTINGS-E2E-001）；几何段占位 `AC-GOAL-GEO-001~003` 回填为正式 `AC-CV-065~067`。`e2e.md` 新增「CV-S14 全路径」9 条用例正文 + 覆盖汇总。
-- **②为什么改**：QA 评审 P0-1（测试设计缺档、无关系网/变更说明）、R02 配套（PRD 补 CV-S14 后 AC 需回填正式编号）；把 v6.36 已实现的 goal 可见面纳入可核验的测试设计，覆盖 3 个 P0（状态机/设置/终局 details）与相关 P1。
+- **②为什么改**：QA 评审 P0-1（测试设计缺档、无关系网/变更说明）、R02 配套（PRD 补 CV-S14 后 AC 需回填正式编号）；把 v6.41 已实现的 goal 可见面纳入可核验的测试设计，覆盖 3 个 P0（状态机/设置/终局 details）与相关 P1。
 - **③哪些是回归项**：U-CV-028（goalStatus 14 例）、U-CV-029（goalPhase 13 例，含 waiting 映射修复）、U-CV-030（goalChipLabel 6 例）、U-CV-034（goalToolDetails 9 例，含英文前缀剥离）、U-CV-033（piGoalSettings 7 例）、U-GOAL-GEO-001（几何 6 例）、GEOM-E2E-001~007、E-CV-001 发送链路、AC-CV-009（CV-S04 cancelStream）、TE-S05 details 透传；以上均为既有功能，共享同一份数据/通道，优先级不低于 P1。新增项：GOAL-E2E-001~008、SETTINGS-E2E-001、U-CV-027/031/032/039、A-CV-017~020、BC-CV-012；阶段4返工补 AC-CV-061 取消流保护用例（`goalStatusClearGuard.test.ts` 6 条 + `goalStage2AWiring.test.ts` 6 条）。forge-ui 单测最新终值见下方（629）。
 - **追加（2026-12-18，状态位隐藏轮次）**：AC-CV-058 口径改为「所有相位显示状态词、不显示自动轮次/∞」，悬停 title 剥掉 automatic 段但保留等待原因；`goalChipLabel.test.ts` / `goalMenuTitle.test.ts` 各 +1 条断言用例（forge-ui 单测 609 → **611**，实跑 611/611）；`goal.spec.ts` E-GOAL-001 与 `goalVisibleSurface.spec.ts` GOAL-E2E-003/004 断言同步；用量摘要（GOAL-E2E-007）与终局卡片（GOAL-E2E-008）不在本次范围、复跑通过。详见 `test/03_conversation/test-cases-change-log.md`。
 

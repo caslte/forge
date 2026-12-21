@@ -1,4 +1,4 @@
-# 本次测试用例变更说明：CV-S14 目标可见面（v6.36）
+# 本次测试用例变更说明：CV-S14 目标可见面（v6.41）
 
 - 日期：2026-12-18
 - 关联返工单：`C:\works\ai_work\_pm\forge\goal-rework-list-20261218.md`（R01 / R02）
@@ -21,7 +21,7 @@
 
 - QA 只读评审 P0-1：`coverage-matrix.md` 此前只补了「浮窗几何」3 条 AC，缺数据关系网 / 验证关系网 / 本次测试用例变更说明，按用户硬规矩「缺变更说明直接退回」。本次把第 0 步门禁两张关系网 + 边界契约表补齐，并把变更说明独立成文。
 - R02 配套：PRD 此前无 goal 功能点正文，CV-S12 编号被 ask_user_question 占用的同时又被 goal 索引引用（撞号）。PRD 已新增未占用编号 CV-S14 + AC-CV-056~067，测试设计必须同步引用新编号、回填几何段的 `AC-GOAL-GEO-*` 占位，禁止自造编号。
-- 覆盖缺口：v6.36 已实现的 goal 可见面（入口 / 目标模式 / 状态位 / 操作浮窗 / 编辑 / 暂停恢复清除 / 设置 / 终局 details / 几何）此前无测试设计。本次按 PRD 功能点逐条落到 unit / api / e2e，重点覆盖 QA 的 3 个 P0（状态机与入口、设置读写、终局 details 断链）及相关 P1。
+- 覆盖缺口：v6.41 已实现的 goal 可见面（入口 / 目标模式 / 状态位 / 操作浮窗 / 编辑 / 暂停恢复清除 / 设置 / 终局 details / 几何）此前无测试设计。本次按 PRD 功能点逐条落到 unit / api / e2e，重点覆盖 QA 的 3 个 P0（状态机与入口、设置读写、终局 details 断链）及相关 P1。
 
 ## ③ 哪些是回归项（本次未改、但共享同一份数据 / 通道，优先级不低于 P1）
 
@@ -141,7 +141,7 @@
 | `prd/03_conversation.md` | CV-S15 降级与空态、交互与反馈、异常与边界、AC-CV-073 改为「不渲染步骤区 / 不显示引导文案」 |
 | `coverage-matrix.md` | AC-CV-073 验证关系网与覆盖基线、TRACK-E2E-001/005 描述同步（四区、无引导文案、无空步骤区） |
 | `e2e.md` | TRACK-E2E-005 正文/汇总表、TRACK-E2E-004 负向断言同步 |
-| `changelog.md` | v6.37 补「无 todo 空态不显示引导文案 / 空步骤区」 |
+| `changelog.md` | v6.42 补「无 todo 空态不显示引导文案 / 空步骤区」 |
 
 **为什么改**：用户裁定「目标进行中就够了，没有步骤时后面这段不要显示」——原空态引导文案「目标进行中，暂无步骤；可让模型先拆步（它会用 todo 把目标拆成 3–8 步并逐步更新）」整段移除，连同空步骤区 / 进度条一起不渲染；有步骤时清单 / 完成数 / 进度条行为不变。
 
@@ -179,7 +179,7 @@
 | `piRuntime.test.ts` | 追加 3 条 `applyForgeAgentEnv` 用例：未设置时写入 `PI_CODING_AGENT_DIR` / 外部已设时保留（`??=`）/ 路径原样且不碰 `PI_MEMORY_DIR`；该文件 6 → 9 条，9/9 |
 | `prd/03_conversation.md` | CV-S14 完成报告中文化规则补实现前提：模板与 `continuationLimits` 均从 `<userData>/agent` 读、启动须钉根；复用 AC-CV-064/065，未新增 AC |
 | `coverage-matrix.md` | 新增 U-CV-040（启动 env 接线覆盖点），挂到 AC-CV-064 覆盖基线；此文档无执行数字（按契约矩阵不记执行状态），数字在下方说明 |
-| `changelog.md` | v6.37「目标完成输出中文化」小节补根因说明；desktop 数字更新 484/478/3/3 |
+| `changelog.md` | v6.42「目标完成输出中文化」小节补根因说明；desktop 数字更新 484/478/3/3 |
 | `test/index.md` | 补本轮变更说明与数字同步 |
 
 **为什么改**：根因是主进程只设了 `PI_MEMORY_DIR`、未设 `PI_CODING_AGENT_DIR`，in-process pi-goal 经 `getAgentDir()` 回落 `~/.pi/agent`，读不到 `<userData>/agent` 的中文模板与轮次设置。必须有可复现用例锁住「未设置写入 / 已设置保留 / 路径原样且不碰 `PI_MEMORY_DIR`」三个边界；进程级只读脚本已证明钉根后 `getAgentDir()` 指向 Forge 自有目录、配置与模板可读、`~/.pi` 无改写。
@@ -199,7 +199,7 @@
 | `prototypes/goal-tracker-demo.html` | `.tk-close` 同步 `padding: 0; flex: none` 口径 |
 | `prd/03_conversation.md` | CV-S15 交互与反馈补充图标按钮显式 `padding: 0` 的界面约定；未新增 AC（归 AC-CV-068） |
 | `e2e.md` | TRACK-E2E-001 断言与汇总表补关闭按钮几何项 |
-| `changelog.md` | v6.37 补关闭按钮几何修正小节（现象/根因/修复/回归锁） |
+| `changelog.md` | v6.42 补关闭按钮几何修正小节（现象/根因/修复/回归锁） |
 
 **为什么改**：用户报告关闭按钮变形。根因是全局 `button { padding: 6px 14px }` 未被覆盖，固定 26×26 按钮的内容盒被挤成 0、`×` 溢出，实测按钮宽 30px。补一条几何断言防止回归。
 
@@ -239,7 +239,7 @@
 | `GoalTrackerPanel.vue`（产品代码，随本轮一并改） | 步骤几何收敛为 `.steps` 上的 CSS 变量（`--mk-size`/`--step-pad-x`/`--step-pad-y`/`--step-gap`/`--mk-offset-y`/`--step-line-w`），`.step-line` 用 `calc()` 从圈底连到下一圈顶；`.step.current` 边框改 `inset box-shadow` 不占位 |
 | `prototypes/goal-tracker-demo.html` | 同步同一变量口径与 `inset box-shadow` 高亮 |
 | `prd/03_conversation.md` | CV-S15 交互与反馈补「圈同轴、线连续且对准圆心、高亮不挤动」；未新增 AC（归 AC-CV-069） |
-| `e2e.md` / `coverage-matrix.md` / `changelog.md` | TRACK-E2E-002 正文与索引、AC-CV-069 覆盖基线、changelog v6.37 同步 |
+| `e2e.md` / `coverage-matrix.md` / `changelog.md` | TRACK-E2E-002 正文与索引、AC-CV-069 覆盖基线、changelog v6.42 同步 |
 
 **为什么改**：用户截图反馈步骤圆圈没对齐、连线是断的。根因是写死像素的线定位与当前行边框占位；修复后用几何断言锁住，防止回归。
 
