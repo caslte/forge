@@ -298,6 +298,30 @@ test('loadPiSessionHistory 未压缩会话不产生任何 system 标记', async 
   }
 });
 
+test('loadPiSessionHistory 跳过 system 消息：不得变成无名字的工具行（2026-12-19 用户截图「工具行在 Goal 气泡上方」）', async () => {
+  const root = makeTempDir();
+  try {
+    const file = path.join(root, 'session.jsonl');
+    fs.writeFileSync(file, [
+      { type: 'session', version: 3, id: 'pi-session-system', timestamp: '2026-01-01T00:00:00Z', cwd: root },
+      // pi 每个会话开头都会写一条 system 消息（真实转录 entry[6]，content 为空、带 sections）
+      { type: 'message', id: 'sys-1', parentId: null, timestamp: '2026-01-01T00:00:00.5Z', message: { role: 'system', content: '', sections: { preamble: 'You are a coding assistant' } } },
+      { type: 'message', id: 'm1', parentId: 'sys-1', timestamp: '2026-01-01T00:00:01Z', message: { role: 'user', content: '/goal 循环1-5', timestamp: Date.parse('2026-01-01T00:00:01Z') } },
+      { type: 'message', id: 'm2', parentId: 'm1', timestamp: '2026-01-01T00:00:02Z', message: { role: 'toolResult', toolCallId: 'call-1', toolName: 'todo', content: [{ type: 'text', text: 'Created #1' }] } },
+    ].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+
+    const history = await loadPiSessionHistory(file);
+
+    assert.deepEqual(history.map((m) => ({ role: m.role, content: m.content })), [
+      { role: 'user', content: '/goal 循环1-5' },
+      { role: 'tool', content: 'Created #1' },
+    ], 'system 消息不得出现在历史里；用户消息必须在工具行之前');
+    assert.equal(history.some((m) => m.role === 'tool' && m.toolName === undefined), false, '不得留下无名字的工具行');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('loadPiSessionHistory 损坏 JSONL 给出可读错误（P2-D 异常降级）', async () => {
   const root = makeTempDir();
   try {

@@ -16,6 +16,7 @@ import { test } from 'node:test';
 import {
   GOAL_SUMMARY_TEMPLATE_FILE,
   GOAL_SUMMARY_TEMPLATE_ZH,
+  GOAL_SUMMARY_TEMPLATE_ZH_LEGACY,
   ensureGoalSummaryTemplate,
 } from '../../src/pi/piGoalSummaryTemplate.ts';
 
@@ -30,13 +31,52 @@ function readSettings(dir: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(dir, 'pi-goal.json'), 'utf8')) as Record<string, unknown>;
 }
 
-test('模板正文含五个中文标题，不含 pi-goal 默认英文标题', () => {
-  for (const heading of ['## 目标', '## 结果', '## 改动', '## 验证', '## 备注（可选）']) {
+test('模板正文含五个中文分节标题（标准字号加粗，非 Markdown 标题），不含 pi-goal 默认英文标题', () => {
+  for (const heading of ['**目标**', '**结果**', '**改动**', '**验证**', '**备注（可选）**']) {
     assert.ok(GOAL_SUMMARY_TEMPLATE_ZH.includes(heading), `${heading} 应在模板里`);
+  }
+  for (const heading of ['## 目标', '## 结果', '## 改动', '## 验证', '## 备注']) {
+    assert.equal(GOAL_SUMMARY_TEMPLATE_ZH.includes(heading), false, `${heading} 不应再出现（会渲染成大号 h2）`);
   }
   for (const heading of ['## Goal', '## Outcome', '## Changes', '## Verification', '## Notes']) {
     assert.equal(GOAL_SUMMARY_TEMPLATE_ZH.includes(heading), false, `${heading} 不应出现`);
   }
+});
+
+test('迁移：旧默认模板（## 标题版）→ 启动时升级为新默认', () => {
+  const dir = tempAgentDir();
+  const templatePath = path.join(dir, GOAL_SUMMARY_TEMPLATE_FILE);
+  fs.writeFileSync(templatePath, GOAL_SUMMARY_TEMPLATE_ZH_LEGACY, 'utf8');
+  ensureGoalSummaryTemplate(dir);
+  assert.equal(fs.readFileSync(templatePath, 'utf8'), GOAL_SUMMARY_TEMPLATE_ZH);
+});
+
+test('迁移：旧默认带 CRLF 与首尾空白 → 仍识别并升级', () => {
+  const dir = tempAgentDir();
+  const templatePath = path.join(dir, GOAL_SUMMARY_TEMPLATE_FILE);
+  const crlf = `\r\n\r\n${GOAL_SUMMARY_TEMPLATE_ZH_LEGACY.replace(/\n/g, '\r\n')}\r\n`;
+  fs.writeFileSync(templatePath, crlf, 'utf8');
+  ensureGoalSummaryTemplate(dir);
+  assert.equal(fs.readFileSync(templatePath, 'utf8'), GOAL_SUMMARY_TEMPLATE_ZH);
+});
+
+test('迁移：用户自定义模板哪怕带 ## 标题 → 逐字节保留', () => {
+  const dir = tempAgentDir();
+  const templatePath = path.join(dir, GOAL_SUMMARY_TEMPLATE_FILE);
+  const custom = '## 我的目标\r\n\r\n用户自己改过的模板，不得覆盖。\r\n';
+  fs.writeFileSync(templatePath, custom, 'utf8');
+  ensureGoalSummaryTemplate(dir);
+  assert.equal(fs.readFileSync(templatePath, 'utf8'), custom);
+});
+
+test('迁移：已是新默认 → 不改写（mtime 不动）', () => {
+  const dir = tempAgentDir();
+  ensureGoalSummaryTemplate(dir);
+  const templatePath = path.join(dir, GOAL_SUMMARY_TEMPLATE_FILE);
+  const stamp = new Date('2020-01-01T00:00:00Z');
+  fs.utimesSync(templatePath, stamp, stamp);
+  ensureGoalSummaryTemplate(dir);
+  assert.equal(fs.statSync(templatePath).mtimeMs, stamp.getTime());
 });
 
 test('pi-goal.json 不存在 → 新建并写入中文模板名', () => {

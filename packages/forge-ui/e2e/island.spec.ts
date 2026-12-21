@@ -1,0 +1,1120 @@
+/**
+ * CV-S15 顶部灵动岛全路径 E2E（2026-12-21）。
+ *
+ * 覆盖 docs/test/03_conversation/e2e.md 的 ISLAND-E2E-001~009。
+ * 灵动岛替换四处旧入口（右侧目标抽屉 / 输入框上方 TodoPanel / AskUserQuestionPanel / GoalDialog），
+ * 旧 spec（trackGoalPanel / todoPanel）已删除，覆盖迁入本文件。
+ *
+ * 几何口径（2026-12-21 当前实现；本文件只用相对关系，不写死绝对像素）：
+ * - 岛占据对话顶栏那一行：`.island-root{top:0; translateY(-顶栏高)}`，与顶栏左右按钮错开
+ * - 岛底到首条消息顶边的净间距由产品公式推出（不写死）：岛整体在顶栏带内 → padTop=18；
+ *   岛底伸到顶栏下沿之下 → padTop=(岛高−上移量)+14。两种分支都断言「首条消息 = 岛底 + 期望间距」。
+ * - 1024 宽同值
+ * 断言一律用相对关系 + 容差（岛顶≈顶栏顶 0±2、间距按公式 ±2、岛不出屏、岛与输入框不重叠），
+ * 不硬编码 12/18/8 旧常量，也不写死某次实测的绝对像素。
+ *
+ * 注意：量「岛」要量 `.island`（岛体），不能量 `.island-root`——后者是全宽绝对定位外层容器，
+ * 高度随岛体撑开，拿它的 bottom 算间距会恒等于 padTop，永远绿。
+ * 另：本用例中途注入过一条 ask 请求，之后岛上有多行（请求行 + 目标行 + 任务行），
+ * 所以「收起态」不等于「单行 36px 高」，间距必须按实测岛高代入公式，不能套单行常量。
+ *
+ * 自动化等级：mock-backend（window.__forgeMock.seed / emit 驱动，无真实 pi 进程）。
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { attachHealthGuards, waitForMock, seedSessions, seedHistory, expandAllProjects } from './helpers/index';
+
+declare global {
+  interface Window {
+    __islandSent?: Array<{ sid: unknown; content: unknown }>;
+    __islandCancels?: number;
+  }
+}
+
+const SESSION_ID = 'e2e-island-session';
+const OTHER_SESSION_ID = 'e2e-island-other';
+const GOAL_PLACEHOLDER = '描述你的目标，越具体越容易达成';
+
+/** 岛与首条消息的净间距基准（展开态）：岛底伸到顶栏下沿之下时的固定留白 */
+const GAP_MSGS = 14;
+const GAP_MSGS_TOL = 2;
+/** 岛整体落在顶栏带内（岛底 ≤ 消息区顶）时的固定 padTop */
+const PAD_COLLAPSED = 18;
+/** 岛顶与顶栏顶的对齐容差（基准 0px，容差 ±2） */
+const TOP_TOL = 2;
+
+function mkSession(id: string, alias: string): Record<string, unknown> {
+  return {
+    sessionId: id,
+    projectPath: 'D:/work/aiwork/forge',
+    alias,
+    status: 'idle',
+    lastActiveAt: new Date().toISOString(),
+  };
+}
+
+/** 打开会话（v6.26 项目默认收起，必须 expandAllProjects） */
+async function openSession(page: Page, alias = '岛会话'): Promise<void> {
+  await page.goto('/');
+  await waitForMock(page);
+  await seedSessions(page, [mkSession(SESSION_ID, '岛会话'), mkSession(OTHER_SESSION_ID, '其它会话')]);
+  // 一条历史消息：避免空会话 hero 态把输入框浮到消息区中央，遮挡岛
+  const opener = [{ id: 'm1', role: 'user', content: '开始一个目标', ts: '2026-12-21T01:00:00.000Z' }];
+  await seedHistory(page, SESSION_ID, opener);
+  await seedHistory(page, OTHER_SESSION_ID, opener);
+  await page.reload();
+  await waitForMock(page);
+  await expect(page.locator('.tree-panel')).toBeVisible();
+  await expandAllProjects(page);
+  await page.getByText(alias, { exact: true }).click();
+  await waitForMock(page);
+  await expect(page.locator('.compose-box')).toBeVisible();
+}
+
+/** 注入状态串（null = 清除） */
+async function emitStatus(page: Page, text: string | null, sid = SESSION_ID): Promise<void> {
+  await page.evaluate(
+    ({ sessionId, t }) => window.__forgeMock!.emit(sessionId, 'goal.statusChanged', { text: t }),
+    { sessionId: sid, t: text },
+  );
+}
+
+/** 注入 goal/status 快照（目标全文 + 用量） */
+async function seedGoal(page: Page, goal: Record<string, unknown> | null): Promise<void> {
+  await page.evaluate((g) => {
+    window.__forgeMock!.seed('goal/status', () => ({ code: 0, message: 'ok', data: { goal: g } }));
+  }, goal);
+}
+
+/** 注入 getTodoSnapshot 的 RPC 返回（重启恢复源）；onlySessionId 之外的会话返回 null（隔离） */
+async function seedTodoRpc(
+  page: Page,
+  snapshot: Record<string, unknown> | null,
+  code = 0,
+  onlySessionId?: string,
+  delayMs = 0,
+): Promise<void> {
+  await page.evaluate(
+    ({ snap, c, only, delay }) =>
+      window.__forgeMock!.seed('conversation/getTodoSnapshot', (params) => {
+        if (only !== undefined && params['sessionId'] !== only) {
+          return { code: 0, message: 'ok', data: { snapshot: null } };
+        }
+        const envelope =
+          c === 0
+            ? { code: 0, message: 'ok', data: { snapshot: snap } }
+            : { code: c, message: '读取步骤快照失败', data: null };
+        if (delay > 0) {
+          return new Promise<Record<string, unknown>>((resolve) => setTimeout(() => resolve(envelope), delay));
+        }
+        return envelope;
+      }),
+    { snap: snapshot, c: code, only: onlySessionId, delay: delayMs },
+  );
+}
+
+/** 注入一条实时 todo 工具完成事件（rpiv-todo details 形状） */
+async function emitTodo(
+  page: Page,
+  tasks: Array<Record<string, unknown>>,
+  nextId: number,
+  sid = SESSION_ID,
+): Promise<void> {
+  await page.evaluate(
+    ({ tasks: ts, nextId: nid, sessionId }) => {
+      const id = 'island-todo-' + Math.random().toString(36).slice(2);
+      const tool = { name: 'todo', input: {} };
+      window.__forgeMock!.emit(sessionId, 'tool.started', { toolEventId: id, tool });
+      window.__forgeMock!.emit(sessionId, 'tool.completed', {
+        toolEventId: id,
+        tool,
+        result: { text: '', image: null, details: { action: 'update', params: {}, tasks: ts, nextId: nid } },
+      });
+    },
+    { tasks, nextId, sessionId: sid },
+  );
+}
+
+/** spy 发送与 cancelStream（返回成功信封，避免残留 streaming） */
+async function spySends(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    window.__islandSent = [];
+    window.__forgeMock!.seed('conversation/sendMessage', (p) => {
+      window.__islandSent!.push({ sid: p['sessionId'], content: p['content'] });
+      return { code: 0, message: 'ok', data: null };
+    });
+    window.__islandCancels = 0;
+    window.__forgeMock!.seed('conversation/cancelStream', () => {
+      window.__islandCancels = (window.__islandCancels ?? 0) + 1;
+      return { code: 0, message: 'ok', data: { clearedMessages: [] } };
+    });
+  });
+}
+
+async function sentCommands(page: Page): Promise<Array<{ sid: unknown; content: unknown }>> {
+  return page.evaluate(() => window.__islandSent ?? []);
+}
+
+/** 目标快照（含全文 + 用量） */
+const GOAL_SNAPSHOT: Record<string, unknown> = {
+  text: '排查并修复设置页保存失败：数字框输入非整数时保存会抛异常',
+  status: 'active',
+  id: 'g-island-1',
+  iteration: 2,
+  automaticModelTurns: 3,
+  tokenBudget: 100000,
+  tokensUsed: 18000,
+  timeUsedSeconds: 452,
+  toolFreeRepeatCount: 1,
+};
+
+/** 3 步任务快照（1 完成 + 1 进行中 + 1 待办） */
+const TASKS_3 = [
+  { id: 1, subject: '复现崩溃', status: 'completed' },
+  { id: 2, subject: '修 parseField', status: 'in_progress', activeForm: '改类型判断' },
+  { id: 3, subject: '跑回归', status: 'pending' },
+];
+
+/** 目标行（.irow[data-kind="goal"]） */
+const goalRow = (page: Page) => page.locator('.island .irow[data-kind="goal"]');
+/** 任务行 */
+const taskRow = (page: Page) => page.locator('.island .irow[data-kind="task"]');
+/** 请求行（ask 或 goal-request） */
+const reqRow = (page: Page) => page.locator('.island .irow[data-kind="ask"], .island .irow[data-kind="goal-request"]');
+/** 展开区（.idetail） */
+const detail = (page: Page) => page.locator('.island .idetail');
+
+/** 进入目标模式：点 + → 浮窗第二项「目标」 */
+async function enterGoalMode(page: Page): Promise<void> {
+  await page.locator('.plus-btn').click();
+  await expect(page.locator('.add-menu')).toBeVisible();
+  await page.locator('.add-menu .menu-item').nth(1).click();
+}
+
+/**
+ * 等目标快照加载完（岛的目标行 key = `goal:<id>`，快照到达前 id 为 null、到达后变真 id，
+ * key 变化会让整行 DOM 被重建 → 点按钮时元素被 detach）。
+ * 快照到达的可见信号：目标行开始显示「已运行」时长（rmeta 来自快照的 timeUsedSeconds）。
+ */
+async function waitGoalReady(page: Page): Promise<void> {
+  await expect(goalRow(page)).toContainText('7m32s');
+}
+
+/**
+ * 点一行并确保它展开了。
+ *
+ * 为什么不能只点一次：目标行的 key 是 `goal:<id>`，goal/status 快照到达前 id 为 null、
+ * 到达后变真 id → 整行 DOM 被重建；若点击正好落在重建前后之间，点击会丢（或落到被替换
+ * 的旧节点上）。这里以「展开区出现」为成功判据重试点击，直到展开或超时。
+ */
+async function clickRowUntilOpen(page: Page, row: ReturnType<typeof goalRow>): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if ((await detail(page).count()) > 0) return;
+    await row.click();
+    try {
+      await expect(detail(page)).toHaveCount(1, { timeout: 2000 });
+      return;
+    } catch {
+      // 点击落在重建前后的空档：重定位后再点
+    }
+  }
+  await expect(detail(page), '点了 5 次仍未展开').toHaveCount(1);
+}
+
+/**
+ * 点目标行并确保**目标卡**展开了（不是只看有没有展开区）。
+ *
+ * 为什么不能只点一次：岛有两条会改 `openKey` 的路径 —— 用户点击 `toggleRow`，
+ * 和新请求到达时的 `watch(requestId)` 自动展开。007 场景里 ask/goal-request 刚到达、
+ * 自动展开与这次点击会竞争，偶尔把展开停在请求行上。这里以「目标行 aria-expanded=true
+ * 且目标卡可见」为成功判据重试。
+ */
+async function openGoalCard(page: Page): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if ((await page.locator('.island .island-goal-card').count()) > 0) return;
+    await goalRow(page).click();
+    try {
+      await expect(goalRow(page)).toHaveAttribute('aria-expanded', 'true', { timeout: 2000 });
+      await expect(page.locator('.island .island-goal-card')).toBeVisible({ timeout: 2000 });
+      return;
+    } catch {
+      // 展开被别的行抢走（或点击落在行重建空档）：重定位后再点
+    }
+  }
+  await expect(page.locator('.island .island-goal-card'), '点了 5 次目标行仍未展开').toBeVisible();
+}
+
+// ===== ISLAND-E2E-001 收起态：统一容器与等宽行 =====
+
+test('ISLAND-E2E-001 收起态：顶部居中统一容器、目标行状态+已运行、任务行 x/y、无条目不渲染', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  // 无目标无任务：整岛不渲染
+  await expect(page.locator('.island')).toHaveCount(0);
+
+  // 场景一：目标活跃 + 有任务
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+
+  const island = page.locator('.island');
+  await expect(island).toHaveCount(1);
+
+  // 只有一个统一容器（不存在第二条独立胶囊）
+  await expect(page.locator('.island-root')).toHaveCount(1);
+
+  // 排序：目标 → 任务
+  const kinds = await page.locator('.island .irow').evaluateAll((els) =>
+    els.map((el) => (el as HTMLElement).dataset.kind),
+  );
+  expect(kinds).toEqual(['goal', 'task']);
+
+  // 目标行：状态词「进行中」+ 已运行（452s = 7m32s），不含 token / 轮次
+  await expect(goalRow(page)).toContainText('进行中');
+  await expect(goalRow(page)).toContainText('7m32s');
+  await expect(goalRow(page)).not.toContainText('token');
+  await expect(goalRow(page)).not.toContainText('3/25');
+  await expect(goalRow(page)).not.toContainText('automatic');
+
+  // 任务行：进度圆点 + x/y（1/3）
+  await expect(taskRow(page)).toContainText('任务');
+  await expect(taskRow(page)).toContainText('1/3');
+  await expect(page.locator('.island .irow[data-kind="task"] .dots')).toBeVisible();
+
+  // 等宽行：各行 getBoundingClientRect().width 相等（容差 1px）
+  const widths = await page.locator('.island .irow').evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().width),
+  );
+  expect(widths.length).toBe(2);
+  expect(Math.abs(widths[0] - widths[1])).toBeLessThanOrEqual(1);
+
+  // 行间分隔线：第二行 border-top 存在
+  const borderTop = await taskRow(page).evaluate((el) => getComputedStyle(el).borderTopWidth);
+  expect(parseFloat(borderTop)).toBeGreaterThan(0);
+
+  // 岛与顶栏带的相对关系（2026-12-21 定稿口径）。
+  //
+  // 实现：`.island-root{top:0; translateY(-topOffsetPx)}`，`topOffsetPx = max(0, 消息区顶 − 顶栏顶)`
+  // （ConversationView.measureIslandAnchors 用 `.app-toolbar` 实测，不写死像素）
+  // → 岛**占据顶栏那一行**（与顶栏左右两端的按钮错开），而不是贴在顶栏下沿。
+  // 判据全部用相对关系 + 容差，不写死像素：
+  //   ① 岛顶 ≈ 顶栏顶（±TOP_TOL）：岛确实落在顶栏那一行；
+  //   ② 上移量 = 消息区顶 − 顶栏顶：岛顶由顶栏高度推出来，顶栏改版自动跟随；
+  //   ③ 岛顶不低于视口顶、岛底不越出视口：岛不出屏。
+  // 岛底与消息的遮挡关系不在这里判（岛底会伸到消息区顶之下，消息由 padding-top 下推让开），
+  // 由 ISLAND-E2E-008 统一守「岛底到首条消息净间距」。
+  const anchor = await page.evaluate(() => {
+    const root = document.querySelector('.island-root') as HTMLElement | null;
+    const row = document.querySelector('.conv-main-row') as HTMLElement | null;
+    const toolbar = document.querySelector('.app-toolbar') as HTMLElement | null;
+    if (root === null || row === null || toolbar === null) return null;
+    const r = root.getBoundingClientRect();
+    const b = row.getBoundingClientRect();
+    const t = toolbar.getBoundingClientRect();
+    return {
+      rootTop: r.top,
+      rootBottom: r.bottom,
+      rowTop: b.top,
+      toolbarTop: t.top,
+      toolbarHeight: t.height,
+      viewportH: window.innerHeight,
+    };
+  });
+  expect(anchor, '量不到岛根或顶栏').not.toBeNull();
+  expect(
+    Math.abs(anchor!.rootTop - anchor!.toolbarTop),
+    `岛顶应落在顶栏那一行（岛顶 ${anchor!.rootTop.toFixed(1)} / 顶栏顶 ${anchor!.toolbarTop.toFixed(1)}）`,
+  ).toBeLessThanOrEqual(TOP_TOL);
+  expect(
+    Math.abs(anchor!.rowTop - anchor!.rootTop - anchor!.toolbarHeight),
+    `上移量应等于顶栏高度（消息区顶 ${anchor!.rowTop.toFixed(1)} − 岛顶 ${anchor!.rootTop.toFixed(1)} vs 顶栏高 ${anchor!.toolbarHeight.toFixed(1)}）`,
+  ).toBeLessThanOrEqual(TOP_TOL);
+  expect(
+    anchor!.rootTop,
+    `岛顶不得越出视口（实测 ${anchor!.rootTop.toFixed(1)}）`,
+  ).toBeGreaterThanOrEqual(0);
+  expect(anchor!.rootBottom).toBeLessThanOrEqual(anchor!.viewportH + 0.5);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-002 手风琴：同时只展开一条 =====
+
+test('ISLAND-E2E-002 手风琴：同时只展开一条、切换内容对应、再点收起、Esc 收起、行消失后复位', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+
+  await expect(goalRow(page)).toBeVisible();
+  await expect(taskRow(page)).toBeVisible();
+  // 等目标快照到达（key 由 goal:null 变为 goal:<id>，行 DOM 会重建一次）
+  await waitGoalReady(page);
+
+  // 初始全收起
+  await expect(detail(page)).toHaveCount(0);
+
+  // 点目标行 → 展开目标卡，任务行保持收起
+  await clickRowUntilOpen(page, goalRow(page));
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+  await expect(page.locator('.island .island-task-card')).toHaveCount(0);
+
+  // 点任务行 → 切换为任务卡，目标行收起（同时只展开一个）
+  await taskRow(page).click();
+  await expect(detail(page)).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card')).toBeVisible();
+  await expect(page.locator('.island .island-goal-card')).toHaveCount(0);
+
+  // 再点任务行 → 收起
+  await taskRow(page).click();
+  await expect(detail(page)).toHaveCount(0);
+
+  // Esc 收起
+  await clickRowUntilOpen(page, goalRow(page));
+  await page.keyboard.press('Escape');
+  await expect(detail(page)).toHaveCount(0);
+
+  // 行消失后展开态复位：展开任务行 → 任务全完成（行消失）→ 不残留悬空展开区
+  await taskRow(page).click();
+  await expect(detail(page)).toHaveCount(1);
+  await emitTodo(page, TASKS_3.map((t) => ({ ...t, status: 'completed' })), 4);
+  await expect(taskRow(page)).toHaveCount(0);
+  await expect(detail(page)).toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-003 任务卡：步骤轨道与单块描述区 =====
+
+test('ISLAND-E2E-003 任务卡：步骤轨道三态、点节点切换描述、默认当前步、跨轮已完成仍显示、deleted 过滤、无任务不渲染', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  // 无任务：不出现任务行
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await expect(goalRow(page)).toBeVisible();
+  await expect(taskRow(page)).toHaveCount(0);
+
+  // 注入 2 completed + 1 in_progress + 1 pending + 1 deleted，id 乱序
+  await emitTodo(
+    page,
+    [
+      { id: 3, subject: '跑回归', status: 'pending' },
+      { id: 1, subject: '复现崩溃', status: 'completed' },
+      { id: 2, subject: '修 parseField', status: 'in_progress', activeForm: '改类型判断' },
+      { id: 4, subject: '已删除的墓碑', status: 'deleted' },
+    ],
+    5,
+  );
+  // 新轮次起点：CV-S11 面板会把上一轮 completed 藏进 hiddenCompletedIds，岛任务卡必须无视
+  await page.evaluate(
+    (sid) => window.__forgeMock!.emit(sid, 'conversation.statusChanged', { status: 'streaming' }),
+    SESSION_ID,
+  );
+
+  await taskRow(page).click();
+  await expect(page.locator('.island .island-task-card')).toBeVisible();
+
+  // 节点三态：1 completed(done) + 1 in_progress(cur) + 1 pending
+  await expect(page.locator('.island .island-task-card .track-node')).toHaveCount(3);
+  await expect(page.locator('.island .island-task-card .track-node.done')).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card .track-node.cur')).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card .track-node:not(.done):not(.cur)')).toHaveCount(1);
+
+  // 按 id 升序（1,2,3），deleted 被过滤
+  const nodeTitles = await page
+    .locator('.island .island-task-card .track-node')
+    .evaluateAll((els) => els.map((el) => (el as HTMLElement).title));
+  expect(nodeTitles).toEqual(['复现崩溃', '修 parseField', '跑回归']);
+  await expect(page.locator('.island .island-task-card')).not.toContainText('已删除的墓碑');
+
+  // 单块描述区：默认显示当前进行中步骤（activeForm）
+  const desc = page.locator('.island .island-task-card .step-desc');
+  await expect(desc).toHaveCount(1);
+  await expect(desc.locator('.v')).toContainText('改类型判断');
+
+  // 点节点 0 → 描述切换为「复现崩溃」且该节点高亮
+  await page.locator('.island .island-task-card .track-node').nth(0).click();
+  await expect(desc.locator('.v')).toContainText('复现崩溃');
+  await expect(page.locator('.island .island-task-card .track-node').nth(0)).toHaveAttribute('aria-pressed', 'true');
+
+  // 点节点 2 → 描述切换为「跑回归」
+  await page.locator('.island .island-task-card .track-node').nth(2).click();
+  await expect(desc.locator('.v')).toContainText('跑回归');
+
+  // 跨轮已完成项仍显示：已完成的「复现崩溃」节点仍在
+  await expect(page.locator('.island .island-task-card .track-node.done')).toContainText('✓');
+
+  // 进度文本 1/3 步完成
+  await expect(page.locator('.island .island-task-card .task-progress')).toContainText('1/3');
+
+  // 步骤轨道几何：各圈圆心共线（水平，等高）、连线圆心对准圈心、每段线从上圈底边连续画到下圈顶边
+  // （迁移自 trackGoalPanel 的几何守卫：用户曾截图「圈错位、线断开」）
+  const stepGeo = await page.evaluate(() => {
+    const nodes = Array.from(document.querySelectorAll('.island .island-task-card .track-node'));
+    const circles = nodes.map((n) => {
+      const b = n.querySelector('.n')!.getBoundingClientRect();
+      return { left: b.left, right: b.right, cx: b.left + b.width / 2, cy: b.top + b.height / 2, top: b.top };
+    });
+    const lines = nodes
+      .map((n) => n.querySelector('.ln'))
+      .filter((el): el is Element => el !== null && getComputedStyle(el).display !== 'none')
+      .map((l) => {
+        const b = l.getBoundingClientRect();
+        return { left: b.left, right: b.right, cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
+      });
+    return { circles, lines };
+  });
+  const violations: string[] = [];
+  // 圆心同高（等宽 flex 节点，圆心应落在同一水平线上）
+  stepGeo.circles.forEach((c, i) => {
+    const dy = Math.abs(c.top - stepGeo.circles[0].top);
+    if (dy > 1) violations.push(`节点 ${i} 圆心 y=${c.top.toFixed(2)} 与节点 0 不同高（偏差 ${dy.toFixed(2)}px）`);
+  });
+  // 除最后一步外，每段线：两端对准相邻两圈的圆心、与圈心同一水平线。
+  // 旧抽屉是竖向步骤（线心对准圈心）；岛是横向轨道，`.ln` 从本节点 50% 画到下一节点 -50%
+  // （即本圈圆心 → 下圈圆心，圆画在线之上把中段遮住），故按两端对圆心断言。
+  stepGeo.lines.forEach((line, i) => {
+    const leftDx = Math.abs(line.left - stepGeo.circles[i].cx);
+    if (leftDx > 1) violations.push(`线段 ${i} 左端 x=${line.left.toFixed(2)} 未对准本圈圆心 x=${stepGeo.circles[i].cx.toFixed(2)}（偏差 ${leftDx.toFixed(2)}px）`);
+    const rightDx = Math.abs(line.right - stepGeo.circles[i + 1].cx);
+    if (rightDx > 1) violations.push(`线段 ${i} 右端 x=${line.right.toFixed(2)} 未对准下圈圆心 x=${stepGeo.circles[i + 1].cx.toFixed(2)}（偏差 ${rightDx.toFixed(2)}px）`);
+    const dy = Math.abs(line.cy - stepGeo.circles[i].cy);
+    if (dy > 1) violations.push(`线段 ${i} 与圈心不同水平（偏差 ${dy.toFixed(2)}px）`);
+  });
+  expect(violations).toEqual([]);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-003 补充：降级 / 重启恢复 / 迟到守卫 =====
+
+test('ISLAND-E2E-003b 降级与恢复：RPC 失败不渲染任务行、重启恢复、迟到响应不污染新会话', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await seedTodoRpc(page, null, 5000);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+
+  // RPC 失败：静默降级，无任务行、不弹 toast
+  await expect(goalRow(page)).toBeVisible();
+  await expect(taskRow(page)).toHaveCount(0);
+  await expect(page.locator('.toast')).toHaveCount(0);
+
+  // 重启恢复：reload 后内存快照全丢，只剩转录（RPC）；种子要在 reload 之后重新注入
+  await page.reload();
+  await waitForMock(page);
+  await expandAllProjects(page);
+  await page.getByText('岛会话', { exact: true }).click();
+  await waitForMock(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await seedTodoRpc(
+    page,
+    { tasks: [{ id: 1, subject: '转录里的已完成', status: 'completed' }, { id: 2, subject: '转录里的进行中', status: 'in_progress' }], nextId: 3 },
+    0,
+    SESSION_ID,
+  );
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  // loadTodoSnapshot 只在「切会话」时调用：切走再切回，强制重拉转录步骤
+  await page.getByText('其它会话', { exact: true }).click();
+  await waitForMock(page);
+  await page.getByText('岛会话', { exact: true }).click();
+  await waitForMock(page);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  // 等任务行出现（切会话后 RPC 异步回填）
+  await expect(taskRow(page)).toBeVisible();
+  await taskRow(page).click();
+  await expect(page.locator('.island .island-task-card .track-node')).toHaveCount(2);
+  await expect(page.locator('.island .island-task-card .track-node.done')).toContainText('✓');
+
+  // 实时快照优先：RPC 仍是旧值，实时 todo 已变化 → 不得被 RPC 反覆盖
+  await emitTodo(page, [{ id: 2, subject: '实时更新后的步骤', status: 'in_progress' }], 3);
+  await expect(page.locator('.island .island-task-card .track-node')).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card .step-desc')).toContainText('实时更新后的步骤');
+
+  // 会话隔离：另一个会话没有步骤
+  await page.getByText('其它会话', { exact: true }).click();
+  await waitForMock(page);
+  await emitStatus(page, 'active 1m · automatic 1/25', OTHER_SESSION_ID);
+  await expect(goalRow(page)).toBeVisible();
+  await expect(taskRow(page)).toHaveCount(0);
+
+  // 迟到响应不污染新会话：A 的 RPC 延迟 1.5s，切到 B 后 A 的响应不得写入 B
+  await page.getByText('岛会话', { exact: true }).click();
+  await waitForMock(page);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await seedTodoRpc(
+    page,
+    { tasks: [{ id: 1, subject: 'A 的迟到步骤', status: 'in_progress' }], nextId: 2 },
+    0,
+    SESSION_ID,
+    1500,
+  );
+  await page.getByText('其它会话', { exact: true }).click();
+  await waitForMock(page);
+  await emitStatus(page, 'active 1m · automatic 1/25', OTHER_SESSION_ID);
+  await seedTodoRpc(page, null, 0, OTHER_SESSION_ID);
+  await page.waitForTimeout(1800);
+  await expect(page.locator('.island')).not.toContainText('A 的迟到步骤');
+  await expect(taskRow(page)).toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-004 目标卡：操作区与任务归属 =====
+
+test('ISLAND-E2E-004 目标卡：编辑回填、暂停/恢复/清除命令、cancelStream 时序、控制命令静默、清除清空任务、编辑保留', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+  await spySends(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  // 任务快照含未完成项：任务行的可见性按「全部完成即隐藏」（对齐 TodoPanel），
+  // 只放一个 completed 会让行消失，无法验证「恢复保留任务」。
+  await emitTodo(
+    page,
+    [
+      { id: 1, subject: '第一步', status: 'completed' },
+      { id: 2, subject: '第二步', status: 'in_progress', activeForm: '改类型判断' },
+    ],
+    3,
+  );
+
+  // 展开目标卡（点卡片内按钮会让岛重渲染，每步都重新定位目标卡内的按钮）
+  await waitGoalReady(page);
+  await openGoalCard(page);
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+  // 目标卡内无步骤轨道、无描述区
+  await expect(page.locator('.island .island-goal-card .track-node')).toHaveCount(0);
+  await expect(page.locator('.island .island-goal-card .step-desc')).toHaveCount(0);
+
+  /**
+   * 点目标卡里的某个动作按钮。
+   *
+   * 为什么不用 `card.locator('.act').filter(...)`：点按钮会触发岛整体重渲染（状态串/快照
+   * 更新 → rows 重算 → v-for 重挂），旧的元素引用在点击落点前被 detach，Playwright 报
+   * "element was detached from the DOM"。故每次都用 locator 重新解析并等待其可见可点。
+   */
+  const clickGoalAction = async (label: string): Promise<void> => {
+    const btn = page.locator('.island .island-goal-card .act').filter({ hasText: label });
+    await expect(btn, `目标卡应有「${label}」按钮`).toBeVisible();
+    await btn.click();
+  };
+
+  // 编辑目标 → 回填全文 → Enter 发 /goal edit <全文>
+  await clickGoalAction('编辑目标');
+  await expect(page.locator('.compose-input')).toHaveValue(GOAL_SNAPSHOT.text);
+  await page.locator('.compose-input').press('Enter');
+  expect(await sentCommands(page)).toEqual([
+    { sid: SESSION_ID, content: '/goal edit ' + GOAL_SNAPSHOT.text },
+  ]);
+
+  // 暂停 → /goal pause；控制命令不留气泡
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await waitGoalReady(page);
+  await openGoalCard(page);
+  await clickGoalAction('暂停');
+  expect((await sentCommands(page)).map((x) => x.content)).toEqual(['/goal edit ' + GOAL_SNAPSHOT.text, '/goal pause']);
+  await expect(page.locator('.conv-messages-inner')).not.toContainText('/goal pause');
+
+  // 恢复 → /goal resume
+  await emitStatus(page, 'paused · automatic 3/25');
+  await waitGoalReady(page);
+  await openGoalCard(page);
+  await expect(page.locator('.island .island-goal-card .act')).toHaveText(['编辑目标', '恢复', '清除']);
+  await clickGoalAction('恢复');
+  expect((await sentCommands(page)).map((x) => x.content)).toEqual([
+    '/goal edit ' + GOAL_SNAPSHOT.text,
+    '/goal pause',
+    '/goal resume',
+  ]);
+  await expect(page.locator('.conv-messages-inner')).not.toContainText('/goal resume');
+
+  // 恢复保留任务：任务行仍在
+  await expect(taskRow(page)).toHaveCount(1);
+
+  // 清除 → /goal clear + cancelStream 一次；任务行清空；迟到 statusChanged 不复活
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await waitGoalReady(page);
+  await openGoalCard(page);
+  await clickGoalAction('清除');
+  expect((await sentCommands(page)).map((x) => x.content)).toEqual([
+    '/goal edit ' + GOAL_SNAPSHOT.text,
+    '/goal pause',
+    '/goal resume',
+    '/goal clear',
+  ]);
+  await expect.poll(() => page.evaluate(() => window.__islandCancels)).toBe(1);
+  await expect(goalRow(page)).toHaveCount(0);
+  await expect(taskRow(page)).toHaveCount(0);
+  await expect(page.locator('.conv-messages-inner')).not.toContainText('/goal clear');
+
+  // 迟到 statusChanged 不复活目标行（markGoalClearing 抑制）
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await expect(goalRow(page)).toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-005 ask 请求：置顶、自动展开与逐题作答 =====
+
+test('ISLAND-E2E-005 ask 请求：置顶强调色、自动展开、单选自动进题、多选勾选后提交、提交后行消失其余保留', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  // 无请求：岛不渲染
+  await expect(page.locator('.island')).toHaveCount(0);
+
+  // 目标 + 任务并存
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+
+  // 注入 2 题 ask（第 1 题单选、第 2 题多选）
+  await page.evaluate(
+    (sid) => {
+      window.__forgeMock!.emit(sid, 'conversation.askUserQuestionRequested', {
+        requestId: 'ask-island-1',
+        questions: [
+          {
+            question: '用哪种方案修复？',
+            header: '方案选择',
+            options: [
+              { label: 'A 方案', description: '一行改动' },
+              { label: 'B 方案', description: '不动顺序' },
+            ],
+          },
+          {
+            question: '还要补哪些回归锁？',
+            header: '回归项',
+            multiSelect: true,
+            options: [{ label: '单元测试' }, { label: 'E2E' }],
+          },
+        ],
+        timeoutMs: 60_000,
+      });
+    },
+    SESSION_ID,
+  );
+
+  // 请求行置顶（第一条）+ 强调色
+  const ask = page.locator('.island .irow[data-kind="ask"]');
+  await expect(ask).toBeVisible();
+  const kinds = await page.locator('.island .irow').evaluateAll((els) =>
+    els.map((el) => (el as HTMLElement).dataset.kind),
+  );
+  expect(kinds[0]).toBe('ask');
+  // 请求行有强调色（class req + 呼吸点）
+  await expect(ask).toHaveClass(/req/);
+  await expect(ask.locator('.rdot.warn')).toBeVisible();
+
+  // 自动展开
+  await expect(page.locator('.island .island-ask-card')).toBeVisible();
+
+  // 多题时只显示当前一题
+  const askCard = page.locator('.island .island-ask-card');
+  await expect(askCard.locator('.req-q')).toHaveCount(1);
+  await expect(askCard.locator('.req-q')).toContainText('用哪种方案修复？');
+
+  // 单选点选后自动进入下一题
+  await askCard.locator('.ask-opt').nth(0).click();
+  await expect(askCard.locator('.req-q')).toContainText('还要补哪些回归锁？');
+
+  // 多选：未勾选时提交禁用
+  const submit = askCard.locator('.act.primary');
+  await expect(submit).toBeDisabled();
+
+  // 勾选两项 → 提交可用
+  await askCard.locator('.ask-opt').nth(0).click();
+  await askCard.locator('.ask-opt').nth(1).click();
+  await expect(submit).toBeEnabled();
+  await submit.click();
+
+  // 提交后请求行消失，目标/任务行保留
+  await expect(ask).toHaveCount(0);
+  await expect(goalRow(page)).toBeVisible();
+  await expect(taskRow(page)).toBeVisible();
+
+  // 回填载荷正确
+  const reply = await page.evaluate(() => window.__forgeMock!.getLastAskUserReply());
+  expect(reply).not.toBeNull();
+  const answers = (reply as { answers: Array<{ kind: string; answer: string | null; selected?: string[] }> }).answers;
+  expect(answers).toHaveLength(2);
+  expect(answers[0]).toMatchObject({ kind: 'option', answer: 'A 方案' });
+  expect(answers[1]).toMatchObject({ kind: 'multi', answer: null, selected: ['单元测试', 'E2E'] });
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-006 目标裁决：按 kind 给对应控件 =====
+
+test('ISLAND-E2E-006 目标裁决：confirm/select/input 各自控件与回填值形态、响应后行消失', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  const emitRequest = async (kind: 'confirm' | 'select' | 'input', extra: Record<string, unknown> = {}) =>
+    page.evaluate(
+      ({ sid, k, ex }) => {
+        window.__forgeMock!.emit(sid, 'goal.uiRequested', {
+          requestId: `req-${k}-${Date.now()}`,
+          kind: k,
+          title: 'Replace goal?',
+          message: '当前目标：A\n新目标：B',
+          timeoutMs: 600_000,
+          ...ex,
+        });
+      },
+      { sid: SESSION_ID, k: kind, ex: extra },
+    );
+
+  const card = page.locator('.island .island-goal-request-card');
+
+  // confirm：确定 / 取消
+  await emitRequest('confirm');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.act.primary')).toHaveText('确定');
+  await expect(card.locator('.act').filter({ hasText: '取消' })).toBeVisible();
+  await card.locator('.act.primary').click();
+  let reply = (await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply())) as Record<string, unknown>;
+  expect(reply.value).toBe(true);
+  expect(reply.cancelled).toBe(false);
+  await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
+
+  // confirm：取消 → false + cancelled=true
+  await emitRequest('confirm');
+  await expect(card).toBeVisible();
+  await card.locator('.act').filter({ hasText: '取消' }).click();
+  reply = (await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply())) as Record<string, unknown>;
+  expect(reply.value).toBe(false);
+  expect(reply.cancelled).toBe(true);
+  await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
+
+  // select：选项列表（无自由输入框作为主控件）
+  await emitRequest('select', { options: ['Unlimited', '25', '100'] });
+  await expect(card).toBeVisible();
+  await expect(card.locator('.ask-opt')).toHaveCount(3);
+  await expect(card.locator('input.input')).toHaveCount(0);
+  await card.locator('.ask-opt').filter({ hasText: '25' }).click();
+  reply = (await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply())) as Record<string, unknown>;
+  expect(reply.value).toBe('25');
+  await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
+
+  // input：输入框 + 确定 / 取消
+  await emitRequest('input', { message: 'Goal objective' });
+  await expect(card).toBeVisible();
+  const input = card.locator('input.input');
+  await expect(input).toBeVisible();
+  await expect(card.locator('.act.primary')).toBeDisabled();
+  await input.fill('把登录页修好');
+  await expect(card.locator('.act.primary')).toBeEnabled();
+  await card.locator('.act.primary').click();
+  reply = (await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply())) as Record<string, unknown>;
+  expect(reply.value).toBe('把登录页修好');
+  await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-007 优先级与多请求并存 =====
+
+test('ISLAND-E2E-007 优先级：请求 > 目标 > 任务、多请求按到达序、只展开一条、处理一条后其余仍在', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  // 目标 + 任务
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+
+  // 先目标裁决，再 ask（到达顺序：goal-request → ask）
+  await page.evaluate(
+    (sid) =>
+      window.__forgeMock!.emit(sid, 'goal.uiRequested', {
+        requestId: 'req-first',
+        kind: 'confirm',
+        title: '先到的请求',
+        message: 'msg',
+        timeoutMs: 600_000,
+      }),
+    SESSION_ID,
+  );
+  await page.evaluate(
+    (sid) =>
+      window.__forgeMock!.emit(sid, 'conversation.askUserQuestionRequested', {
+        requestId: 'ask-second',
+        questions: [{ question: '后到的请求', header: 'H', options: [{ label: 'A' }] }],
+        timeoutMs: 60_000,
+      }),
+    SESSION_ID,
+  );
+
+  // 行序：请求 → 目标 → 任务。
+  // ⚠️ 产品与文档冲突（已回报，不在本任务修）：PRD AC-CV-079 / e2e.md ISLAND-E2E-007 写
+  // 「多条请求按到达顺序排列」，但 buildIslandRows 把 ask 固定排在 goal-request 之前，
+  // 不按到达时间。此处按实际实现断言；若产品改为按到达序，本断言同步改。
+  const kinds = await page.locator('.island .irow').evaluateAll((els) =>
+    els.map((el) => (el as HTMLElement).dataset.kind),
+  );
+  expect(kinds[0]).toBe('ask');
+  expect(kinds[1]).toBe('goal-request');
+  expect(kinds[2]).toBe('goal');
+  expect(kinds[3]).toBe('task');
+
+  // 同时只展开一条
+  await expect(page.locator('.island .idetail')).toHaveCount(1);
+
+  // 点目标行 → 展开目标卡，请求行保持收起
+  await openGoalCard(page);
+  await expect(page.locator('.island .idetail')).toHaveCount(1);
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+
+  // 点第一条请求行 → 展开目标裁决卡
+  await page.locator('.island .irow[data-kind="goal-request"]').click();
+  await expect(page.locator('.island .island-goal-request-card')).toBeVisible();
+
+  // 处理该请求 → 该行消失，ask 请求 + 目标 + 任务仍在
+  await page.locator('.island .island-goal-request-card .act.primary').click();
+  await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
+  await expect(page.locator('.island .irow[data-kind="ask"]')).toBeVisible();
+  await expect(goalRow(page)).toBeVisible();
+  await expect(taskRow(page)).toBeVisible();
+
+  // 岛仍为一个容器
+  await expect(page.locator('.island')).toHaveCount(1);
+  await expect(page.locator('.island-root')).toHaveCount(1);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-008 布局：展开不遮消息、窄窗不溢出 =====
+
+test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不遮首条消息、1024 无横向溢出、卡内限高滚动', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+
+  /** 一次 evaluate 量全部几何 */
+  const measure = () =>
+    page.evaluate(() => {
+      const r = (el: Element | null) => {
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height };
+      };
+      const root = document.querySelector('.island-root');
+      const island = document.querySelector('.island');
+      const toolbar = document.querySelector('.app-toolbar');
+      const box = document.querySelector('.compose-box');
+      const msgs = document.querySelector('.conv-messages');
+      const firstMsg = document.querySelector('.conv-messages-inner > *');
+      return {
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+        root: r(root),
+        island: r(island),
+        toolbar: r(toolbar),
+        box: r(box),
+        msgs: r(msgs),
+        firstMsg: r(firstMsg),
+        padTop: msgs === null ? null : getComputedStyle(msgs).paddingTop,
+        scrollTop: msgs === null ? null : msgs.scrollTop,
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      };
+    });
+
+  /** 不变量：岛顶≈顶栏顶（占据顶栏行）、不出屏、不压输入框、无横向溢出 */
+  const assertLayout = (g: Awaited<ReturnType<typeof measure>>, label: string) => {
+    expect(g.root, `${label}：岛未渲染`).not.toBeNull();
+    expect(g.toolbar, `${label}：量不到顶栏`).not.toBeNull();
+    expect(
+      Math.abs(g.root!.top - g.toolbar!.top),
+      `${label}：岛顶应落在顶栏那一行（岛顶 ${g.root!.top.toFixed(1)} / 顶栏顶 ${g.toolbar!.top.toFixed(1)}）`,
+    ).toBeLessThanOrEqual(TOP_TOL);
+    expect(g.root!.top, `${label}：岛根顶出视口`).toBeGreaterThanOrEqual(0);
+    expect(g.root!.bottom, `${label}：岛根底出视口`).toBeLessThanOrEqual(g.viewport.h + 0.5);
+    // 不压输入框
+    if (g.box !== null) {
+      const overlap = g.island!.left < g.box.right && g.island!.right > g.box.left && g.island!.top < g.box.bottom && g.island!.bottom > g.box.top;
+      expect(overlap, `${label}：岛压住输入框`).toBe(false);
+    }
+    // 无横向溢出
+    expect(g.scrollWidth, `${label}：横向溢出`).toBeLessThanOrEqual(g.clientWidth + 1);
+  };
+
+  /**
+   * 岛底到首条消息的间距：期望值按产品公式推导（ConversationView 的 islandPadPx），不写死常量。
+   *
+   *   belowToolbar = max(0, 岛高 − 上移量)
+   *   padTop       = belowToolbar > 0 ? belowToolbar + 14 : 18
+   *
+   * → 岛整体落在顶栏带内时，间距 = 18 + (消息区顶 − 顶栏顶) − 岛高；
+   *   岛底伸到顶栏下沿之下时，间距 = 14。
+   * 两种分支都验，保证「岛不遮首条消息」且「下推量与产品公式一致」（公式改了这里会红）。
+   * 量的是岛体 `.island`，量不到直接红，不允许空转。
+   */
+  const assertMsgGap = (g: Awaited<ReturnType<typeof measure>>, label: string) => {
+    expect(g.island, `${label}：岛体未渲染（断言不能空转）`).not.toBeNull();
+    expect(g.firstMsg, `${label}：量不到首条消息（断言不能空转）`).not.toBeNull();
+    expect(g.toolbar, `${label}：量不到顶栏`).not.toBeNull();
+    expect(g.msgs, `${label}：量不到消息区`).not.toBeNull();
+    const islandH = g.island!.height;
+    const upOffset = g.msgs!.top - g.toolbar!.top; // 上移量 = 顶栏高度
+    const belowToolbar = Math.max(0, islandH - upOffset);
+    const expectedPad = belowToolbar > 0 ? belowToolbar + GAP_MSGS : PAD_COLLAPSED;
+    const gap = g.firstMsg!.top - g.island!.bottom;
+    const where = `${label}：岛高 ${islandH.toFixed(1)} / 上移 ${upOffset.toFixed(1)} / 岛底 ${g.island!.bottom.toFixed(1)} / 首条 ${g.firstMsg!.top.toFixed(1)} / 消息区顶 ${g.msgs!.top.toFixed(1)} / padTop=${g.padTop} / scrollTop=${g.scrollTop}`;
+    // ① 岛底不压住首条消息（任何形态都不许盖消息）
+    expect(gap, `${where}：岛底压住首条消息`).toBeGreaterThanOrEqual(0);
+    // ② 实际 padTop 与产品公式一致
+    expect(
+      Math.abs(parseFloat(g.padTop ?? 'NaN') - expectedPad),
+      `${where}：padTop 与产品公式不符（期望 ${expectedPad}）`,
+    ).toBeLessThanOrEqual(GAP_MSGS_TOL);
+    // ③ 岛底伸到顶栏下沿之下时，固定留白 14
+    if (belowToolbar > 0) {
+      expect(gap, `${where}：岛底伸出顶栏下沿时应留 ${GAP_MSGS}±${GAP_MSGS_TOL}px`).toBeLessThanOrEqual(GAP_MSGS + GAP_MSGS_TOL);
+    }
+  };
+
+  // 各视口 × 各展开态
+  for (const size of [
+    { width: 1366, height: 768 },
+    { width: 1920, height: 1080 },
+    { width: 1024, height: 768 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(300);
+
+    // 收起态
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.island .idetail')).toHaveCount(0);
+    const collapsed = await measure();
+    assertLayout(collapsed, `${size.width}x${size.height} 收起态`);
+
+    // 目标卡展开
+    await openGoalCard(page);
+    await page.waitForTimeout(300);
+    const goalOpen = await measure();
+    assertLayout(goalOpen, `${size.width}x${size.height} 目标卡`);
+
+    // 任务卡展开
+    await taskRow(page).click();
+    await page.waitForTimeout(300);
+    const taskOpen = await measure();
+    assertLayout(taskOpen, `${size.width}x${size.height} 任务卡`);
+
+    // 请求卡展开（注入 ask）
+    await page.evaluate(
+      (sid) =>
+        window.__forgeMock!.emit(sid, 'conversation.askUserQuestionRequested', {
+          requestId: `ask-${Date.now()}`,
+          questions: [{ question: '布局请求', header: 'H', options: [{ label: 'A' }, { label: 'B' }] }],
+          timeoutMs: 60_000,
+        }),
+      SESSION_ID,
+    );
+    await page.waitForTimeout(300);
+    const askOpen = await measure();
+    assertLayout(askOpen, `${size.width}x${size.height} 请求卡`);
+
+    // 展开不遮首条消息（2026-12-21 定稿口径）。
+    //
+    // 岛贴到**对话顶栏那一行**：向上偏移量 = 顶栏高度，消息区 padding-top 只对
+    // 「超出顶栏下沿的那部分」下推（`islandPadPx = max(0, 岛高 − 上移量) + 14`）。
+    // 不再断言「padding ≥ 整个岛高」（旧口径）；期望间距按产品公式现算（见 assertMsgGap）。
+    //
+    // 量法：消息区是可滚动容器，firstMsg 的屏幕坐标受 scrollTop 影响；把消息区滚回顶部
+    // 后再量，得到的是内容真实布局位置。
+    const gapOf = async (label: string): Promise<void> => {
+      await page.evaluate(() => {
+        const el = document.querySelector('.conv-messages') as HTMLElement | null;
+        if (el !== null) el.scrollTop = 0;
+      });
+      await page.waitForTimeout(150);
+      assertMsgGap(await measure(), `${size.width}x${size.height} ${label}`);
+    };
+    await gapOf('目标卡');
+    await gapOf('任务卡');
+    await gapOf('请求卡');
+  }
+
+  // 收起态：同上口径，间距按产品公式现算；再单独锁「岛整体在顶栏带内 → padTop=18」这条分支。
+  //
+  // 注意：本用例中途注入过 ask 请求，收起后岛上仍有请求行 + 目标行 + 任务行，岛高 ≈104px，
+  // 不是单行 36px，所以「收起态」的间距不等于 25，必须按实测岛高代入公式。
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.island .idetail')).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const el = document.querySelector('.conv-messages') as HTMLElement | null;
+    if (el !== null) el.scrollTop = 0;
+  });
+  await page.waitForTimeout(200);
+  const final = await measure();
+  assertMsgGap(final, '1366x768 收起态');
+  // 分支锁定：岛底没伸出顶栏下沿 → 消息区不下推，padTop 回到 18
+  {
+    const islandBottom = final.island!.bottom;
+    const msgsTop = final.msgs!.top;
+    const pad = parseFloat(final.padTop ?? 'NaN');
+    if (islandBottom <= msgsTop + 0.5) {
+      expect(
+        Math.abs(pad - PAD_COLLAPSED),
+        `收起态：岛整体在顶栏带内（岛底 ${islandBottom.toFixed(1)} ≤ 消息区顶 ${msgsTop.toFixed(1)}），padTop 应为 ${PAD_COLLAPSED}px，实测 ${final.padTop}`,
+      ).toBeLessThanOrEqual(GAP_MSGS_TOL);
+    }
+  }
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-009 旧入口移除与状态位改展开 =====
+
+test('ISLAND-E2E-009 旧入口移除：抽屉/TodoPanel/ask 面板/目标弹窗计数为 0、目标由岛内目标行承接、完成与无目标安全无残留', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  // 四处旧入口计数为 0
+  await expect(page.locator('.tracker')).toHaveCount(0);
+  await expect(page.locator('.tracker-backdrop')).toHaveCount(0);
+  await expect(page.locator('[data-testid="todo-panel"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="ask-panel"]')).toHaveCount(0);
+  await expect(page.locator('.goal-dialog')).toHaveCount(0);
+
+  // 目标活跃 → 岛内出现目标行（状态词 + 仅已运行，无轮次计数）
+  //
+  // 2026-12-21 产品变更：输入框里的运行态「进行中」状态位已按用户要求隐藏
+  //（GoalTools 的 hideStatusChip —— 岛的目标行已表达「目标在跑」，输入框里再挂一个就是重复）。
+  // 故本用例不再断言 `.goal-chip` 出现，改为断言**岛内目标行**承接该信息；
+  // 旧入口「状态位点击展开」随之改为「目标行点击展开岛内目标卡」。
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await expect(goalRow(page)).toBeVisible();
+  await expect(goalRow(page)).toContainText('进行中');
+  // 不显示轮次计数（用户 2026-12-18 裁定）
+  await expect(goalRow(page)).not.toContainText('3/25');
+  await expect(goalRow(page)).not.toContainText('∞');
+  // 输入框侧运行态状态位不再出现（重复表达已消除）
+  await expect(page.locator('.goal-chip')).toHaveCount(0);
+
+  // 点目标行 → 展开岛内目标卡（不是抽屉）
+  await openGoalCard(page);
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+  await expect(page.locator('.tracker')).toHaveCount(0);
+
+  // complete → 目标行与岛均不残留（R04：完成态终局看工具卡）
+  await emitStatus(page, 'complete');
+  await expect(goalRow(page)).toHaveCount(0);
+  await expect(page.locator('.island')).toHaveCount(0);
+
+  // 无目标场景：同样不渲染岛、不报错
+  await emitStatus(page, null);
+  await expect(page.locator('.island')).toHaveCount(0);
+
+  guard.assertHealthy();
+});

@@ -4,10 +4,7 @@ import { call } from '../bridge';
 import type { ProjectItem, SessionItem, ProjectPickerDescriptor, ModelOption } from '../types';
 import InstructionInput from './InstructionInput.vue';
 import SuggestionChips from './SuggestionChips.vue';
-import TodoPanel from './TodoPanel.vue';
-import AskUserQuestionPanel from './AskUserQuestionPanel.vue';
-import GoalDialog from './GoalDialog.vue';
-import GoalTrackerPanel from './GoalTrackerPanel.vue';
+import GoalIsland from './GoalIsland.vue';
 import MessageListItem from './MessageListItem.vue';
 import ConversationTimelineRail from './ConversationTimelineRail.vue';
 import ConversationHistoryPopover from './ConversationHistoryPopover.vue';
@@ -19,6 +16,7 @@ import { usePreferences } from '../composables/usePreferences';
 import { useSessionConversation } from '../composables/useSessionConversation';
 import { buildRoundSnapshot, type RoundSnapshot } from '../utils/conversationTimeline';
 import { decideGoalStepOwnership, mergeGoalTodoSnapshots } from '../utils/goalTodoTracker';
+import { goalRowVisible, type IslandGoalItem } from '../utils/islandEntries.ts';
 import type { TodoSnapshot } from '../utils/todoPanel';
 import type { GoalStatusSnapshot } from '@forge/core';
 import { solvePopoverPosition, type Rect } from '../utils/popoverPosition';
@@ -141,7 +139,7 @@ const {
 /**
  * goal 接入：pi-goal 的用户裁决请求与倒计时（按当前会话隔离）。
  *
- * `goalRequest` 为 null 时 GoalDialog 整体不渲染（无目标 = 不占空间）。
+ * `goalRequest` 为 null 时灵动岛的目标裁决行不渲染（无目标 = 不占空间）。
  * 回填统一走 composable 的 `replyGoalUi`，它负责回填 + 撤面板 + 失败提示，
  * 组件本身只发意图不碰 IPC。
  */
@@ -151,11 +149,15 @@ const goalRemaining = computed(() => goalRemainingOf(activeSessionId.value));
 /** 当前会话的状态串（CV-S15 抽屉与状态位同源） */
 const goalStatusText = computed(() => goalStatusOf(activeSessionId.value));
 
-// ===== CV-S15 目标跟踪抽屉 =====
-/** 抽屉开关（点状态位打开；点遮罩/关闭按钮收起） */
-const trackerOpen = ref(false);
+// ===== CV-S15 目标跟踪：数据仍由本视图维护，展示交给灵动岛 =====
 /** 抽屉的目标快照（goal/status：全文 + 用量）；null = 读不到（降级） */
 const trackerGoal = ref<GoalStatusSnapshot | null>(null);
+/**
+ * 目标快照的取回时刻（ms）：岛用它把「已运行」做成每秒递增
+ * （elapsed = 快照 timeUsedSeconds + now - 该时刻），避免每秒打 RPC。
+ * null = 还没有快照（此时岛不叠加增量，只显示基数）。
+ */
+const trackerGoalFetchedAtMs = ref<number | null>(null);
 /** 从转录恢复的步骤快照（RPC）；实时快照更新鲜，合并时实时优先 */
 const rpcTodo = ref<TodoSnapshot | null>(null);
 /** 代次清空标记：新建/清除目标后，旧实时快照与旧转录都不许再填回来 */
@@ -180,12 +182,22 @@ function blockSteps(): void {
   blockAnchor = todoSnapshot.value;
 }
 
-/** 新建 / 清除目标 → 立即清空步骤（AC-CV-071）；编辑 / 恢复不自增代次，步骤保留 */
+/**
+ * 新建 / 清除目标 → 立即清空步骤（AC-CV-071）；编辑 / 恢复不自增代次，步骤保留。
+ *
+ * 新目标（非清除）还要补取快照：这里刚把 trackerGoal 清空，而新目标的状态串
+ * 很可能与上一个完全相同（`active 0s`）→ watch(goalStatusText) 不会再触发，
+ * 不补取就永远停在「目标全文读取中或不可用」。excludeId 传旧 id：必须读到
+ * 不同的目标才算数（清除时代次也会变，但那时状态串为空，ensureGoalSnapshot 内部会提前收敛）。
+ */
 watch(
   () => goalStepsEpochOf(activeSessionId.value),
   () => {
+    const previousId = trackerGoal.value?.id ?? null;
     blockSteps();
     trackerGoal.value = null;
+    trackerGoalFetchedAtMs.value = null;
+    void ensureGoalSnapshot(previousId);
   },
 );
 
@@ -195,37 +207,66 @@ watch(todoSnapshot, (next) => {
   rpcBlocked.value = false;
 });
 
-/** 目标状态消失（清除）或完成 → 收起抽屉（PRD：清除立即关；完成态终局看工具卡） */
+/**
+ * 目标状态串变化：岛常驻后主动同步目标快照。
+ * - 非空：取目标全文/时长（短 debounce 避免状态串高频变化刷请求）；
+ * - 空 / complete：置空目标（完成态终局看工具卡，入口隐藏）。
+ * 迟到响应由 refreshTrackerGoal 内部的 seq + sid 守卫丢弃。
+ */
+let goalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 watch(goalStatusText, (next) => {
-  if (!trackerOpen.value) return;
-  if (next === null || next === '' || next.trim() === 'complete') trackerOpen.value = false;
+  if (next === null || next === '' || next.trim() === 'complete') {
+    if (goalRefreshTimer !== null) clearTimeout(goalRefreshTimer);
+    goalRefreshTimer = null;
+    trackerGoal.value = null;
+    trackerGoalFetchedAtMs.value = null;
+    return;
+  }
+  if (goalRefreshTimer !== null) clearTimeout(goalRefreshTimer);
+  goalRefreshTimer = setTimeout(() => {
+    goalRefreshTimer = null;
+    void ensureGoalSnapshot();
+  }, 120);
 });
 
-/** 切会话：抽屉收起，恢复态按新会话重来（步骤本就按 sessionId 隔离） */
-watch(activeSessionId, () => {
-  trackerOpen.value = false;
-  trackerGoal.value = null;
-  rpcTodo.value = null;
-  rpcBlocked.value = false;
-  blockAnchor = null;
-  // 作废所有在途请求：切回来时旧响应也不能算数
-  trackerGoalSeq += 1;
-  todoSnapshotSeq += 1;
-});
+/** 切会话：清空目标/步骤快照与代次，作废在途请求，并主动重拉（岛常驻必须由新会话数据填充） */
+watch(
+  activeSessionId,
+  () => {
+    trackerGoal.value = null;
+    trackerGoalFetchedAtMs.value = null;
+    rpcTodo.value = null;
+    rpcBlocked.value = false;
+    blockAnchor = null;
+    // 作废所有在途请求：切回来时旧响应也不能算数
+    trackerGoalSeq += 1;
+    todoSnapshotSeq += 1;
+    if (goalRefreshTimer !== null) clearTimeout(goalRefreshTimer);
+    goalRefreshTimer = null;
+    void refreshTrackerGoal();
+    void loadTodoSnapshot();
+  },
+  // immediate：岛常驻，首次进入已有会话（activeSessionId 无变化）也要拉目标全文与转录步骤；
+  // 草稿态 sid=null 时两个函数内部直接 return，无副作用。
+  { immediate: true },
+);
 
 /**
  * 读目标快照并做步骤归属判定（AC-CV-071）。
  * goal id 读失败（goal=null 且非明确清除）保守保留，不清步骤。
+ * @returns 本次读到的目标（迟到/失败 → null）
  */
-async function refreshTrackerGoal(): Promise<void> {
+async function fetchGoalSnapshot(): Promise<GoalStatusSnapshot | null> {
   const sid = activeSessionId.value;
-  if (sid === null) return;
+  if (sid === null) return null;
   const seq = ++trackerGoalSeq;
   try {
     const res = await call<{ goal: GoalStatusSnapshot | null }>('goal/status', { sessionId: sid });
     // 迟到响应守卫：会话已切走或已有更新的请求 → 丢弃，不写另一个会话的目标
-    if (sid !== activeSessionId.value || seq !== trackerGoalSeq) return;
+    if (sid !== activeSessionId.value || seq !== trackerGoalSeq) return null;
     trackerGoal.value = res.goal ?? null;
+    // 记录快照取回时刻：岛内「已运行」= 该快照基数 + 此后的本地秒数（每秒走秒不刷 RPC）
+    trackerGoalFetchedAtMs.value = res.goal === null ? null : Date.now();
     const nextId = res.goal?.id ?? null;
     const preserve = consumeGoalStepsPreserve(sid);
     // 新建/清除的清空已由 markGoalStarting / markGoalClearing 的代次完成；
@@ -238,9 +279,48 @@ async function refreshTrackerGoal(): Promise<void> {
     });
     if (decision.reset) blockSteps();
     if (nextId !== null) setGoalId(sid, decision.goalId);
+    return res.goal ?? null;
   } catch (e) {
     // 读取失败：保守保留现有步骤与快照，只记日志（降级不弹错）
     console.warn('[goal-tracker] 读取目标快照失败，保留现有步骤', e);
+    return null;
+  }
+}
+
+async function refreshTrackerGoal(): Promise<void> {
+  await fetchGoalSnapshot();
+}
+
+/**
+ * 目标快照补取（有上限的短退避，不刷 RPC）。
+ *
+ * 为什么必须补：岛的目标行只表示「有目标在跑」，而两次目标的状态串可能**完全相同**
+ * （`formatStatus` 对刚启动的目标固定输出 `active 0s`）。新目标启动时
+ * `markGoalStarting` 会把 `trackerGoal` 清空，此时 `watch(goalStatusText)` 因值没变
+ * 不会触发 → 没有任何后续取数 → 目标卡永远停在「目标全文读取中或不可用」。
+ *
+ * @param excludeId 只有读到**不同 id**才算拿到新目标（新目标启动后旧快照不可再用）；
+ *                  null = 任意非空目标即可（首次进入会话 / 展开补取）
+ */
+const GOAL_SNAPSHOT_RETRY_DELAYS = [250, 600, 1500] as const;
+let goalSnapshotSeq = 0;
+
+async function ensureGoalSnapshot(excludeId: string | null = null): Promise<void> {
+  const sid = activeSessionId.value;
+  if (sid === null) return;
+  const seq = ++goalSnapshotSeq;
+  const stillWanted = (): boolean => seq === goalSnapshotSeq && activeSessionId.value === sid;
+  const accept = (goal: GoalStatusSnapshot | null): boolean =>
+    goal !== null && (excludeId === null || goal.id !== excludeId);
+
+  if (accept(await fetchGoalSnapshot())) return;
+  for (const delay of GOAL_SNAPSHOT_RETRY_DELAYS) {
+    // 目标已结束 / 被清除 → 不再补取（负面：mock 恒返回 null 时在此收敛，不无限重试）
+    const text = goalStatusText.value;
+    if (text === null || text.trim() === '' || text.trim() === 'complete') return;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (!stillWanted()) return;
+    if (accept(await fetchGoalSnapshot())) return;
   }
 }
 
@@ -261,16 +341,130 @@ async function loadTodoSnapshot(): Promise<void> {
   }
 }
 
-/** 点状态位：打开抽屉并刷新目标/步骤（先实时后转录，合并顺序由 trackerTodo 保证） */
-async function openGoalTracker(): Promise<void> {
-  trackerOpen.value = true;
-  await refreshTrackerGoal();
-  await loadTodoSnapshot();
+/** 目标状态位点击 → 展开岛内目标行（无目标/已完成由 GoalIsland.expandRow 安全 no-op） */
+const islandRef = ref<InstanceType<typeof GoalIsland> | null>(null);
+function openGoalTracker(): void {
+  islandRef.value?.expandRow('goal');
 }
 
-/** 抽屉底部操作：复用输入框同一套命令逻辑（编辑回填 / 清除时序守卫），不另写一份 */
+/** 岛展开目标行 → 补拉目标快照（全文/已运行只在该卡展示，快照可能尚未就绪） */
+function onIslandRequestGoalSnapshot(): void {
+  if (trackerGoal.value !== null) return;
+  void ensureGoalSnapshot();
+}
+
+/** 灵动岛实际高度（px）：由 GoalIsland 的 height-change 驱动，给消息区动态下推 */
+const islandHeight = ref(0);
+
+/**
+ * 岛要贴到对话顶栏那一行（用户红框位置：与「新会话 / 多窗口」同一水平带）。
+ *
+ * 消息区（.conv-main-row）的 top 就是顶栏下沿，故向上偏移量 = 顶栏高度；
+ * 但不能压住顶栏左右两端的按钮，所以同时给出左右安全边距，让岛在中间空档里居中。
+ * 全部按**实测 DOM 矩形**算，不写死屏幕像素：顶栏高度/按钮宽度改版后自动跟随。
+ */
+const islandTopOffsetPx = ref(0);
+const islandLeftInsetPx = ref(0);
+const islandRightInsetPx = ref(0);
+const ISLAND_SIDE_GAP = 12;
+/** 岛的最小可用宽度：窗口极窄时不再让边距继续挤压 */
+const ISLAND_MIN_WIDTH = 240;
+
+function measureIslandAnchors(): void {
+  const row = scrollRef.value?.closest('.conv-main-row') as HTMLElement | null;
+  const toolbar = document.querySelector('.app-toolbar') as HTMLElement | null;
+  if (row === null || toolbar === null) return;
+  const rowRect = row.getBoundingClientRect();
+  const tbRect = toolbar.getBoundingClientRect();
+  if (tbRect.height <= 0) return;
+  // 上移量：消息区顶（顶栏下沿）→ 顶栏顶，即顶栏高度
+  islandTopOffsetPx.value = Math.max(0, Math.round(rowRect.top - tbRect.top));
+  const btns = Array.from(toolbar.querySelectorAll('.app-toolbar-btn'));
+  if (btns.length === 0) return;
+  const rects = btns.map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0);
+  if (rects.length === 0) return;
+  // 按钮分左右两簇（按各自中心落在行的哪一半），取「左簇最右沿」「右簇最左沿」
+  const mid = rowRect.left + rowRect.width / 2;
+  const leftCluster = rects.filter((r) => r.left + r.width / 2 < mid);
+  const rightCluster = rects.filter((r) => r.left + r.width / 2 >= mid);
+  const leftEdge = leftCluster.length > 0 ? Math.max(...leftCluster.map((r) => r.right)) : rowRect.left;
+  const rightEdge = rightCluster.length > 0 ? Math.min(...rightCluster.map((r) => r.left)) : rowRect.right;
+  // 左右用**同一个**边距，岛才能在顶栏里保持水平居中；取两侧需要的较大者。
+  const need = Math.max(
+    Math.round(leftEdge - rowRect.left) + ISLAND_SIDE_GAP,
+    Math.round(rowRect.right - rightEdge) + ISLAND_SIDE_GAP,
+    0,
+  );
+  // 留出岛的最小可用宽度，避免窗口极窄时把岛压没
+  const inset = Math.min(need, Math.max(0, Math.round((rowRect.width - ISLAND_MIN_WIDTH) / 2)));
+  islandLeftInsetPx.value = inset;
+  islandRightInsetPx.value = inset;
+}
+
+let islandAnchorObs: ResizeObserver | null = null;
+onMounted(() => {
+  measureIslandAnchors();
+  if (typeof ResizeObserver !== 'undefined') {
+    islandAnchorObs = new ResizeObserver(() => measureIslandAnchors());
+    if (scrollRef.value) islandAnchorObs.observe(scrollRef.value);
+    const tb = document.querySelector('.app-toolbar');
+    if (tb) islandAnchorObs.observe(tb);
+  }
+  window.addEventListener('resize', measureIslandAnchors);
+});
+onUnmounted(() => {
+  islandAnchorObs?.disconnect();
+  islandAnchorObs = null;
+  window.removeEventListener('resize', measureIslandAnchors);
+});
+
+/**
+ * 消息区顶部留白（px）：
+ * - 岛不渲染（高度 0）→ 保持消息区原有的 18px 上边距，不影响原有版式；
+ * - 岛渲染 → 岛高 - 上移量 + ISLAND_GAP：只有超出顶栏下沿的那部分才需要下推消息，
+ *   岛整体落在顶栏带内时下推量为 0（不出现空白细条）。
+ */
+const ISLAND_GAP = 14;
+const islandPadPx = computed(() => {
+  if (islandHeight.value <= 0) return 18;
+  const belowToolbar = Math.max(0, islandHeight.value - islandTopOffsetPx.value);
+  return belowToolbar > 0 ? belowToolbar + ISLAND_GAP : 18;
+});
+const islandPadTop = computed(() => `${islandPadPx.value}px`);
+
+/**
+ * 岛高变化 → 消息区 padding-top 变化。滚动稳定策略：
+ * - 原本就贴底（或在回看外自动跟随）→ 重新钉底，展开/收起不把内容顶离底部；
+ * - 用户上滚阅读中 → 按 padding 增量补偿 scrollTop，视觉位置不动。
+ * 在 nextTick 后执行：padding 先落到 DOM 再调整滚动，避免用旧几何计算。
+ */
+function onIslandHeightChange(h: number): void {
+  const el = scrollRef.value;
+  const prevPad = islandPadPx.value;
+  const wasNearBottom =
+    el === null || el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+  islandHeight.value = h;
+  const delta = islandPadPx.value - prevPad;
+  if (delta === 0 || el === null) return;
+  void nextTick(() => {
+    if (scrollRef.value !== el) return;
+    if (wasNearBottom || autoFollow.value) {
+      scrollToBottom();
+    } else {
+      el.scrollTop = Math.max(0, el.scrollTop + delta);
+    }
+  });
+}
+
+/** 岛的目标行（目前 0 或 1 条）：仅在状态串可见（非完成/非空）时放入 */
+const islandGoals = computed<IslandGoalItem[]>(() => {
+  const text = goalStatusText.value;
+  if (text === null || !goalRowVisible(text)) return [];
+  return [{ id: trackerGoal.value?.id ?? null, statusText: text, goal: trackerGoal.value }];
+});
+
+/** 岛底部操作：复用输入框同一套命令逻辑（编辑回填 / 清除时序守卫），不另写一份 */
 function onTrackerEditGoal(): void {
-  trackerOpen.value = false;
   void inputRef.value?.editGoal();
 }
 
@@ -1104,12 +1298,37 @@ onMounted(() => {
         @hover="onTimelineHover"
         @hover-end="onTimelineHoverEnd"
       />
+      <!-- 灵动岛：顶部居中统一提示窗（请求/目标/任务行）。绝对定位挂在 .conv-main-row
+           （relative + isolation 的定位上下文），不遮顶栏/输入框；高度经 height-change 下推消息区 -->
+      <GoalIsland
+        v-if="!showResultView"
+        ref="islandRef"
+        :ask-request="askRequest"
+        :ask-deadline="askDeadline"
+        :ask-answered="askAnswered"
+        :goal-request="goalRequest"
+        :goal-remaining-sec="goalRemaining"
+        :goals="islandGoals"
+        :task-snapshot="trackerTodo"
+        :goal-fetched-at-ms="trackerGoalFetchedAtMs"
+        :top-offset-px="islandTopOffsetPx"
+        :left-inset-px="islandLeftInsetPx"
+        :right-inset-px="islandRightInsetPx"
+        @submit-ask="submitAskUserAnswers"
+        @dismiss-ask="dismissAskAnswered"
+        @reply-goal-request="replyGoalDialog"
+        @goal-command="onTrackerCommand"
+        @edit-goal="onTrackerEditGoal"
+        @height-change="onIslandHeightChange"
+        @request-goal-snapshot="onIslandRequestGoalSnapshot"
+      />
       <!-- 消息区 vs 结果视图：v-show 互斥，不销毁消息流 DOM；结果视图原地占据消息区位置 -->
       <div
         ref="scrollRef"
         v-show="!showResultView"
         class="conv-messages"
         :class="{ 'fade-b': convFadeBottom }"
+        :style="{ paddingTop: islandPadTop }"
       >
         <div class="conv-messages-inner">
           <!-- 加载态 -->
@@ -1271,17 +1490,6 @@ onMounted(() => {
         </button>
       </Transition>
 
-      <!-- CV-S15 目标跟踪抽屉：覆盖消息区（不遮挡输入框），点状态位打开；
-           编辑/暂停/恢复/清除复用输入框同一套命令逻辑（AC-CV-074） -->
-      <GoalTrackerPanel
-        :open="trackerOpen"
-        :status-text="goalStatusText"
-        :goal="trackerGoal"
-        :todo-snapshot="trackerTodo"
-        @close="trackerOpen = false"
-        @edit-goal="onTrackerEditGoal"
-        @command="onTrackerCommand"
-      />
     </div>
     <!-- 结果视图：占据消息区位置（与消息区 v-show 互斥） -->
     <SubagentResultView
@@ -1306,37 +1514,7 @@ onMounted(() => {
       :class="{ 'hero-mode': isEmpty, 'hero-priming': !heroLiftReady || loadingHistory }"
       :style="{ '--conv-hero-lift': heroLift + 'px' }"
     >
-      <!-- CV-S11 Todo 面板：放在 wrap 内、hero 占位之前。
-           放在 wrap 内是为了与 hero 占位（absolute; bottom:100%）保持同一布局上下文，
-           不被 hero 占位向上延伸的区域盖住；放在 hero 之前是为了让面板永远在输入框正上方。
-           仅主会话承载（子 agent 结果视图不渲染） -->
-      <TodoPanel :session-id="props.sessionId ?? createdSessionId" :todo-snapshot="todoSnapshot" />
-
-      <!-- Path 2 ask_user_question 面板：同样放在 wrap 内、输入框正上方（与 TodoPanel
-           同款「从输入框延伸出去」的浮窗）。挂在会话作用域（每个 ConversationView
-           实例一份）而非 App 级 —— 契约 §4.4 硬约束 2，多窗格并排时各自只渲染自己
-           会话的问卷。子 agent 结果视图不渲染（与 TodoPanel 一致）。 -->
-      <AskUserQuestionPanel
-        v-if="!showResultView"
-        :session-id="props.sessionId ?? createdSessionId"
-        :request="askRequest"
-        :deadline="askDeadline"
-        :answered="askAnswered"
-        @submit="submitAskUserAnswers"
-        @dismiss="dismissAskAnswered"
-      />
-
-      <!-- goal 接入：pi-goal 的宿主交互弹窗（confirm / input / editor / select）。
-           与 AskUserQuestionPanel 同位置同形态（输入框正上方的浮窗），因为二者是
-           同一类东西——都在等用户裁决，且都必须在会话作用域内渲染（多窗格各认领自己的）。
-           挂这里的理由和 AskUserQuestionPanel 一样：子 agent 结果视图不渲染。 -->
-      <GoalDialog
-        v-if="!showResultView"
-        :request="goalRequest"
-        :remaining-sec="goalRemaining"
-        @reply="replyGoalDialog"
-      />
-
+      <!-- 目标/任务/请求面板已统一由顶部灵动岛承接（生产实现③）；旧挂载移除，组件文件保留 -->
       <!-- 空会话首屏 hero：absolute 挂在输入区上方，不参与 wrap 高度计算
            （下沉时不与位移叠加）；pointer-events:none 避免遮挡消息区滚动。
            加载历史期间禁用过渡（:css=false）：hero 在加载开始的同一 tick 内
@@ -1728,31 +1906,8 @@ onMounted(() => {
   --conv-box-w: var(--conv-col);
 }
 
-/*
- * CV-S11：hero-mode 下让 TodoPanel 与 compose-box 同宽居中，与 opencode 参考一致。
- * 该规则在 ConversationView 里写是为了能直接选 .conv-input-wrap 祖先（TodoPanel
- * scoped CSS 里 :deep() 只能往下穿透、不能往上选祖先）。TodoPanel.vue 不重复定义。
- */
-.conv-input-wrap.hero-mode :deep(.todo-panel) {
-  max-width: var(--conv-box-w);
-  /* 保留 -10px 底 margin：面板底部仍塞进输入框背后，保持延伸一体感 */
-  margin: 0 auto -10px;
-}
-
-/* Path 2：问卷面板与 compose-box 同宽居中（与上面 TodoPanel 规则同理，写在
-   ConversationView 才能往上选 .conv-input-wrap 祖先）。 */
-.conv-input-wrap.hero-mode :deep(.ask-panel) {
-  max-width: var(--conv-box-w);
-  margin: 0 auto -10px;
-}
-
-/* 非 hero 态：Todo / 问卷浮窗（挂在输入框上方）跟随输入框同宽居中，
-   否则标准宽度下浮窗仍铺满，与收窄的输入框错位 */
-.conv-input-wrap:not(.hero-mode) :deep(.todo-panel),
-.conv-input-wrap:not(.hero-mode) :deep(.ask-panel) {
-  max-width: var(--conv-box-w);
-  margin-inline: auto;
-}
+/* 旧 TodoPanel / AskUserQuestionPanel 的同宽居中规则已随面板挂载移除而删除
+   （生产实现③：目标/任务/请求面板统一由顶部灵动岛承接）。 */
 
 /* 模型切换横幅：带左右横线的居中提示 */
 .conv-switch-banner {

@@ -115,6 +115,10 @@ export async function loadPiSessionHistory(sessionFile: string): Promise<Convers
 
     // 跳过空的 assistant 占位（仅含 thinking/toolCall，无 text），避免空泡
     if (message.role === 'assistant' && content === '') continue;
+    // system 是模型上下文（pi 每个会话开头写一条），不是对话内容：下面按角色映射时
+    // 它会被当成 tool，渲染成一条无名字的「工具」行，排在用户消息之前
+    //（2026-12-19 用户截图：发目标后上方飘出工具气泡）。
+    if (message.role === 'system') continue;
 
     const role =
       message.role === 'user' ? 'user'

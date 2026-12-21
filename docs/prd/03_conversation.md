@@ -30,7 +30,7 @@
 | CV-S11 | Todo 面板（扩展，v1.2） | 让用户随时看到 agent 当前在做什么、还剩什么，不心流切换 | 在输入框上方渲染只读 todo 列表：标题「已完成 X / 共 Y 个」+ 任务行（pending ○ 空心点 / in_progress ● 呼吸点 / completed ✓ + active form + 删除线），点击标题展开/收起；空列表整个面板隐藏；快照按 sessionId 内存隔离（切走再切回不丢，关闭 APP 随进程消失）；有 in_progress 时保证其在 3 行可视窗口内，全部完成时滚到最后一行 | 不做手动增删改、不做拖拽排序、不做快捷键折叠、不做任务依赖图编辑、不做跨进程持久化（仅在 APP 生命周期内存中） |
 | CV-S12 | ask_user_question 内嵌问卷（扩展，v3.65） | 模型需求不明确时主动向用户提出结构化问题，用户在对话区就地作答，不必切到 CLI 终端 | 模型调用 `ask_user_question` 后在输入框上方渲染内嵌面板：N+1 tab（末位备注）、单选点选 / 多选 checkbox、自定义答案、左右分栏 markdown 预览（preview）、推荐标记、超时倒计时；作答回填给模型继续推理；多窗格下只在发起会话的窗格出现 | 不做问卷历史回放、不做持久化、不把 preview 写回模型上下文、不做跨会话共享；不复用 rpiv 插件（同名冲突，改为 forge 自建内置扩展 + 自有 UI） |
 | CV-S14 | 目标可见面（goal 接入，扩展，v6.36） | 不离开对话区即可新建/查看/编辑/暂停/恢复/清除一个持续目标，终局结论以可读证据卡片呈现 | 「+」浮窗含「附件/目标」两项且附件行为零回归；目标模式发 `/goal <文本>`；状态位按相位显示且完成不残留；操作浮窗动作互斥、waiting 有恢复入口；设置卡改续跑轮次与熔断；终局 details 成证据卡 | 不复制 pi-goal 状态机、不改 pi 源码；不做目标历史回放/跨会话共享/forge 自有目标存储；控制命令不留气泡；浮窗落位相对输入框卡片而非写死像素 |
-| CV-S15 | 目标跟踪面板（步骤级，扩展） | 点状态位打开右侧抽屉，随时看到这个目标当前做到哪一步、还剩什么，应用重启/切回历史会话后步骤仍在 | 右侧抽屉展示目标全文/状态/用量(来自 goal/status)+ 全量步骤清单(completed ✓ / in_progress 高亮 / pending ○、完成数、进度条)；步骤读 `todoSnapshot.tasks` 全量(过滤 deleted、按 id 排序)，**不套 `selectVisibleTasks` 的跨轮隐藏**；目标模式由 forge goalBridge 在 `before_agent_start` 补「先拆 3–8 步、做一步标一步」引导；重启恢复读转录 `rpiv-todo-state` 经新 RPC `conversation/getTodoSnapshot`；新建/清除清空步骤、编辑/恢复保留 | 不改 pi-goal / rpiv-todo 源码；不自建目标/步骤存储(步骤持久源是会话转录，只读)；不把步骤级跟踪冒充 pi-goal 能力(数据源待确认处如实标注)；状态位仍只显示状态词不显示 0/25；完成后沿用 R04 隐藏 chip；无 todo 时降级只显全文/状态/用量不显空步骤区 |
+| CV-S15 | 目标跟踪（顶部灵动岛，扩展） | 对话区顶部有一个统一提示窗：不离开对话就能看到当前会话「要我处理的、要我在跑的、在跑步骤的」，点哪条看哪条，处理完该条自动退场 | 灵动岛为单一统一容器，条目为等宽行，排序「需处理请求(ask_user 提问 / 目标 confirm·input·editor·select，强调色置顶，新请求自动展开) → 目标(1..N，状态词+已运行，卡内无步骤) → 任务(x/y，步骤轨道+单块描述区点节点切换)」；手风琴同时只展开一条；无条目整岛不渲染；展开按岛实际高度动态下推消息区，不遮消息、1024 不溢出；任务读 `todoSnapshot.tasks` 全量(过滤 deleted、按 id 升序)，**不套 `selectVisibleTasks` 的跨轮隐藏**；目标模式由 forge goalBridge 在 `before_agent_start` 补「先拆 3–8 步、做一步标一步」引导；重启恢复读转录 `rpiv-todo-state` 经 RPC `conversation/getTodoSnapshot`；新建/清除清空步骤、编辑/恢复保留；**替换右侧抽屉、输入框上方 TodoPanel、AskUserQuestionPanel、GoalDialog 四处旧入口** | 不改 pi-goal / rpiv-todo 源码；不自建目标/步骤存储(步骤持久源是会话转录，只读)；岛只管当前会话不跨会话聚合、只展示不存状态不调度(多目标运行归目标组件)；不改 pi-goal 状态机；状态位仍只显示状态词不显示 0/25；完成后沿用 R04 隐藏 chip；无任务时不渲染任务行；短时提示(错误/队列)属第二批未做 |
 
 ### 1.3 边界与权限
 
@@ -551,14 +551,14 @@
   - **入口**：输入框工具行「+」圆钮展开菜单，含「附件」「目标」两项；「附件」保持既有选文件行为（零回归）；点「目标」进入目标模式（placeholder 切换为「描述你的目标，越具体越容易达成」）。已有**活跃**目标时点「目标」拒绝并提示「已有目标在运行，请在目标标记上编辑或清除」——但**完成态（complete）不算活跃**，须放行以便再建新目标（P1-1 返工点）。
   - **发送**：目标模式下 Enter 把文本包成 `/goal <文本>` 经既有发送链路（CV-S01）原样发出；空文本 / 纯空白不可发（不发裸 `/goal `）；进入 / 退出目标模式（含切会话、Esc 取消）必须一并复位编辑标记 `goalModeIsEdit`，避免下一次新目标被误发成 `/goal edit <新文本>`（P1-4 返工点）。
   - **状态位**：收到 `goal/statusChanged` 后输入框上方出现目标状态位；所有相位一律显示状态词（进行中 / 已暂停 / 受阻 / 等待中 / 预算用尽 / 额度用尽 / 已完成），自动轮次（如 `12/25` / `12/∞`）不在界面显示——用户裁定后台计数即可；悬停提示剥掉 `automatic` 轮次段，但保留等待原因 / token 预算等排障信息；无 goal 状态、会话未激活、完成态被清除时不渲染 / 不残留。文案取本地化状态词，不二次拼装轮次。pi-goal 0.58.3 口径：`tok left` = 进行中 + 剩余预算标签；`tok over` = 预算用尽 + 超出标签（动作 编辑 / 恢复 / 清除）；`token limit` = 预算用尽；`paused*` = 已暂停；`waiting` = 等待中；`usage limit` = 额度用尽；`blocked` = 受阻；`complete` = 已完成。
-  - **操作浮窗**（CV-S15 起点状态位改为打开右侧抽屉，动作移到抽屉底部操作区，命令语义不变）：点状态位展开操作区，动作随相位走且互斥：`active` →「编辑目标 / 暂停 / 清除」；`paused` / `blocked` / `needs-user`（含额度用尽、预算用尽、`waiting` 等待）→「编辑目标 / 恢复 / 清除」；`complete` / `unknown` →「仅清除」。`waiting` 必须有恢复入口（不得落入 only-clear 死路，P1-2 返工点）。每项只是斜杠命令文本（`编辑` = `/goal edit ` 前缀由输入框补全文，`暂停` = `/goal pause`，`恢复` = `/goal resume`，`清除` = `/goal clear`），交 pi-goal 解析；edit 轮转 goal_id、resume 重置安全计数等语义随上游。
+  - **操作浮窗**（CV-S15 起状态位点击改为展开岛内目标行，动作移到岛内目标卡底部操作区，命令语义不变）：点状态位展开岛内目标行，动作随相位走且互斥：`active` →「编辑目标 / 暂停 / 清除」；`paused` / `blocked` / `needs-user`（含额度用尽、预算用尽、`waiting` 等待）→「编辑目标 / 恢复 / 清除」；`complete` / `unknown` →「仅清除」。`waiting` 必须有恢复入口（不得落入 only-clear 死路，P1-2 返工点）。每项只是斜杠命令文本（`编辑` = `/goal edit ` 前缀由输入框补全文，`暂停` = `/goal pause`，`恢复` = `/goal resume`，`清除` = `/goal clear`），交 pi-goal 解析；edit 轮转 goal_id、resume 重置安全计数等语义随上游。
   - **编辑**：点「编辑目标」把当前目标 `text` 全文回填输入框，发送 `/goal edit <全文>`；pi-goal 不从状态回填，故必须带全文，裸命令只会得到用法提示。
   - **控制命令**：pause / resume / clear / edit 等纯控制命令**静默**——不补聊天气泡、只更新状态位 + 弹横幅，避免「黄色思考提示」空挂；`/goal <文本>` 与带正文的意图表达仍留带标记的命令气泡（对齐 `commandInput.ts`）。
   - **清除时序**：点「清除」先发 `/goal clear`，再调 `conversation/cancelStream` 取消在途流；两步不得竞态——cancelStream 失败 / 迟到不得把刚清掉的状态位又挂回来，也不得残留目标标记（P1-9 返工点）。
   - **用量摘要**：目标可见面展示 pi-goal 提供的用量信息——自动轮次（used/limit）、token 用量（used/budget）、已运行时长、无进展熔断计数；字段来自 pi-goal 的 status / details，forge 只展示不计算（P1-5 返工点，原实现零引用）。
   - **设置卡**：设置→个性化渲染目标设置卡：`automaticTurns`（自动轮次上限）留空 = **不写该键**（沿用 pi-goal 默认 25）、填正整数 = 写入；`noProgressTurns`（无进展熔断）默认 3；提示「pi-goal 仅在会话启动时读取设置，改动需新开会话生效」；非法值（非正整数）拒绝并提示「请填写正整数，或留空使用默认值」；局部保存只改传入字段，**不得删除另一字段**。写 `<agentDir>/pi-goal.json` 保留其它配置项。数字输入框可能是 number 类型，解析前须统一转字符串再校验，不得直接 `.trim()`（P1-3 / P1-6 返工点）。
   - **终局卡片**：`goal_complete` / `goal_blocked` / `goal_wait` 三个终局工具在消息流渲染为带证据行的 ToolCallCard：共同行 = 目标 / 自动轮次 / token；`goal_complete` 另有「完成说明」；`goal_blocked` 另有「受阻原因 / 证据 / 连续轮次」；`goal_wait` 另有「等待原因 / 唤醒时间 / 唤醒延迟」。details 必须透传到卡片（P1-8 返工点）。
-  - **完成报告中文化**：终局工具的摘要文字统一去掉 `Goal complete:` / `Goal blocked:` / `Goal waiting:` 三种英文前缀（`utils/goalToolDetails.ts` 的 `stripGoalToolResultPrefix`，行摘要与展开正文都过），中文摘要原样保留，非 goal 工具不处理。完成报告的**标题结构默认中文**——forge 启动时在显式注入的 agentDir 写中文模板 `forge-goal-summary.zh-CN.md`（标题「目标 / 结果 / 改动 / 验证 / 备注（可选）」），并仅在用户未自定义 `completionSummary.template` 时写 `pi-goal.json` 的该键；用户自定义模板优先、不覆盖，保留 JSON 未知键、损坏 JSON 不动、原子写。模板由 pi-goal 交给模型生成最终文案，forge 只准备模板与配置、不改写模型输出。**实现前提**：完成模板与续跑上限（`continuationLimits`）都由 pi-goal 经 pi SDK `getAgentDir()` 从 `<userData>/agent` 读取，故主进程启动时须先钉根 `PI_CODING_AGENT_DIR` 指向该目录（用 `??=` 保留外部覆盖），否则 in-process 的 pi-goal 会回落到 `~/.pi/agent`、读不到模板与设置；此接线属 AC-CV-064/065 的承载前提，真实报告标题与轮次值生效以真机验收为准。
+  - **完成报告中文化**：终局工具的摘要文字统一去掉 `Goal complete:` / `Goal blocked:` / `Goal waiting:` 三种英文前缀（`utils/goalToolDetails.ts` 的 `stripGoalToolResultPrefix`，行摘要与展开正文都过），中文摘要原样保留，非 goal 工具不处理。完成报告的**标题结构默认中文**——forge 启动时在显式注入的 agentDir 写中文模板 `forge-goal-summary.zh-CN.md`（分节「目标 / 结果 / 改动 / 验证 / 备注（可选）」，标题文案不变，但以**标准字号加粗正文**（`**目标**`）呈现、**不是 Markdown 标题**（`##` 会渲染成大号 h2，用户已反馈字号过大）；旧默认模板（`##` 标题版）在启动时自动升级为新默认，用户改过的模板不动），并仅在用户未自定义 `completionSummary.template` 时写 `pi-goal.json` 的该键；用户自定义模板优先、不覆盖，保留 JSON 未知键、损坏 JSON 不动、原子写。模板由 pi-goal 交给模型生成最终文案，forge 只准备模板与配置、不改写模型输出。**实现前提**：完成模板与续跑上限（`continuationLimits`）都由 pi-goal 经 pi SDK `getAgentDir()` 从 `<userData>/agent` 读取，故主进程启动时须先钉根 `PI_CODING_AGENT_DIR` 指向该目录（用 `??=` 保留外部覆盖），否则 in-process 的 pi-goal 会回落到 `~/.pi/agent`、读不到模板与设置；此接线属 AC-CV-064/065 的承载前提，真实报告标题与轮次值生效以真机验收为准。
   - **浮窗几何**：状态位浮窗与「+」浮窗的垂直落位相对**输入框卡片**计算，不写死像素——触发器钉在输入框底边，输入框变高（拖 `.cb-resize` / 正文 autoGrow）时浮窗随卡片上沿上移、间隙不漂移；浮窗完整落视口内、不压输入区、左沿对齐触发器（详见 AC-CV-065~067）。
 
 - **业务数据**：会话级内存态——按 sessionId 隔离的状态位视图（`GoalBadgeView`，由 status 串解析）与操作相位（`GoalSlotPhase`）；终局证据行从工具 `details` 派生（纯函数 `utils/goalToolDetails.ts`）；设置持久化在 `<agentDir>/pi-goal.json`（设置卡写 `automaticTurns`/`noProgressTurns`；forge 启动另在显式注入 agentDir 时维护 `completionSummary.template`，均保留未知键）；无 forge 自有目标存储。
@@ -582,61 +582,76 @@
 | AC-CV-056 | 输入框「+」圆钮展开含「附件」「目标」两项；「附件」仍触发选文件；点「目标」进入目标模式且 placeholder 切换；已有活跃目标时点「目标」被拒并提示，complete 态放行 | E2E | 正常流程 | 交互与反馈 | 空输入；有活跃 / 已完成目标 |
 | AC-CV-057 | 目标模式 Enter 发 `/goal <文本>` 经 CV-S01 链路；空 / 纯空白不可发；进出目标模式（含切会话 / 取消）复位编辑标记，下一次新建不被发成 `/goal edit` | unit + E2E | 正常流程 | 状态流转 | goalModeIsEdit 残留回归 |
 | AC-CV-058 | `goal/statusChanged` 后状态位出现；所有相位显示状态词（active 为「进行中」）、不显示自动轮次与 ∞；0.58.3 新格式（`tok left`/`tok over`/`token limit`/`paused*`/`usage limit`/`waiting`/`blocked`/`complete`）与旧格式都能解析、不落 unknown；无状态 / 未激活 / 清除后不渲染；多会话按 sessionId 隔离 | unit + E2E | 正常流程 | 状态渲染 | 迟到乱序取最后一条；畸形串落 unknown |
-| AC-CV-059 | 点状态位打开操作区（CV-S15 起为右侧抽屉底部，原为小浮窗）：active=编辑/暂停/清除，paused/blocked/needs-user(含 waiting)=编辑/恢复/清除，complete/unknown=仅清除；waiting 有恢复入口 | unit + E2E | 正常流程 | 状态流转 | 各相位动作互斥，不出现暂停+恢复同时给 |
+| AC-CV-059 | 点状态位展开岛内目标行（CV-S15 起原为打开右侧抽屉底部操作区；本条只约束动作集合与互斥）：active=编辑/暂停/清除，paused/blocked/needs-user(含 waiting)=编辑/恢复/清除，complete/unknown=仅清除；waiting 有恢复入口 | unit + E2E | 正常流程 | 状态流转 | 各相位动作互斥，不出现暂停+恢复同时给 |
 | AC-CV-060 | 点「编辑目标」回填 goal/text 全文并发送 `/goal edit <全文>`；读不到目标时提示无法编辑 | E2E | 正常流程 | 数据一致性 | 全文含空格 / 换行；裸命令回归 |
 | AC-CV-061 | 暂停/恢复/清除分别发 `/goal pause`/`resume`/`clear` 且静默不留气泡；清除后调 `conversation/cancelStream`，迟到失败不复活状态位 | unit + E2E | 正常流程 | 跨模块协作 | cancelStream 失败 / 竞态 |
 | AC-CV-062 | 用量摘要展示自动轮次(used/limit)、token(used/budget)、已运行时长、无进展熔断计数；字段来自 pi-goal，forge 不计算 | E2E | 正常流程 | 内容正确性 | Unlimited / 无 token 数据时降级 |
 | AC-CV-063 | 设置卡：automaticTurns 留空不写键(默认 25)/填值写入；noProgressTurns 默认 3；有「新开会话生效」提示；非法值被拒；局部保存保留另一字段；number 类型值不因 `.trim()` 崩溃 | unit + E2E | 正常流程 | 字段边界 | number 输入；只改一个字段；非法值 |
-| AC-CV-064 | goal_complete/blocked/wait 渲染为证据卡片：共同行 目标/轮次/token，complete 加完成说明，blocked 加受阻原因/证据/连续轮次，wait 加等待原因/唤醒时间/延迟；details 透传；三个终局工具摘要（行摘要与展开正文）不出现 `Goal complete:`/`Goal blocked:`/`Goal waiting:` 英文前缀、中文摘要保留；完成报告默认中文模板且用户自定义 `completionSummary.template` 优先不被覆盖 | unit + E2E | 正常流程 | 展示正确性 | details 缺字段时省略该行不崩；非 goal 工具摘要不处理；用户已自定义模板或 JSON 损坏时不改写配置 |
-| AC-CV-065 | 「+」浮窗静息态（CV-S15 起状态位浮窗被抽屉取代，本条只指「+」浮窗）：底边贴卡片上沿外侧(间隙 0~24px)、与 textarea 零相交、左沿对齐触发器(≤2px)、在触发器上方、完整落视口内，深色主题同样成立 | unit + E2E | 正常流程 | 展示正确性 | 深 / 浅主题 |
+| AC-CV-064 | goal_complete/blocked/wait 渲染为证据卡片：共同行 目标/轮次/token，complete 加完成说明，blocked 加受阻原因/证据/连续轮次，wait 加等待原因/唤醒时间/延迟；details 透传；三个终局工具摘要（行摘要与展开正文）不出现 `Goal complete:`/`Goal blocked:`/`Goal waiting:` 英文前缀、中文摘要保留；完成报告默认中文模板（分节标题为标准字号加粗正文、非 Markdown 标题；旧默认自动升级、用户自定义 `completionSummary.template` 优先不被覆盖） | unit + E2E | 正常流程 | 展示正确性 | details 缺字段时省略该行不崩；非 goal 工具摘要不处理；用户已自定义模板或 JSON 损坏时不改写配置 |
+| AC-CV-065 | 「+」浮窗静息态（CV-S15 起状态位浮窗被岛内目标行取代，本条只指「+」浮窗）：底边贴卡片上沿外侧(间隙 0~24px)、与 textarea 零相交、左沿对齐触发器(≤2px)、在触发器上方、完整落视口内，深色主题同样成立 | unit + E2E | 正常流程 | 展示正确性 | 深 / 浅主题 |
 | AC-CV-066 | 输入框变高（拖 `.cb-resize`/autoGrow）时浮窗随卡片上沿上移、间隙前后差 ≤2px，浮窗开着时经 ResizeObserver 实时上移；「+」浮窗同规则 | unit + E2E | 边界 | 状态流转 | 变化前断言输入框确实变高 |
 | AC-CV-067 | 矮视口(420px 高)下浮窗完整落视口内、不顶出上沿 / 不出左右 | E2E | 边界 | 布局完整性 | 矮窗口 |
 
-#### 功能点：CV-S15 目标跟踪面板（步骤级，扩展）
+#### 功能点：CV-S15 目标跟踪（顶部灵动岛）
 
-> 在 CV-S14 目标可见面之上补一个「点状态位打开、随时看目标做到哪一步」的右侧抽屉。步骤数据**不自建**：复用 `@juicesharp/rpiv-todo` 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），经新 RPC `conversation/getTodoSnapshot` 读取；引导模型拆步骤在 forge 自有 `goalBridgeExtension` 的 `before_agent_start` 钩子里追加（沿 `canvasHint` 幂等写法）。**不改 pi-goal / rpiv-todo 源码**。用户裁定方向 B（步骤级跟踪）+ 位置 A（右侧抽屉，见 `prototypes/goal-tracker-demo.html`）。
+> 在 CV-S14 目标可见面之上补一个「需要你看一眼」的顶部提示窗：**灵动岛**。设计稿以 `prototypes/goal-island-v8.html` 为准（用户拍板最终稿）。
+> 定位：iPhone 灵动岛式**多功能提示窗**，不只跟目标——凡是需要用户看一眼或需要用户动手的事，都作为一条「条目」排在岛上。
+> 边界：岛**只管当前会话**（不跨会话聚合）、**只负责展示**（按传入条目渲染，不存业务状态、不调度、不调 IPC；数据与操作归各自模块）。
+> 步骤数据仍**不自建**：复用 `@juicesharp/rpiv-todo` 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），经 RPC `conversation/getTodoSnapshot` 读取；引导模型拆步骤在 forge 自有 `goalBridgeExtension` 的 `before_agent_start` 钩子里追加。**不改 pi-goal / rpiv-todo 源码**。
 
-- **目标**：用户不离开对话区，点输入框状态位即可从右侧抽屉看到目标全文、状态、用量与全量步骤清单；应用重启 / 切回历史会话后步骤仍在，且切换目标不混入旧步骤。
+- **目标**：用户不离开对话区，顶部始终有统一出口看当前会话「要我处理的、要我在跑的、在跑步骤的」；点哪条看哪条，处理完或结束后该条自动退场。
 
-- **前置条件**：主会话已激活；CV-S14 的 goal 状态通道可用；rpiv-todo 扩展已装配（其 `todoSnapshot.tasks` 为步骤真源）；`conversation/getTodoSnapshot` RPC 已注册。
+- **前置条件**：主会话已激活；CV-S14 的 goal 状态通道可用；rpiv-todo 扩展已装配（`todoSnapshot.tasks` 为步骤真源）；`conversation/getTodoSnapshot` RPC 已注册。
 
 - **业务规则**：
-  - **入口与布局**：点输入框工具行的目标状态位打开**右侧抽屉**；抽屉含目标全文（>240 字符或 6 行才显示「展开全文/收起」原生按钮、`aria-expanded` 同步、短文不显示、关闭复位）、状态、用量、步骤清单、底部操作区；点遮罩 / 关闭按钮收起；目标完成 / 清除（状态串为 null / 空 / complete）时抽屉自动收起；切会话复位。状态位本身保持 CV-S14 口径——**只显示状态词，不显示 0/25 或任何轮次分数**；完成态沿用 R04 隐藏 chip，终局看工具卡，面板按实现口径收起（开发交付时写明）。
-  - **步骤展示**：读 `todoSnapshot.tasks` **全量**（过滤 `deleted`，按 id 排序），展示 `completed` ✓ / `in_progress` ●（当前步骤高亮）/ `pending` ○、完成数（如 `2/5`）与进度条。**不得套 `selectVisibleTasks` 的跨轮隐藏**——它会把上一轮已完成项藏掉，正是「旧步骤消失」的根因。
+  - **统一容器**：整岛只有一个外框（统一背景/圆角/阴影），条目是容器内的**等宽行**（不是各条独立胶囊），行间 1px 分隔线；容器宽度上限 360px。条目顺序固定：**需处理请求 → 目标 → 任务**，同类内保持原序。
+  - **条目一：需处理请求**（最高优先级，警示色强调点，置顶）：`ask_user` 提问（问题全文、选项、自由输入，多题逐题作答、单选自动进题、多选需勾选提交）与目标裁决请求（`confirm` / `input` / `editor` / `select`，各自对应控件）。新请求到达时**自动展开该行**（需要用户动手的事应立刻可见）；提交或取消后**该行消失**，其余条目保留；**需处理请求内部：提问优先于目标裁决，同类之间按到达顺序**（提问有时限，倒计时到点自动处理，比目标裁决更急；后到的提问仍排在前到的目标裁决之上）。
+  - **条目二：目标**（1..N）：行摘要为状态词 + 已运行时长（**只显示已运行**，不显示 token / 迭代轮次 / 无进展计数）；展开的目标卡只放目标全文（默认 2 行，超出给「展开全文」）、已运行时长、按相位显示的操作按钮，**卡内不显示步骤**。目标完成或清除后该行消失。
+  - **条目三：任务**（本会话 0 或 1 条）：行摘要为进度圆点 + 完成数 `x/y`；展开的任务卡放步骤轨道（完成 / 当前 / 待办）+ **单块描述区**（点任一节点切换到该步骤完整描述并高亮，默认选中当前步骤），**卡内不放目标操作按钮、不放已运行时间**。任务全部完成时**该行自动隐藏**，新任务到达重新出现（沿用 TodoPanel 既有口径）。
+  - **手风琴**：同一时间只展开一条；点该行展开 / 再点收起；点岛外或按 Esc 收起；某行消失后其展开态自动复位。
+  - **空态**：没有任何条目时**整个岛不渲染、不占位**（不显示空壳、不留空行）。
+  - **布局**：岛**上移到对话顶栏那一行**（岛顶 = 顶栏顶，不再贴顶栏下沿），水平居中且落在顶栏左右两簇按钮之间的空档内，**不压顶栏按钮、不遮输入框**；消息区按「岛超出顶栏下沿的部分 + 14px」**动态下推**，岛体完全落在顶栏带内时**不下推**（回落原有 18px 上边距），任何展开都不遮第一条消息；窄窗（1024）不横向溢出。
+  - **步骤真源与归属**：任务卡读 `todoSnapshot.tasks` **全量**（过滤 `deleted`，按 id 升序），**不得套 `selectVisibleTasks` 的跨轮隐藏**。goal id 以会话转录 `goal/status` 读取值为准：新建目标清空步骤、清除目标立即清空，编辑 / 恢复同一目标保留步骤。
   - **目标模式引导**：目标模式（活跃目标）下由 forge goalBridge 在 `before_agent_start` 向系统提示追加一句「先用 todo 把目标拆成 3–8 步、做一步标一步」（沿 canvasHint 幂等写法，一轮只追加一次）。pi-goal 自身提示词 0 处要求用 todo，故不加这句话模型不会稳定拆步骤。
-  - **步骤归属**：goal id 以会话转录 `goal/status` 读取值为准（`/goal` 文本启动的状态通道不带 id）。**新建目标清空步骤、清除目标立即清空**；**编辑 / 恢复同一目标保留步骤**（goal id 轮换时仅「新建」触发清空，编辑/恢复按同一目标延续）。不得出现换目标后串旧步骤。
-  - **重启 / 历史恢复**：新增 RPC `conversation/getTodoSnapshot`（请求 `{sessionId}`，返回 `{ snapshot }`，形状对齐现有 TodoSnapshot），读转录最后一条 `rpiv-todo-state` custom entry（last-write-wins）；切回历史会话 / 应用重启后按此恢复步骤。
-  - **降级与空态**：没有 todo 数据时**整块步骤区不渲染**（无引导文案、无空步骤区、无进度条），只显示目标全文、状态、用量；有步骤时清单 / 完成数 / 进度条照常显示。RPC 失败 / 转录缺失 / 空数组都走降级，不崩。
-  - **操作区兼容**：抽屉底部「编辑目标 / 暂停或恢复 / 清除」沿用 CV-S14 既有行为（`/goal edit <全文>` / `/goal pause` / `/goal resume` / `/goal clear`），不改变操作浮窗语义；编辑回填全文、清除走 cancelStream 时序守卫（AC-CV-061）。
-  - **用量展示**：抽屉用量区字段全部来自 `goal/status`（已运行时长 / token 含预算进度 / 迭代轮次 / 无进展计数），forge 只展示不计算（与 AC-CV-062 同源）。
+  - **重启 / 历史恢复**：RPC `conversation/getTodoSnapshot`（请求 `{sessionId}`，返回 `{ snapshot }`）读转录最后一条 `rpiv-todo-state` custom entry（last-write-wins）；切回历史会话 / 应用重启后按此恢复任务行。
+  - **降级**：无任务数据 / RPC 失败 / 空 snapshot → **不渲染任务行**（不显示空任务行、不显示引导文案），其余条目照常；转录缺失 / RPC 失败静默降级不弹错误。
+  - **操作区兼容**：目标卡内「编辑目标 / 暂停或恢复 / 清除」沿用 CV-S14 既有行为（`/goal edit <全文>` / `/goal pause` / `/goal resume` / `/goal clear`）；编辑回填全文、清除走 cancelStream 时序守卫（AC-CV-061）。
+  - **旧入口替换**：**右侧抽屉、输入框上方 TodoPanel、`AskUserQuestionPanel`、`GoalDialog` 四处均不再挂载**，功能改由岛的对应条目承接；输入框工具行的目标状态位保留，点击后展开岛内目标行（无目标 / 已完成时安全无操作）。
 
-- **业务数据**：步骤只读——持久源是会话转录中的 `rpiv-todo-state` custom entry（rpiv-todo 写入，forge 只读）；内存态为按 sessionId 隔离的 TodoSnapshot 视图；目标全文 / 状态 / 用量来自 `goal/status`；**forge 不新建库表、不自建步骤存储**。
+- **业务数据**：任务只读——持久源是会话转录中的 `rpiv-todo-state` custom entry（rpiv-todo 写入，forge 只读）；内存态为按 sessionId 隔离的 TodoSnapshot 视图；目标全文 / 状态 / 已运行时长来自 `goal/status`；请求载荷来自 ask / goal UI 通道；**forge 不新建库表、不自建步骤存储**。
 
-- **交互与反馈**：抽屉从右滑入（≤200ms 过渡）、点遮罩关闭；步骤当前项高亮（青瓷绿 `--brand-accent`）；无 todo 时整块步骤区不渲染、不显示引导文案，只有全文 / 状态 / 用量；RPC 失败静默降级不弹错误。头部关闭按钮为 26×26 正方形图标按钮，须显式 `padding: 0`（全局 `button` 有横向内边距，固定宽高图标按钮不覆盖会被挤到内容盒为 0、字形溢出成胶囊；项目既有约定，参考其它图标按钮），`×` 水平垂直居中、不溢出。
+- **交互与反馈**：容器整体淡入淡出（≤200ms）；展开区紧贴该行下方、同一容器内，带下落淡入；请求行用警示色呼吸点提示「待你动手」；步骤当前项高亮（青瓷绿 `--brand-accent`），节点描述区随点击切换；RPC 失败静默降级不弹错误。
 
-- **权限边界**：单用户；步骤只读、不提供手动增删改（rpiv-todo 工具归模型）；RPC 无新增鉴权（沿用会话归属）。
+- **权限边界**：单用户；任务只读、不提供手动增删改（rpiv-todo 工具归模型）；RPC 无新增鉴权（沿用会话归属）。
 
-- **合法 / 非法状态流转**：无目标 → 目标模式 → 新建目标（步骤清空）→ 模型拆步（步骤出现）→ 编辑/恢复（步骤保留）→ 完成/清除（步骤清空、chip 隐藏）。非法：换目标后展示旧目标步骤；用 `selectVisibleTasks` 藏掉已完成项；完成态 chip 残留；无 todo 时渲染空步骤区。
+- **合法 / 非法状态流转**：无条目 → 岛不渲染 → 请求到达（自动展开）→ 用户响应（该行消失）→ 目标运行（目标行出现）→ 拆步（任务行出现）→ 任务全完成（任务行隐藏）→ 目标完成（目标行消失）。非法：换目标后展示旧任务；用 `selectVisibleTasks` 藏掉已完成项；完成态 chip 残留；无任务时渲染空任务行；多条同时展开。
 
-- **异常与边界**：转录缺失 / RPC 失败 / 空 snapshot → 降级为不渲染步骤区（仅保留全文 / 状态 / 用量），不崩；goal id 读取失败 → 不做清空动作（保守保留，避免误删）；长步骤文本截断不溢出抽屉；多窗格按 sessionId 隔离，不串步骤。
+- **异常与边界**：转录缺失 / RPC 失败 / 空 snapshot → 不渲染任务行，不崩；goal id 读取失败 → 不做清空动作（保守保留）；长目标文本与长步骤文本在卡内限高滚动，不溢出容器；多窗格按 sessionId 隔离，不串条目。
 
-- **数据一致性与幂等**：`rpiv-todo-state` last-write-wins，重复读取同值幂等；同一目标的步骤跨轮累积不丢；切换目标按 goal id 变化一次性重置。
+- **数据一致性与幂等**：`rpiv-todo-state` last-write-wins，重复读取同值幂等；同一目标任务跨轮累积不丢；切换目标按 goal id 变化一次性重置。
 
-- **跨模块影响**：新增 1 个 RPC `conversation/getTodoSnapshot`（模块 04 IPC 契约 + mock-bridge 供 e2e）；复用 CV-S14 的 goal 状态通道与 CV-S11 的 TodoSnapshot 形状；不改消息流存储、不改 pi / rpiv-todo 源码。
+- **跨模块影响**：不新增 RPC 与表结构（沿用 `conversation/getTodoSnapshot`、`goal/status`、TodoSnapshot 形状）；移除四处旧 UI 挂载点（旧组件文件暂留，待清理阶段统一删除）；不改消息流存储、不改 pi / rpiv-todo 源码。
 
 验收标准：
 
 | AC ID | 验收事实 | 验证层级 | 场景 | 风险维度 | 边界条件 |
 |---|---|---|---|---|---|
-| AC-CV-068 | 点状态位打开右侧抽屉，含目标全文/状态/用量/步骤区/操作区；目标全文 >240 字符或 6 行时显示「展开全文/收起」原生按钮（`aria-expanded` 同步，短文不显示，关闭抽屉复位）；点遮罩或关闭按钮收起；目标完成/清除自动收起；不遮挡输入框、无横向溢出 | E2E | 正常流程 | 交互与反馈 | 1366×768 / 1920×1080；抽屉开关幂等；长短文边界 |
-| AC-CV-069 | 步骤清单读 `todoSnapshot.tasks` 全量(过滤 deleted、按 id 排序)，completed ✓ / in_progress ● 高亮 / pending ○、完成数 2/5、进度条；**上一轮已完成项仍显示**(不套 selectVisibleTasks) | unit + E2E | 正常流程 | 内容正确性 | 含 deleted 项；跨轮已完成项；空数组 |
+| AC-CV-068 | 灵动岛为**单一统一容器**（一个外框 / 背景 / 圆角 / 阴影），条目是容器内**等宽行**（行宽一致）、行间有分隔线；排序固定为「需处理请求 → 目标 → 任务」，同类内保持原序；无条目时整岛不渲染、不占位 | E2E | 正常流程 | 布局完整性 | 1 / 2 / 3 条目；容器宽度上限 360px |
+| AC-CV-069 | 任务卡读 `todoSnapshot.tasks` 全量（过滤 deleted、按 id 升序），步骤轨道 completed ✓ / in_progress ● / pending ○；**上一轮已完成项仍显示**（不套 selectVisibleTasks）；卡内为**单块描述区**，点任一节点切换到该步骤完整描述并高亮，默认选中当前步骤；卡内无目标操作按钮、无已运行时间 | unit + E2E | 正常流程 | 内容正确性 | 含 deleted 项；跨轮已完成项；空数组 |
 | AC-CV-070 | 目标模式(活跃目标)下 goalBridge 的 `before_agent_start` 钩子向系统提示追加「先拆 3–8 步、做一步标一步」引导，沿 canvasHint 幂等写法一轮一次；`isActiveGoalStatus` 仅对 `active …` / `… tok left` 判活跃，paused*/blocked/waiting/usage limit/token limit/tok over/complete 不注入；user 启动轮与 custom 续跑轮都覆盖 | unit | 正常流程 | 跨模块协作 | 幂等不重复；非目标轮零注入 |
 | AC-CV-071 | 步骤归属：新建目标清空步骤、清除目标立即清空；编辑/恢复同一目标(goal id 轮换)保留步骤；切换目标不串旧步骤 | unit + E2E | 状态流转 | 数据一致性 | goal id 读取失败保守保留；edit/resume 换 id |
-| AC-CV-072 | `conversation/getTodoSnapshot` 读转录最后一条 `rpiv-todo-state`(last-write-wins)恢复步骤；应用重启 / 切回历史会话步骤仍在 | API + E2E | 正常流程 | 持久化完整性 | 转录缺失/损坏→降级；多条取最后一条；按 sessionId 隔离 |
-| AC-CV-073 | 无 todo / RPC 失败 / 空 snapshot → 整块步骤区不渲染（无引导文案 / 空步骤区 / 进度条），只显全文/状态/用量，不崩；有步骤时展示不受影响 | E2E | 异常失败 | 状态渲染 | 降级态；错误态不弹错误提示 |
-| AC-CV-074 | 抽屉底部编辑/暂停/恢复/清除沿用 CV-S14 行为(edit 回填全文、clear 走取消流时序守卫 AC-CV-061)，不改操作浮窗语义 | E2E | 正常流程 | 跨模块协作 | 控制命令静默；清除迟到不复活状态位 |
+| AC-CV-072 | `conversation/getTodoSnapshot` 读转录最后一条 `rpiv-todo-state`(last-write-wins)恢复任务行；应用重启 / 切回历史会话任务行仍在；**迟到响应守卫保留**：在途响应到达时会话已切换则丢弃，不污染新会话 | API + E2E | 正常流程 | 持久化完整性 | 转录缺失/损坏→降级；多条取最后一条；按 sessionId 隔离 |
+| AC-CV-073 | 无任务 / RPC 失败 / 空 snapshot → **不渲染任务行**（无空任务行、无引导文案），其余条目照常显示，不崩；有任务时展示不受影响 | E2E | 异常失败 | 状态渲染 | 降级态；错误态不弹错误提示 |
+| AC-CV-074 | 目标卡内编辑/暂停/恢复/清除沿用 CV-S14 行为(edit 回填全文、clear 走取消流时序守卫 AC-CV-061)，不改命令语义 | E2E | 正常流程 | 跨模块协作 | 控制命令静默；清除迟到不复活状态位 |
 | AC-CV-075 | 状态位只显示状态词(进行中/已暂停/…)，不出现 0/25 或任何轮次分数；`tok left` 显进行中 + 剩余预算、`tok over` 显预算用尽 + 超出、`token limit` 显预算用尽；完成态沿用 R04 隐藏 chip | unit + E2E | 正常流程 | 状态渲染 | 各相位 chip 文案；0.58.3 新格式；complete 隐藏 |
 | AC-CV-076 | `conversation/getTodoSnapshot` 契约：请求 `{sessionId}`、响应 `{snapshot}` 形状对齐 TodoSnapshot；会话不存在 1002、参数错 1001、转录缺失返回 `snapshot: null` 不抛错；mock-bridge 接通供 e2e | API | 正常流程 | 契约完整性 | 错误码；null 不崩；mock 链路 |
+| AC-CV-077 | 手风琴：同一时间只展开一条；点该行展开、再点收起；点岛外或按 Esc 收起；某行消失（请求被响应 / 目标完成 / 任务清空）后其展开态自动复位，不残留悬空展开 | E2E | 正常流程 | 交互与反馈 | 目标 / 任务 / 请求三类行互斥 |
+| AC-CV-078 | 需处理请求条目置顶并用警示色强调（呼吸点 + 强调色文案）；`ask_user` 提问按 `questions[]` 逐题作答（单选点击自动进下一题，多选需勾选后提交，多题卡内只显示当前一题），目标裁决按 `kind` 分别给 confirm（确定/取消）、select（选项列表）、input/editor（输入框）控件 | E2E | 正常流程 | 交互与反馈 | 单题 / 多题 / 多选；各 kind 控件 |
+| AC-CV-079 | 请求处理后该行消失、其余条目保留；需处理请求内部**提问固定排在目标裁决之前**（提问有时限，到点自动处理）、同类之间按到达顺序；只展开其中一条；新请求到达时自动展开该行 | E2E | 正常流程 | 状态流转 | ask + 目标裁决并存（提问在上、目标裁决在下）；处理一条后另一条仍在 |
+| AC-CV-080 | 目标行显示状态词 + 已运行时长（**只显示已运行**，不显示 token / 迭代轮次 / 无进展计数）；展开的目标卡含目标全文（默认 2 行，超出给「展开全文」）与按相位操作按钮，**卡内无步骤轨道、无描述区**；目标完成 / 清除后该行消失 | E2E | 正常流程 | 内容正确性 | 长短文边界；各相位按钮；完成态 |
+| AC-CV-081 | 任务行显示进度圆点 + 完成数 `x/y`（>5 步压 4 点 + `+N`）；任务全部完成后该行自动隐藏，新任务到达重新出现；无任务时不渲染任务行 | unit + E2E | 状态流转 | 状态渲染 | 全完成边界；新任务重现；空快照 |
+| AC-CV-082 | 布局：岛**上移到对话顶栏那一行**（岛顶 = 顶栏顶，实测 46），水平居中且不压顶栏左右按钮、不遮输入框；任何展开态都不遮第一条消息（消息区 padTop 与岛底到首条消息净间距**按公式推导**：`belowToolbar = max(0, 岛高 − 上移量)`、`padTop = belowToolbar > 0 ? belowToolbar + 14 : 18` —— 岛体伸出顶栏下沿时净间距恒 14，全在顶栏带内时 padTop 回落 18、单行收起净间距 25）；1024 窄窗不横向溢出；展开区限高内部滚动 | E2E | 正常流程 | 布局完整性 | 1366×768 / 1920×1080 / 1024（1024 岛宽 292.5 居中不压按钮）；多行收起 岛高 104 → padTop 75；展开 岛高 134 → padTop 105；单行收起 岛高 36 → padTop 18、净间距 25 |
+| AC-CV-083 | 旧入口移除：右侧抽屉、输入框上方 TodoPanel、`AskUserQuestionPanel`、`GoalDialog` 四处均不再挂载（页面上不存在其元素）；输入框工具行目标状态位保留，点击展开岛内目标行，无目标 / 已完成时安全无操作 | E2E | 正常流程 | 跨模块协作 | 四处元素计数为 0；状态位点击生效 |
 
 ### 3.4 页面承载
 
@@ -788,11 +803,12 @@
 
 | CV-S14（扩展）       | 目标可见面：+/目标入口、状态位、操作浮窗、编辑/暂停/恢复/清除、设置卡、终局证据卡、浮窗几何、完成报告中文化 | CV-S14 功能点                  | AC-CV-056~067          | PASS | v6.36 返工补录；斜杠命令交 pi-goal 原生解析、零状态机；waiting 恢复入口 / complete 再建 / 设置局部保存 / 浮窗随卡片为返工验收点；v6.37 补终局工具去英文前缀 + 默认中文完成模板（用户自定义优先） |
 
-| CV-S15（扩展）       | 目标跟踪面板：右侧抽屉、步骤全量展示(不套 selectVisibleTasks)、goalBridge todo 引导、步骤归属、重启恢复 RPC、降级 | CV-S15 功能点                  | AC-CV-068~076          | PASS | 步骤只读 rpiv-todo 转录、不改插件源码；方向 B+右侧抽屉用户已定；状态位只显状态词、完成沿用 R04 隐藏 chip |
+| CV-S15（扩展）       | 目标跟踪 · 顶部灵动岛：统一容器与等宽行、条目排序(请求>目标>任务)、手风琴、任务行全量步骤(不套 selectVisibleTasks)、goalBridge todo 引导、步骤归属、重启恢复 RPC、降级、替换四处旧入口 | CV-S15 功能点                  | AC-CV-068~083          | PASS | 岛只展示不存状态、只管当前会话；步骤只读 rpiv-todo 转录、不改插件源码；用户拍板 v8 最终稿；状态位只显状态词、完成沿用 R04 隐藏 chip |
 
 > 自检结论（CV-S14 补充）：CV-S14 共 1 项 PASS（AC-CV-056~067 全映射，12 条），编号未占用原「CV-S12 目标入口」撞号已由 index 改为 CV-S14。
 
-> 自检结论（CV-S15 补充）：CV-S15 共 1 项 PASS（AC-CV-068~076 全映射，9 条），CV-S15 / AC-CV-068 起编号经 grep 确认未占用；步骤真源只读会话转录、引导沿 canvasHint 既有 hook 模式，不改 pi-goal / rpiv-todo 源码。
+> 自检结论（CV-S15 补充）：CV-S15 共 1 项 PASS（AC-CV-068~083 全映射，16 条），AC-CV-077~083 编号经 grep 确认未占用；步骤真源只读会话转录、引导沿 canvasHint 既有 hook 模式，不改 pi-goal / rpiv-todo 源码。
+> 本轮改写说明（2026-12-21）：CV-S15 由「右侧抽屉」形态改写为「顶部灵动岛」，AC-CV-068~076 中与抽屉形态绑定的条款按新形态改写（068 容器与行、069 任务卡、073 无任务不渲染任务行、074 目标卡操作区），AC-CV-070/071/072/075/076 的数据与契约口径不变、继续适用；新增 AC-CV-077~083 覆盖手风琴、请求条目、优先级与自动展开、目标行与卡、任务行可见性、布局、旧入口移除。AC-CV-072 的迟到响应守卫保留。
 
 > 自检结论：基础部分 17 项 PASS；扩展 CV-S06 共 6 项 PASS（AC-CV-014\~019 全映射）；扩展 CV-S08 共 10 项 PASS（AC-CV-026\~033 全映射），扩展 CV-S11 共 6 项 PASS（AC-CV-037\~042 全映射），无 FAIL。扩展章节已随用户确认（CV-S06：2026-08-29；CV-S08：2026-09-02，TD-CV-07/08 用户确认选 A、TD-CV-09 用户裁定零映射；CV-S11：2026-09-10，TD-CV-10 用户裁定 A、TD-CV-11 用户裁定 B，2026-10 修正）。键盘可达性按 3.5 可用性要求承载，不单列 AC。
 

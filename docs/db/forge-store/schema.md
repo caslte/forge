@@ -12,7 +12,8 @@ forge 是 Electron 桌面应用，**不引入传统关系数据库**。本 schem
 
 - **存（forge 自有）**：项目元数据、会话元数据缓存、全局默认模型、会话模型偏好。
 - **goal（pi-goal）不新增 store 切片**：目标状态真源是 pi-goal 写进会话转录的 `goal-state` custom entry（`goal/status` RPC 读取），偏好存 `<agentDir>/pi-goal.json`（归 pi；forge 经 `goal/getSettings` / `goal/saveSettings` 读-改-写轮次字段，并在启动时 `ensureGoalSummaryTemplate` 仅当显式注入 agentDir、且用户未自定义时写 `completionSummary.template` 指向中文模板 `forge-goal-summary.zh-CN.md`，保留未知键、损坏 JSON 不动）；本 schema 不存目标状态，避免双写漂移。见 `docs/plan/goal-ui-completion-20261103095500.md`。
-- **CV-S15 目标跟踪的步骤也不新增 store 切片**：步骤真源是 rpiv-todo 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），forge 经新 RPC `conversation/getTodoSnapshot` **只读**最后一条并投影为 TodoSnapshot 供右侧抽屉展示；不写转录、不自建步骤表、不改 rpiv-todo 源码。转录缺失 / 损坏 / 空数组 → `snapshot: null`（降级空态，不崩）。见 PRD `03_conversation.md` CV-S15。
+- **CV-S15 目标跟踪的步骤也不新增 store 切片**：步骤真源是 rpiv-todo 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），forge 经新 RPC `conversation/getTodoSnapshot` **只读**最后一条并投影为 TodoSnapshot 供顶部灵动岛的任务行与任务卡展示；不写转录、不自建步骤表、不改 rpiv-todo 源码。转录缺失 / 损坏 / 空数组 → `snapshot: null`（降级空态，不崩）。见 PRD `03_conversation.md` CV-S15。
+- **灵动岛（2026-12-21，CV-S15 改顶部提示窗）已评估，无需调整**：本轮只改 UI 承载位与形态，**不新增表、不新增字段、不改任何持久化路径**。岛内三类条目全部是既有数据的投影——请求读事件载荷（`ask_user` / 目标裁决）、目标读 `goal/status`、任务读 `conversation/getTodoSnapshot`；岛自身的「当前展开哪一行 / 当前选中哪个步骤 / 当前题号」是前端内存态，不落盘、不进 `forge-store.json`，刷新后按既有数据重新推导。旧组件（右侧抽屉、TodoPanel、AskUserQuestionPanel、GoalDialog）移除的是挂载点，不涉及存储。
 - **不存（归 pi，只读/只写对接）**：
   - pi session JSONL（会话消息与原始数据）——见 `<userData>/agent/sessions`，forge 不复制。
   - models.json（provider 配置）——forge 作为可视化编辑器读写该文件，密钥借 `!command`/`$ENV_VAR`，不明文。

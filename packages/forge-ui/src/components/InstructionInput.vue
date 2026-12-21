@@ -1905,6 +1905,7 @@ watch(
         <GoalTools
           :status-text="goalStatusText"
           :goal-mode="goalMode"
+          hide-status-chip
           @pick-attachment="pickAttachments"
           @enable-goal-mode="enableGoalMode"
           @cancel-goal-mode="cancelGoalMode"

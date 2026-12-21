@@ -141,17 +141,37 @@ GUI 不可达、设置页无目标配置、`GoalPanel.vue` 设计里列了却从
 - **修复**：`.tk-close` 补 `padding: 0; flex: none;`（`line-height: 1` 原有），保持 26×26、圆角、边框、背景、悬停与 `title`/`aria-label` 不变；不改 `global.css`。原型 `prototypes/goal-tracker-demo.html` 同步同一口径。
 - **回归锁**：`trackGoalPanel.spec.ts` TRACK-E2E-001 增加几何断言（宽高均 26 且相等、`scrollWidth <= clientWidth`、`scrollHeight <= clientHeight`）；判别性验证：未修代码上 RED「关闭按钮宽度应为 26，实测 30」，修后 GREEN。forge-ui 单测 **629/629**、typecheck exit 0；e2e `trackGoalPanel` **7 passed**。
 
+### 完成报告分节标题改为标准字号加粗（2026-12-19）
+
+- **现象 / 根因**：报告分节标题写作 `## 目标` 等 Markdown 二级标题，对话渲染为大号 h2；模板是交给模型的提示词，模型会照抄结构。用户口径：标准字号加粗即可。
+- **修复**（`piGoalSummaryTemplate.ts`）：`GOAL_SUMMARY_TEMPLATE_ZH` 五个分节标题 `## X` → `**X**`，正文、注释、占位提示不变；旧 `##` 版保留为 `GOAL_SUMMARY_TEMPLATE_ZH_LEGACY` 仅用于识别。
+- **迁移**：`ensureGoalSummaryTemplate` 发现模板内容等于旧默认（忽略 CRLF / 首尾空白）时升级为新默认；已是新默认不改写；用户改过的模板（哪怕带 `##`）逐字节保留。不改 Markdown 渲染器的全局 h2 样式。
+- **回归锁**：`piGoalSummaryTemplate.test.ts` 更新标题断言并新增 4 条迁移用例（旧默认升级 / CRLF 旧默认升级 / 用户自定义保留 / 已是新默认不改写）；独立迁移演练脚本三项均通过（旧默认→新默认、自定义字节不变、新默认 mtime 不变）。真实 agentDir 的迁移由重启后程序执行，未手动触碰。
+
+### 步骤区圆圈/连线对齐修正（2026-12-19）
+
+- **现象 / 根因**：步骤列表的圆圈不在同一竖线（当前行 `border: 1px` 占位，内容整体右移 1px），连接线 `.step-line` 写死 `left:20px; top:30px; bottom:-3px`，只覆盖本行剩余高度，盖不到下一行上内边距 + 行距，每段线下方留约 11px 断缝；线心 20.75px 也未对准圆心 20.5px。
+- **修复**（`GoalTrackerPanel.vue`）：把圆圈尺寸、行内边距、行距、线宽收敛为 `.steps` 上的一组 CSS 变量，`.step` / `.mk` / `.step-line` 全部由 `calc()` 推导；线从本圈底边画到下一圈顶边，线心 = 圈心；`.step.current` 的边框改为 `inset box-shadow`（不占盒内空间），高亮不再挤动圆圈与连线。不改 HTML 结构、不改数据/文案。
+- **回归锁**：`trackGoalPanel.spec.ts` TRACK-E2E-002 增加几何断言（圈心两两差 ≤0.5px、线与上下圈间隙 ≤1px、线心对准圆心 ≤0.5px、完成段颜色保留）；判别性验证：未修 CSS 上 RED 汇总 `圆圈 1 与圆圈 0 偏差 1.00px`、`线段 0/1 与下圈顶边间隙 11.00px`，修后 GREEN。forge-ui 单测 **629/629**、typecheck exit 0；e2e `trackGoalPanel` **7 passed**。原型页同步同一变量口径。
+
 ### 目标完成输出中文化（2026-12-19）
 
-- **完成报告默认中文模板**：forge 启动时在**显式注入的** agentDir 写一次中文模板 `forge-goal-summary.zh-CN.md`（`piGoalSummaryTemplate.ts`），并在 `pi-goal.json` 写入 `completionSummary.template` 指向它。**只在用户没有自定义 `completionSummary.template` 时写入**——用户自定义模板优先、不覆盖；保留 JSON 未知键、损坏的 JSON 不动、原子写；未注入 agentDir 的调用点（如测试回退）不执行，避免误写系统 `~/.pi`。模板标题为「## 目标 / 结果 / 改动 / 验证 / 备注（可选）」，结构对齐 pi-goal 默认 summary.md。
+- **完成报告默认中文模板**：forge 启动时在**显式注入的** agentDir 写一次中文模板 `forge-goal-summary.zh-CN.md`（`piGoalSummaryTemplate.ts`），并在 `pi-goal.json` 写入 `completionSummary.template` 指向它。分节标题用 `**目标**` 等加粗正文（标准字号），不用 `##` Markdown 标题（会渲染成大号 h2，用户反馈字号过大）；旧默认（`##` 版）模板在启动时自动升级为新默认（忽略 CRLF / 首尾空白差异），用户改过的模板永不动。**只在用户没有自定义 `completionSummary.template` 时写入**——用户自定义模板优先、不覆盖；保留 JSON 未知键、损坏的 JSON 不动、原子写；未注入 agentDir 的调用点（如测试回退）不执行，避免误写系统 `~/.pi`。
 - **工具行去英文前缀**：`goalToolDetails.ts` 新增 `stripGoalToolResultPrefix`，`ToolCallCard.vue` 行摘要与展开正文都去掉 `Goal complete:` / `Goal blocked:` / `Goal waiting:` 三种英文前缀（大小写不敏感、多空格），中文摘要保留；非 goal 工具不处理。GOAL-E2E-008 对三个终局工具均断言英文前缀不出现。
 - **口径边界**：模板最终文案由模型按提示词生成，单测只保证模板 / 配置正确；前缀正则只覆盖上述三种英文前缀；用户 `pi-goal.json` 已损坏时按设计不动（中文模板不生效，但不影响 Forge 启动）。
 - **根因修复（PI_CODING_AGENT_DIR 钉根）**：此前主进程只设 `PI_MEMORY_DIR`、**没有设 `PI_CODING_AGENT_DIR`**；in-process 的 pi-goal 走 pi SDK `getAgentDir()`，无该 env 就回落 `~/.pi/agent`，那里没有 `pi-goal.json`，所以上面的中文模板与设置页轮次配置（`continuationLimits` 的 `automaticTurns` / `noProgressTurns`）都读不到、报告仍是英文标题。现 `piRuntime.ts` 新增 `applyForgeAgentEnv(agentDir, env)`，用 `??=` 钉根（外部已设该 env 则保留、不覆盖）；`main.ts` 在 `forgeAgentDir` 解析后、`createForgeCore` 之前调用一次。模板与轮次配置从此与 pi-goal 同根、都从 `<userData>/agent` 读取。进程级验证：重启实例的环境变量确已指向该目录、`~/.pi` 无文件被改写、配置与中文模板都在；**真实模型报告标题与轮次值生效仍待真机发一次目标验收**。
 
+### Goal 气泡顺序：system 消息不再渲染成工具行（2026-12-19）
+
+- **现象 / 根因**：发目标后对话区顶部先出现 `FORGE ✓ 工具`，Goal 气泡在下面。真实转录 `forge-de08a2b2-….jsonl` 里 entry[6] 是 pi 每个会话开头写入的 `role:"system"` 消息（content 为空、带 sections），entry[7] 才是目标用户消息；`loadPiSessionHistory.ts` 的角色映射把「非 user / 非 assistant」一律当 `tool`，system 消息因此变成一条无名字、无正文、已完成的工具行，历史回填后排在用户气泡之前。实时 `todo` 工具行会显示「更新任务清单」并有正文，与截图不符，所以那一行只可能是 system 消息。
+- **修复**（`loadPiSessionHistory.ts`）：`message.role === 'system'` 直接跳过——system 是模型上下文，不是对话内容；`toolResult` 仍映射为 tool，compaction 分隔标记（单独构造的 `role:'system' + compacted`）不受影响。
+- **回归锁**：`loadPiSessionHistory.test.ts` 新增 1 条：含 system + user(`/goal …`) + toolResult 的转录 → 历史必须为 `[user, tool]` 且无无名字工具行。判别性 RED：未修时实际为 `[{role:'tool',content:''}, user, tool]`；修后该文件 13/13 通过。
+- **口径**：不改 2026-11-03 的产品口径（`/goal <目标>` 仍保留用户 Goal 气泡，控制命令仍不留气泡）；不改普通消息、排队派发、历史回放的既有顺序。
+
 ### 验证（已跑）
 
-- **单测（四包全量）**：forge-ui **629/629**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **484 tests / 478 pass / 3 fail / 3 skipped**（3 条为存量失败，非本轮）。历史对比：返工前 625/609/107/472 → QA 返工后 627/609/109/472 → 中文化后 forge-ui 629 / desktop 481/475 → 本轮 env 钉根 +3 条后 desktop 484/478（+3 为 `piRuntime.test.ts` 新增，481/475 为此前快照、非当前值）。
-- **定向新增**：`goalTracker.test.ts` 13、`goalTodoSnapshot.test.ts` 7、`goalTodoHint.test.ts` 10、`goalStatus.test.ts` 14（0.58.3 表驱动）、`readLatestTodoState.test.ts` 4；中文化轮新增 `piGoalSummaryTemplate.test.ts` 8、`createForgeCore.test.ts` +1、`goalToolDetails.test.ts` +2（共 9）、GOAL-E2E-008 三终局工具英文前缀断言；本轮 env 钉根新增 `piRuntime.test.ts` +3（`applyForgeAgentEnv` 未设置写入 / 已设置保留 / 路径原样且不碰 `PI_MEMORY_DIR`），该文件 9/9。
+- **单测（四包全量）**：forge-ui **629/629**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **489 tests / 483 pass / 3 fail / 3 skipped**（3 条为存量失败，非本轮）。历史对比：返工前 625/609/107/472 → QA 返工后 627/609/109/472 → 中文化后 forge-ui 629 / desktop 481/475 → env 钉根 +3 后 desktop 484/478 → 标题字号迁移 +4 后 desktop 488/482 → 气泡顺序回归 +1 后 desktop 489/483（各旧值为当时快照，非当前值）。
+- **定向新增**：`goalTracker.test.ts` 13、`goalTodoSnapshot.test.ts` 7、`goalTodoHint.test.ts` 10、`goalStatus.test.ts` 14（0.58.3 表驱动）、`readLatestTodoState.test.ts` 4；中文化轮新增 `piGoalSummaryTemplate.test.ts`（现 12 条，含标题格式与旧默认迁移）、`createForgeCore.test.ts` +1、`goalToolDetails.test.ts` +2（共 9）、GOAL-E2E-008 三终局工具英文前缀断言；env 钉根新增 `piRuntime.test.ts` +3（该文件 9/9）；气泡顺序新增 `loadPiSessionHistory.test.ts` +1（该文件 13/13）。
 - **typecheck**：`npm run typecheck` exit 0；`git diff --check` exit 0。
 - **E2E（`FORGE_E2E_PORT=51732`）**：`trackGoalPanel` TRACK-E2E-001~007 **7 passed**；`goalVisibleSurface` **9 passed（28.9s）**（含 GOAL-E2E-008）；五 spec 合并（goalFloatingMenuGeometry + goalVisibleSurface + goal + trackGoalPanel + settings）**48 passed**。
 - **存量失败（非本轮）**：`todoPanel.spec.ts` 的 TSC-E2E-009b（把本轮 `ConversationView.vue` 改动 stash 后重复 5 次仍 5/5 失败，hero 抬升过渡期 TodoPanel 与输入框相交）。
@@ -166,6 +186,56 @@ GUI 不可达、设置页无目标配置、`GoalPanel.vue` 设计里列了却从
 ### 文档
 
 - PRD `03_conversation.md` CV-S15 + AC-CV-068~076；API `03_conversation.md` + `index.md` 补 `conversation/getTodoSnapshot`；DB `schema.md` 补 rpiv-todo 转录只读语义；测试设计两网 + 流程图 + 7 条 e2e；《本次测试用例变更说明》见 `test-cases-change-log.md`。
+
+## v6.38（目标跟踪改顶部灵动岛：统一容器 + 等宽行，CV-S15 重写）
+
+> 来源：用户 2026-12-19~21 三轮反馈定稿——「顶部设计不对，用上一半窄边的这种」「展开面积太大，尽量缩小但是能把事情说清楚」「多目标和任务是一个整体而不是几个个体，统一折叠，点击每条展开对应的」「灵动岛的作用应该是一个需要给用户看的多功能的一个提示窗，类似 iphone 一样」。
+> 设计稿 `prototypes/goal-island-v8.html`（用户拍板最终稿）。本段只记**已实现**的行为与口径。
+
+### 定位与边界
+
+- 灵动岛 = 对话窗顶部「需要你看一眼 / 需要你处理」的**统一提示窗**，不只跟目标；像 iPhone 灵动岛那样，平时收成安静的一小条，有事才亮出来，点开就是那件事本身，处理完或结束就自动退场。
+- **只管当前会话**：不跨会话聚合，不显示项目名/会话名。
+- **只负责展示**：岛按传入条目渲染，不存业务状态、不调度、不调 IPC；多目标运行归目标组件，任务归 todo 快照，请求归提问/目标弹窗各自模块。数据与操作仍归各自模块。
+- 无任何条目时**整个岛不渲染、不占位**。
+
+### 条目与顺序
+
+- 三类条目按优先级纵向排列：**需处理请求 → 目标 → 任务**。
+- **需处理请求**（最高，警示色强调点、置顶）：`ask_user` 提问（问题全文、选项、推荐标记、自由输入；多题逐题作答、单选自动进题、多选勾选后提交）与目标裁决（`confirm` 确定/取消、`select` 选项列表、`input`/`editor` 输入框）。**新请求到达时自动展开该行**（要用户动手的事应立刻可见）；响应后该行消失，其余条目保留。
+- **目标**（1..N）：行摘要为状态词 + **仅已运行**时长（不显示 token / 迭代轮次 / 无进展计数）；展开的目标卡只有目标全文（默认 2 行，超出给「展开全文」）、已运行、按相位显示的操作按钮，**卡内不显示步骤**。
+- **任务**（0..1）：行摘要为进度圆点 + 完成数 `x/y`（>5 步压 4 点 + `+N`）；展开的任务卡有步骤轨道（完成/当前/待办）与**单块描述区**（点任一节点切换到该步骤完整描述并高亮，默认当前步骤），**卡内无目标按钮、无已运行**。任务全部完成时该行自动隐藏，新任务到达重新出现。
+
+### 形态（用户第三轮反馈的核心）
+
+- 整岛是**一个统一容器**（统一外框/背景/圆角/阴影），条目是容器内的**等宽行**（不是各条独立胶囊），行间 1px 分隔线；容器宽度上限 360px。
+- **手风琴**：同一时间只展开一条；点该行展开、再点收起、点岛外或按 Esc 收起；某行消失后其展开态自动复位。
+
+### 替换的四处旧入口
+
+右侧抽屉、输入框上方的 TodoPanel、`AskUserQuestionPanel`、`GoalDialog` **均不再挂载**，功能改由岛的对应条目承接；输入框工具行的目标状态位保留，点击后展开岛内目标行（无目标/已完成时安全无操作）。旧组件文件暂留，待清理阶段统一删除。
+
+### 布局
+
+岛在对话区顶部居中，不遮顶栏与输入框；展开时消息区按岛实际高度**动态下推**，任何展开都不遮第一条消息；窄窗（1024）不横向溢出；卡内限高内部滚动。
+
+### 验证
+
+- forge-ui 全量单测 **646/646**；typecheck exit 0（来源：本次灵动岛生产接入的交付陈述）。
+- 新增单测：`islandEntries.test.ts` 7 条（行构建与可见性）、`islandAsk.test.ts` 12 条（ask 逐题作答与提交载荷）。
+- e2e：ISLAND-E2E-001~009 已完成测试设计（收起态/手风琴/任务卡/目标操作/ask 请求/目标裁决/优先级/布局/旧入口移除），**本轮执行数字以 e2e 改造交付为准**。
+
+### 文档
+
+- PRD `03_conversation.md`：CV-S15 重写为顶部灵动岛，AC-CV-068~083（原 068~076 中与抽屉绑定的条款按新形态改写，070/071/072/075/076 继续适用；新增 077~083）。
+- 测试设计：数据/验证关系网重写（8 实体、16 条 AC）、边界契约新增 BC-CV-012/013、覆盖基线扩到 16 条 AC、新增 U-CV-042/043、A-CV-023、ISLAND-E2E-001~009；旧 TRACK-E2E-001~007 / TODO-E2E / 抽屉几何用例的去向逐条登记在 `e2e.md`。
+- API / DB：**已评估，无需调整**——本轮无新增 RPC、无表结构变化，`goal/status`、`conversation/getTodoSnapshot` 与 TodoSnapshot 形状均沿用既有契约。
+
+### 遗留
+
+- 多目标数据源当前每会话仍只有 1 条（多目标运行归目标组件，尚未支持多目标并存）；岛侧结构已按 1..N 参数化，届时无需改结构。
+- 短时提示（错误、排队中的待发消息）属第二批，本轮未做。
+- 四个旧组件文件已无挂载点，留待清理阶段统一删除。
 
 ## v6.35 (P2 样本 #1：暗色主题 porcelain 派生色翻车 —— paper/ink 上收宿主按主题计算)
 

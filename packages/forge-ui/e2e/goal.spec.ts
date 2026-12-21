@@ -99,56 +99,65 @@ test.describe('goal 状态徽标', () => {
     await openSession(page);
   });
 
-  test('E-GOAL-001：状态行到达即渲染徽标，显示状态词不显示轮次', async ({ page }) => {
+  /**
+   * 目标状态现在由**灵动岛的目标行**承载（2026-12-21）。
+   *
+   * 输入框工具行的运行态状态位（`.goal-chip`）已按用户要求隐藏：
+   * `InstructionInput.vue` 给 GoalTools 传 `hide-status-chip`，理由写在 GoalTools 里 ——
+   * 岛的目标行已经表达「目标在跑」，输入框里再挂一个「进行中」就是重复。
+   * 故本组用例的状态断言一律走岛内目标行；chip 的隐藏本身由 ISLAND-E2E-009 守护。
+   */
+  const goalRow = (page: Page) => page.locator('.island .irow[data-kind="goal"]');
+
+  test('E-GOAL-001：状态行到达即在岛内出现目标行，显示状态词不显示轮次', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 12/25');
 
-    const chip = page.locator('.goal-chip');
-    await expect(chip).toBeVisible();
-    await expect(chip).toHaveClass(/is-active/);
-    // 运行中 chip 显示状态词「进行中」；自动轮次后台计数，界面不展示
-    await expect(chip).toContainText('进行中');
-    await expect(chip).not.toContainText('12/25');
-  });
-
-  test('无目标时不渲染徽标（不占底栏空间）', async ({ page }) => {
+    await expect(goalRow(page)).toBeVisible();
+    // 运行中显示状态词「进行中」；自动轮次后台计数，界面不展示
+    await expect(goalRow(page)).toContainText('进行中');
+    await expect(goalRow(page)).not.toContainText('12/25');
+    // 输入框侧运行态状态位不再重复出现
     await expect(page.locator('.goal-chip')).toHaveCount(0);
   });
 
-  test('E-GOAL-003：清除状态行后徽标消失（不能保留旧值）', async ({ page }) => {
+  test('无目标时不渲染目标行与徽标（不占空间）', async ({ page }) => {
+    await expect(page.locator('.goal-chip')).toHaveCount(0);
+    await expect(page.locator('.island')).toHaveCount(0);
+  });
+
+  test('E-GOAL-003：清除状态行后目标行消失（不能保留旧值）', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 12/25');
-    await expect(page.locator('.goal-chip')).toBeVisible();
+    await expect(goalRow(page)).toBeVisible();
 
     // pi-goal 在目标清空时调 setStatus("goal", undefined) ⇒ 载荷 text 为 null
     await emitStatus(page, null);
-    await expect(page.locator('.goal-chip')).toHaveCount(0);
+    await expect(goalRow(page)).toHaveCount(0);
+    await expect(page.locator('.island')).toHaveCount(0);
   });
 
-  test('需用户介入的终局用警示样式（受阻 / 额度用尽 / 预算用尽）', async ({ page }) => {
-    // GoalTools 相位口径：blocked → is-blocked，usage/budget → is-needs-user，
-    // 两者在 CSS 里都用 --destructive 警示色。旧断言一律找 needs-user，是 GoalBadge 时代的陈旧口径。
+  test('需用户介入的终局显示对应状态词（受阻 / 预算用尽）', async ({ page }) => {
+    // 岛目标行的状态词来自 parseGoalStatus().label：blocked → 受阻，budget → 预算用尽。
+    // 配色由 .rdot[data-state] 决定（岛内圆点），这里只断言用户可见的状态词。
     await emitStatus(page, 'blocked · automatic 12/25');
-    await expect(page.locator('.goal-chip')).toHaveClass(/is-blocked/);
-    await expect(page.locator('.goal-chip')).toContainText('受阻');
+    await expect(goalRow(page)).toContainText('受阻');
 
     await emitStatus(page, 'budget 100k/100k · automatic 12/25');
-    await expect(page.locator('.goal-chip')).toHaveClass(/is-needs-user/);
-    await expect(page.locator('.goal-chip')).toContainText('预算用尽');
-    // 预算数字不进 chip 文案（goalChipLabel：只有 active 显示数字），但完整原文留在 title 里
-    await expect(page.locator('.goal-chip .chip-label')).toHaveAttribute('title', /100k\/100k/);
+    await expect(goalRow(page)).toContainText('预算用尽');
   });
 
-  test('已完成：终局不残留 chip（R04：complete 不算活跃目标，chip 隐藏以便再建目标）', async ({ page }) => {
-    // R04 修后口径：pi-goal 完成目标后仍保留 complete 状态串，但 chip 必须隐藏，
-    // 既不留「永久挂着的标记」，也不把 +→目标入口堵死（P1-1）。
-    // 与单测 goalChip.test.ts:36 shouldShowGoalChip('complete', false) === false 一致；
-    // 完成结果由 goal_complete 工具卡片呈现，不靠状态位 chip。
+  test('已完成：终局不残留目标行（R04：complete 不算活跃目标）', async ({ page }) => {
+    // R04 修后口径：pi-goal 完成目标后仍保留 complete 状态串，但目标行必须消失，
+    // 既不留「永久挂着的条目」，也不把 +→目标入口堵死（P1-1）。
+    // 完成结果由 goal_complete 工具卡片呈现，不靠状态位。
     await emitStatus(page, 'complete');
+    await expect(goalRow(page)).toHaveCount(0);
     await expect(page.locator('.goal-chip')).toHaveCount(0);
   });
 
   test('非本会话的状态不被认领（多窗格隔离）', async ({ page }) => {
     await emitStatus(page, 'active 3m · automatic 1/25', OTHER_SESSION_ID);
-    await expect(page.locator('.goal-chip')).toHaveCount(0);
+    await expect(goalRow(page)).toHaveCount(0);
+    await expect(page.locator('.island')).toHaveCount(0);
   });
 });
 
@@ -158,20 +167,28 @@ test.describe('goal 用户裁决弹窗', () => {
     await openSession(page);
   });
 
-  test('E-GOAL-002a：confirm 请求渲染弹窗并带对照正文', async ({ page }) => {
+  /**
+   * 岛内目标裁决卡（CV-S15：GoalDialog 已移除，裁决请求改由岛内请求行承接）。
+   * 请求到达时岛会自动展开该行。
+   */
+  const reqCard = (page: Page) => page.locator('.island .island-goal-request-card');
+  /** 裁决卡里的按钮（岛会重渲染，按文案定位） */
+  const act = (page: Page, label: string) => reqCard(page).locator('.act').filter({ hasText: label });
+
+  test('E-GOAL-002a：confirm 请求在岛内渲染请求卡并带对照正文', async ({ page }) => {
     await emitRequest(page, 'confirm');
 
-    const dialog = page.locator('.goal-dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Replace goal?');
-    await expect(dialog).toContainText('新目标');
-    await expect(dialog.locator('button', { hasText: '确定' })).toBeVisible();
-    await expect(dialog.locator('button', { hasText: '取消' })).toBeVisible();
+    const card = reqCard(page);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Replace goal?');
+    await expect(card).toContainText('新目标');
+    await expect(act(page, '确定')).toBeVisible();
+    await expect(act(page, '取消')).toBeVisible();
   });
 
   test('E-GOAL-002b：点「确定」回填 value=true（不再是恒 false 的静默拒绝）', async ({ page }) => {
     await emitRequest(page, 'confirm');
-    await page.locator('.goal-dialog button', { hasText: '确定' }).click();
+    await act(page, '确定').click();
 
     // 回填经 mock-bridge 记录（真实端投回宿主 uiContext 的 Promise）
     const reply = await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply());
@@ -180,24 +197,24 @@ test.describe('goal 用户裁决弹窗', () => {
     expect(reply!.cancelled).toBe(false);
   });
 
-  test('点「取消」回填 cancelled=true 且弹窗关闭', async ({ page }) => {
+  test('点「取消」回填 cancelled=true 且请求行消失', async ({ page }) => {
     await emitRequest(page, 'confirm');
-    await page.locator('.goal-dialog button', { hasText: '取消' }).click();
+    await act(page, '取消').click();
 
     const reply = await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply());
     expect(reply!.cancelled).toBe(true);
-    await expect(page.locator('.goal-dialog')).toHaveCount(0);
+    await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
   });
 
   test('input：空内容禁用提交，有内容后回填文本', async ({ page }) => {
     await emitRequest(page, 'input', { message: 'Goal objective' });
-    const dialog = page.locator('.goal-dialog');
-    await expect(dialog.locator('input')).toBeVisible();
+    const card = reqCard(page);
+    await expect(card.locator('input.input')).toBeVisible();
 
-    const submit = dialog.locator('button', { hasText: '确定' });
+    const submit = card.locator('.act.primary');
     await expect(submit).toBeDisabled();
 
-    await dialog.locator('input').fill('把登录页修好');
+    await card.locator('input.input').fill('把登录页修好');
     await expect(submit).toBeEnabled();
     await submit.click();
 
@@ -207,28 +224,28 @@ test.describe('goal 用户裁决弹窗', () => {
 
   test('editor：多行输入形态（pi-goal 用它取目标全文）', async ({ page }) => {
     await emitRequest(page, 'editor', { message: 'Edit goal objective' });
-    await expect(page.locator('.goal-dialog textarea')).toBeVisible();
+    await expect(reqCard(page).locator('textarea.multiline')).toBeVisible();
   });
 
   test('select：点候选项回填该项原文', async ({ page }) => {
     await emitRequest(page, 'select', { options: ['Unlimited', '25', '100'] });
-    const dialog = page.locator('.goal-dialog');
-    await expect(dialog.locator('.option')).toHaveCount(3);
+    const card = reqCard(page);
+    await expect(card.locator('.ask-opt')).toHaveCount(3);
 
-    await dialog.locator('.option', { hasText: '25' }).click();
+    await card.locator('.ask-opt').filter({ hasText: '25' }).click();
     const reply = await page.evaluate(() => window.__forgeMock!.getLastGoalUiReply());
     expect(reply!.value).toBe('25');
   });
 
   test('倒计时：<60s 时显示剩余秒数', async ({ page }) => {
     await emitRequest(page, 'confirm', { timeoutMs: 45_000 });
-    await expect(page.locator('.goal-dialog .countdown')).toBeVisible();
-    await expect(page.locator('.goal-dialog .countdown')).toContainText('s');
+    await expect(reqCard(page).locator('.pmini')).toBeVisible();
+    await expect(reqCard(page).locator('.pmini')).toContainText('s');
   });
 
   test('非本会话的请求不被认领（多窗格隔离）', async ({ page }) => {
     await emitRequest(page, 'confirm', {}, OTHER_SESSION_ID);
-    await expect(page.locator('.goal-dialog')).toHaveCount(0);
+    await expect(page.locator('.island .irow[data-kind="goal-request"]')).toHaveCount(0);
   });
 });
 

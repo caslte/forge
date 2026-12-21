@@ -155,7 +155,7 @@
 
 | 测试 / 文档 | 变更 |
 |---|---|
-| `piGoalSummaryTemplate.test.ts`（新增，desktop） | `ensureGoalSummaryTemplate` 8 条：缺省写模板 + `completionSummary.template`、保留未知键、用户自定义优先、损坏 JSON 不动、未注入 agentDir 不执行 |
+| `piGoalSummaryTemplate.test.ts`（新增，desktop） | `ensureGoalSummaryTemplate` 8 条（后续轮次扩为 12 条，见「完成报告标题字号迁移」）：缺省写模板 + `completionSummary.template`、保留未知键、用户自定义优先、损坏 JSON 不动、未注入 agentDir 不执行 |
 | `createForgeCore.test.ts` | 追加 1 条启动接线回归：仅显式注入 agentDir 时维护模板（33 → 34 例） |
 | `goalToolDetails.test.ts` | 追加 2 条英文前缀剥离断言（7 → 9 例）：`Goal complete:` / `Goal blocked:` / `Goal waiting:`（大小写不敏感、多空格）在摘要中被剥离、中文保留、非 goal 工具不处理 |
 | `goalVisibleSurface.spec.ts` GOAL-E2E-008 | 三个终局工具摘要带英文前缀，断言行摘要与展开正文都不出现、中文仍在；`emitTool` 增加可选 `summary` 参数 |
@@ -168,7 +168,7 @@
 
 **回归项**：`goalToolDetails.test.ts` 原 7 条、`createForgeCore.test.ts` 原 33 条、GOAL-E2E-008 原证据行断言、goalVisibleSurface 整组 9 条、四包单测与 typecheck 全量回归；均复跑通过。
 
-**实测数字**：forge-ui **629/629**、forge-desktop **481 tests / 475 pass / 3 fail / 3 skipped**（3 条接手前存量，481/475 为此时点快照）；`goalVisibleSurface` **9 passed（28.9s）**、trackGoalPanel 7 passed；typecheck exit 0、`git diff --check` exit 0。RED/GREEN 原始输出见 `C:\works\ai_work\_pm\forge\goal-completion-zh-evidence\`。该 desktop 快照已由下一节 env 钉根修复更新为 484/478。
+**实测数字**：forge-ui **629/629**、forge-desktop **481 tests / 475 pass / 3 fail / 3 skipped**（3 条接手前存量，481/475 为此时点快照）；`goalVisibleSurface` **9 passed（28.9s）**、trackGoalPanel 7 passed；typecheck exit 0、`git diff --check` exit 0。RED/GREEN 原始输出见 `C:\works\ai_work\_pm\forge\goal-completion-zh-evidence\`。该 desktop 快照已被后续 env 钉根（484/478）与标题字号迁移（488/482）取代。
 
 ### 启动 env 钉根修复同步（2026-12-19）
 
@@ -186,7 +186,7 @@
 
 **回归项**：`piRuntime.test.ts` 原 6 条、desktop 全量 484 条、typecheck、`git diff --check`；均通过。本轮改的是主进程 env 接线，mock 浏览器 e2e 不经 `main.ts`，不纳入本修复验证。
 
-**实测数字**：forge-desktop **484 tests / 478 pass / 3 fail / 3 skipped**（3 条接手前存量，484 = 上轮 481 + 本轮 3）；typecheck exit 0、`git diff --check` exit 0。旧 481/475 已被本轮 484/478 取代。**遗留**：真实报告标题与轮次值生效仍待真机发一次目标验收，当前只证明模板与配置路径已打通。
+**实测数字**：forge-desktop **484 tests / 478 pass / 3 fail / 3 skipped**（3 条接手前存量，484 = 上轮 481 + 本轮 3）；typecheck exit 0、`git diff --check` exit 0。该快照后续又被标题字号迁移更到 488/482。**遗留**：真实报告标题与轮次值生效仍待真机发一次目标验收，当前只证明模板与配置路径已打通。
 
 ### 关闭按钮几何断言补强（2026-12-19）
 
@@ -208,3 +208,156 @@
 **判别性证据**：未修代码上 RED「关闭按钮宽度应为 26，实测 30」（`_pm/forge/close-btn-red-e2e.txt`）→ 修后 GREEN 1 passed（`close-btn-green-e2e.txt`）→ 全套 7 passed（`close-btn-full-e2e.txt`）。实机渲染放大图：`_pm/forge/close-btn-shots/tk-close-8x.png`（26×26 原图 8 倍最近邻放大）与 `tk-head.png`（抽屉头部）。
 
 **实测数字**：forge-ui 单测 **629/629**、typecheck exit 0；e2e `trackGoalPanel` **7 passed（26.0s）**。desktop 数字本轮未变（484/478/3/3）。
+
+### 完成报告标题字号迁移（2026-12-19）
+
+**改了哪些用例 / 文档**
+
+| 测试 / 文档 | 变更 |
+|---|---|
+| `piGoalSummaryTemplate.test.ts` | 标题断言由 `## 目标` 等改为 `**目标**` 等加粗正文（并断言不再出现 `##` 分节标题）；新增 4 条迁移用例：旧默认（`##` 版）→ 升级为新默认；CRLF+首尾空白旧默认 → 仍升级；用户自定义（带 `##` 标题）→ 逐字节保留；已是新默认 → 不改写（mtime 不变）。8 → 12 条 |
+| `piGoalSummaryTemplate.ts`（产品代码，随本轮一并改） | `GOAL_SUMMARY_TEMPLATE_ZH` 五个分节标题改为 `**X**`；旧 `##` 版保留为 `GOAL_SUMMARY_TEMPLATE_ZH_LEGACY` 仅作识别；`ensureGoalSummaryTemplate` 增加「等于旧默认（忽略 CRLF/首尾空白）则升级、已是新默认不动、其它内容永远不动」 |
+| `prd/03_conversation.md` | CV-S14 完成报告规则与 AC-CV-064 补「标题以标准字号加粗正文呈现、非 Markdown 标题；旧默认自动升级」；未新增 AC |
+| `coverage-matrix.md` | U-CV-039 扩为模板落盘 + 迁移（12 条），BC-CV-008 测试路径、AC-CV-064 覆盖基线同步 |
+| `changelog.md` / `test/index.md` | 补本轮说明；desktop 数字 488/482/3/3 |
+
+**为什么改**：用户反馈完成报告分节标题字号太大。模板是给模型的提示词，`## 目标` 被照抄后渲染为大号 h2；改为 `**目标**` 即标准字号加粗。已有实例的模板需要自动升级，同时不得覆盖用户改过的模板。
+
+**回归项**：模板缺省落盘、pi-goal.json 读写（未知键/损坏 JSON/用户自定义 template）、`createForgeCore` 接线、desktop 全量、typecheck；均通过，3 条存量失败不变。
+
+**迁移演练（独立脚本，临时目录）**：`[旧默认] ensure 后 === 新默认: true | 含 ## 标题: false`；`[用户自定义] 字节不变: true`；`[已是新默认] mtime 不变: true`。原始输出 `C:\works\ai_work\_pm\forge\heading-drill.txt`。
+
+**实测数字**：forge-desktop **488 tests / 482 pass / 3 fail / 3 skipped**（3 条接手前存量，488 = 上轮 484 + 本轮 4）；typecheck exit 0、`git diff --check` exit 0。RED「does not provide an export named 'GOAL_SUMMARY_TEMPLATE_ZH_LEGACY'」（`_pm/forge/heading-red-desktop.txt`）→ GREEN 12/12（`heading-green-desktop.txt`）。真实 agentDir 的迁移由重启后程序执行，本轮未触碰。
+
+### 步骤区圆圈/连线几何断言（2026-12-19）
+
+**改了哪些用例 / 文档**
+
+| 测试 / 文档 | 变更 |
+|---|---|
+| `trackGoalPanel.spec.ts` TRACK-E2E-002 | 新增几何断言：圈心 x 两两差 ≤0.5px；每段 `.step-line` 与上圈底边、下圈顶边的竖向间隙 ≤1px；线心与圆心 x 差 ≤0.5px；完成段连线颜色不同于普通段。汇总式断言一次输出全部违规项 |
+| `GoalTrackerPanel.vue`（产品代码，随本轮一并改） | 步骤几何收敛为 `.steps` 上的 CSS 变量（`--mk-size`/`--step-pad-x`/`--step-pad-y`/`--step-gap`/`--mk-offset-y`/`--step-line-w`），`.step-line` 用 `calc()` 从圈底连到下一圈顶；`.step.current` 边框改 `inset box-shadow` 不占位 |
+| `prototypes/goal-tracker-demo.html` | 同步同一变量口径与 `inset box-shadow` 高亮 |
+| `prd/03_conversation.md` | CV-S15 交互与反馈补「圈同轴、线连续且对准圆心、高亮不挤动」；未新增 AC（归 AC-CV-069） |
+| `e2e.md` / `coverage-matrix.md` / `changelog.md` | TRACK-E2E-002 正文与索引、AC-CV-069 覆盖基线、changelog v6.37 同步 |
+
+**为什么改**：用户截图反馈步骤圆圈没对齐、连线是断的。根因是写死像素的线定位与当前行边框占位；修复后用几何断言锁住，防止回归。
+
+**回归项**：TRACK-E2E-001/003~007、forge-ui 全量单测、typecheck；均通过。
+
+**判别性证据**：未修 CSS 上 RED 汇总「圆圈 1 与圆圈 0 偏差 1.00px」「线段 0/1 与下圈顶边间隙 11.00px」（`_pm/forge/steps-align-red-e2e.txt`）→ 修后 GREEN 1 passed（`steps-align-green-e2e.txt`）→ 全套 7 passed（`steps-align-full-e2e.txt`）。实机渲染放大图：`_pm/forge/steps-align-shots/steps-3x.png`。
+
+### Goal 气泡顺序：system 消息不再渲染成工具行（2026-12-19）
+
+**改了哪些用例 / 文档**
+
+| 测试 / 文档 | 变更 |
+|---|---|
+| `loadPiSessionHistory.test.ts` | 新增 1 条：system（content 空、带 sections）+ user(`/goal …`) + toolResult(todo) 的转录 → 历史必须为 `[user, tool]`，且无无名字工具行；12 → 13 条 |
+| `loadPiSessionHistory.ts`（产品代码，随本轮一并改） | `message.role === 'system'` 直接跳过；`toolResult` 仍映射为 tool，compaction 分隔标记（单独构造的 `role:'system' + compacted`）不受影响 |
+| `coverage-matrix.md` | 新增 U-CV-041（挂 AC-CV-011 历史装载） |
+| `changelog.md` / `test/index.md` | 补本轮说明；desktop 数字 489/483/3/3 |
+| `e2e.md` | 已评估，无需调整：缺陷在 desktop 历史加载层，mock 浏览器 e2e 不经过该层，无法构造判别性 RED |
+| `prd/03_conversation.md` | 已评估，无需调整：这是显示缺陷（system 消息被误当工具），不改变任何 AC 口径 |
+
+**为什么改**：用户截图反馈「发了一个目标，上面飘出一个气泡」。真实转录 `forge-de08a2b2-….jsonl` 中 entry[6] 是 pi 每个会话开头写入的 `role:"system"` 消息、entry[7] 才是目标用户消息；`loadPiSessionHistory.ts` 把非 user/assistant 角色一律当 tool，system 就渲染成无名字、无正文的已完成「工具」行，历史回填后排到 Goal 气泡之前。实时 `todo` 工具行会显示「更新任务清单」并有正文，与截图不符，故该行只能是 system 消息。
+
+**回归项**：`loadPiSessionHistory.test.ts` 原 12 条（含压缩口径 U-CV-026）、desktop 全量、CV-S09 排队派发相关用例、typecheck、`git diff --check`；均通过，3 条存量失败不变。
+
+**判别性证据**：未修代码上 RED `AssertionError [ERR_ASSERTION]: system 消息不得出现在历史里；用户消息必须在工具行之前`，actual `[{role:'tool',content:''}, {role:'user',content:'/goal 循环1-5'}, {role:'tool',content:'Created #1'}]`（`C:\works\ai_work\_pm\forge\goal-bubble-order-evidence\red-history-system.txt`）→ 修后 GREEN 13/13（`green-history-system.txt`）。探索过程中另以 mock e2e 实测：草稿态发 `/goal` 后正常顺序为 `[Goal 气泡, FORGE 工具行]`，证明 UI 实时链路本身不反序；反序只发生在历史加载层。
+
+**实测数字**：forge-desktop **489 tests / 483 pass / 3 fail / 3 skipped**（3 条接手前存量，489 = 上轮 488 + 本轮 1）；typecheck exit 0、`git diff --check` exit 0。
+
+**实测数字**：forge-ui 单测 **629/629**、typecheck exit 0；e2e `trackGoalPanel` **7 passed（44.4s）**。desktop 数字本轮未变（488/482/3/3）。
+
+---
+
+## 本次测试用例变更说明 · CV-S15 顶部灵动岛（2026-12-21，设计已随实现同步）
+
+- 关联任务卡：`C:\works\ai_work\_pm\forge\island-docs-sync-20261221.md`
+- 关联 PRD：`docs/prd/03_conversation.md` → CV-S15 目标跟踪（顶部灵动岛），AC-CV-068~083
+- 设计源：`prototypes/goal-island-v8.html`（用户拍板最终稿）
+- 边界：仅测试设计（docs/**），未改任何测试代码、未改产品代码、未提交、未重启 51731
+
+### ① 改了哪些用例 / 文档
+
+| 文件 | 变更 | 新增用例 ID |
+|---|---|---|
+| `prd/03_conversation.md` | CV-S15 由「右侧抽屉」重写为「顶部灵动岛」：定位（iPhone 灵动岛式多功能提示窗、只管当前会话、只展示不存状态不调度）、条目（需处理请求 → 目标 → 任务）、统一容器与等宽行、手风琴、替换四处旧入口；AC-CV-068~076 按新形态改写或继续适用，新增 AC-CV-077~083 | AC-CV-077~083 |
+| `03_conversation/coverage-matrix.md` | CV-S15 数据关系网重写（8 实体，含 ask / 目标裁决 / 岛高度三条新流）、验证关系网扩到 16 条 AC、边界契约新增 BC-CV-012/013；覆盖基线 16 条 AC 逐条填必测 / Unit·API·E2E ID / 关联验证 ID / 边界契约 ID | AC-CV-077~083、U-CV-042/043、A-CV-023 |
+| `03_conversation/coverage-matrix.md` | 新增 unit 2 条（`islandEntries.test.ts` 7 例、`islandAsk.test.ts` 12 例）、api 1 条（`goal/uiReply` 契约）、e2e 9 条索引 | U-CV-042/043、A-CV-023、ISLAND-E2E-001~009 |
+| `03_conversation/e2e.md` | 新增「CV-S15 目标跟踪 · 顶部灵动岛」段：流程图改写、ISLAND-E2E-001~009 正文（前置/数据、操作、断言、负向、证据/可自动化）、旧用例去向表；覆盖汇总表替换 TRACK-E2E-001~007 | ISLAND-E2E-001~009 |
+| `03_conversation/test-cases-change-log.md` | 本段（本次变更说明） | — |
+| `index.md` / `changelog.md` | 模块状态与数字更新；changelog 新增灵动岛小节 | — |
+| `api/03_conversation.md` / `db/forge-store/schema.md` | 已评估，无需调整（理由见交付说明） | — |
+
+### ② 为什么改
+
+- **形态变更**：用户拍板灵动岛 v8 为最终设计稿——「多目标和任务是一个整体而不是几个个体，统一折叠，点击每条展开对应的」。原 v8 之前的实现形态是右侧抽屉，本轮生产代码已接入顶部灵动岛并移除右侧抽屉、输入框上方 TodoPanel、`AskUserQuestionPanel`、`GoalDialog` 四处挂载；测试设计必须与实现口径一致，否则 QA 会按旧口径验收。
+- **职责变更**：灵动岛从「只跟目标」扩为「需要用户看一眼的多功能提示窗」，新增需处理请求条目（ask_user 提问、目标确认/输入/选择弹窗）。这两类载荷此前由独立面板承载，承载位迁移后必须有对应的交互与回填用例，否则「点选项没反应」「提交后条目不消失」这类问题无回归锁。
+- **门禁要求**：用户硬规矩「任何模块开发或调整动手前必须评估测试用例影响，需要时用 `gen-doc-test-cases` 更新业务测试设计」，故本次按该 Skill 流程重写第 0 步业务关系网（数据关系网 + 验证关系网），并给出覆盖基线与变更说明。
+- **旧「抽屉」表述清理**：PRD 与测试文档中与抽屉形态绑定的表述已随实现改写，保留的历史对比均标注「原右侧抽屉（已移除）」。
+
+### ③ 哪些是回归项（本次未改、但共享同一份数据 / 通道，优先级不低于 P1）
+
+| 回归用例 / 功能 | 关联功能 | 共享数据 / 通道 | 回归理由 |
+|---|---|---|---|
+| 目标状态位（AC-CV-075 / GOAL-E2E-003） | 状态位文案与点击 | `goal/status` 状态串解析 | 状态位点击行为从「开抽屉」改为「展开岛内目标行」，但状态词口径、完成隐藏（R04）不得变 |
+| 目标操作命令（AC-CV-074 / GOAL-E2E-004/006） | 编辑/暂停/恢复/清除 | 斜杠命令 + `conversation/cancelStream` | 岛内目标卡复用同一套命令与取消流时序守卫，不得新写一条写通道 |
+| ask 回填链路（AC-CV-078 / A-CV-016） | 问卷作答回填 | `askUserQuestion/reply` RPC | 承载 UI 从独立面板迁到岛内卡，回填载荷与 lease 语义不得变 |
+| 目标裁决回填（AC-CV-078 / A-CV-023） | 目标弹窗回填 | `goal/uiReply` RPC | 原 GoalDialog 迁到岛内请求卡，四种 kind 的回填值形态不得变（漏登记=点确定无反应） |
+| 任务快照读取（AC-CV-069/072 / A-CV-021） | 步骤来源 | `conversation/getTodoSnapshot` + 转录 `rpiv-todo-state` | 岛内任务卡改读全量，**不得套 `selectVisibleTasks`**（会藏掉上一轮已完成项） |
+| TodoPanel 自动隐藏语义（AC-CV-081） | 任务行可见性 | 同一份 todoSnapshot | 「全部完成自动隐藏、新任务重现」原由 TodoPanel 承担，迁到岛内任务行后口径不变 |
+| 迟到响应守卫（AC-CV-072） | 会话切换隔离 | 快照拉取的代次守卫 | 切会话时在途响应不得污染新会话，迁到岛内后仍须成立 |
+| CV-S12 问卷既有用例（E-CV-026~028） | 问卷面板 | ask 请求事件与回填 | 本轮只迁移承载位，问卷既有断言仍应通过 |
+| 历史装载（AC-CV-011 / U-CV-041） | 会话切换 | 会话转录 | 岛的任务行按 sessionId 隔离，依赖历史装载不串会话 |
+| 消息区滚动（AC-CV-011） | 滚动位置 | 消息区 padding 与 scrollTop | 岛高变化引起的动态下推不得把内容顶离底部，也不得在上滚阅读时强制拉底 |
+
+### 本次新增（非回归，首随灵动岛形态设计）
+
+- ISLAND-E2E-001~009：容器与行、手风琴、任务卡、目标卡操作、ask 请求、目标裁决、优先级、布局、旧入口移除。
+- U-CV-042（行构建与可见性，7 例）、U-CV-043（ask 逐题作答与提交载荷，12 例）、A-CV-023（`goal/uiReply` 契约）。
+- AC-CV-077~083：手风琴、请求条目、请求退场与优先级、目标行与目标卡、任务行可见性、布局与动态下推、旧入口移除。
+
+### 数字与来源
+
+- forge-ui 全量单测 **646/646**（来源：本次灵动岛生产接入的交付陈述）；typecheck exit 0。
+- e2e：ISLAND-E2E-001~009 **本轮未跑**——e2e 改造由另一开发并行进行，实际 passed / 耗时以其交付为准；本设计文档不预填数字。
+- 旧 TRACK-E2E-001~007 的历史数字（`trackGoalPanel` 7 passed）属抽屉形态，随 spec 删除不再作为当前口径。
+
+---
+
+## 本次口径修正 · CV-S15 顶部灵动岛（2026-12-21，只改文档口径，未增删用例）
+
+- 来源：项目经理 2026-12-21 派单「两处文档口径修正」（只改 docs，不改代码、不改 e2e）。
+
+### ① 改了哪些
+
+| 文档 | 位置 | 改动 |
+|---|---|---|
+| `prd/03_conversation.md` | CV-S15 业务规则「条目一：需处理请求」、AC-CV-079 | 「多条请求按到达顺序排列」→「**需处理请求内部：提问优先于目标裁决，同类之间按到达顺序**」，并注明理由 |
+| `prd/03_conversation.md` | CV-S15 业务规则「布局」、AC-CV-082 | 「岛位于对话区顶部居中，不遮顶栏与输入框」→「岛**上移到对话顶栏那一行**（岛顶 = 顶栏顶），居中且不压顶栏按钮、不遮输入框」；下推口径写明「岛超出顶栏下沿的部分 + 14px」；补几何基准数字 |
+| `03_conversation/e2e.md` | ISLAND-E2E-005、ISLAND-E2E-007 断言 + 新增「排序口径」说明 | 请求内部排序改为「提问 > 目标裁决、同类按到达序」，并在 ISLAND-E2E-007 下注明产品理由与实现依据 |
+| `03_conversation/e2e.md` | ISLAND-E2E-008 断言 + 新增「几何基准」「消息区留白与净间距」「口径提示（给 QA）」三条 | 岛顶贴顶栏顶（实测 46）、padTop 与净间距**按公式推导**（伸出顶栏下沿恒 14；全在顶栏带内 padTop 回落 18）、1024 岛宽 292.5 |
+| `03_conversation/e2e.md` | 覆盖汇总表 ISLAND-E2E-007 / 008 两行；GEOM 段 CV-S15 迁移说明 | 同步为新口径 |
+| `03_conversation/coverage-matrix.md` | CV-S14 浮窗几何段的 CV-S15 迁移说明、AC-CV-079、AC-CV-082、ISLAND-E2E-007、ISLAND-E2E-008 | 同步为新口径 |
+
+### ② 为什么
+
+- **请求排序**：实现里 `buildIslandRows`（`packages/forge-ui/src/utils/islandEntries.ts`）固定按 `ask → goal-request → goals → task` 出行，即 ask 提问恒在目标裁决之上。产品决定**保持实现**，理由是**提问有时限**（倒计时到点自动处理），比目标裁决更急。原文档写「多条请求按到达顺序排列」与实现对不上，QA 按旧口径会判成缺陷。
+- **几何口径**：岛已从「贴顶栏下沿」上移到「对话顶栏那一行」（`.island-root` 为 `top:0` + `translateY(-topOffsetPx)`，`topOffsetPx` = 顶栏高，见 `ConversationView.vue` 的 `measureIslandAnchors` / `islandPadPx`）。原文档写「不遮顶栏」，而新形态下岛与顶栏同带、只避开左右按钮簇，描述必须改写，否则「岛压在顶栏上」会被误判为缺陷。
+
+### ③ 回归项
+
+| 回归项 | 关联 | 说明 |
+|---|---|---|
+| 手风琴与展开态复位（AC-CV-077） | ISLAND-E2E-002 | 排序口径与几何改写不动展开/收起语义 |
+| 请求回填链路（AC-CV-078 / A-CV-016 / A-CV-023） | ISLAND-E2E-005/006 | 只改行序口径，回填载荷与 `askUserQuestion/reply`、`goal/uiReply` 一行未改 |
+| 消息区滚动（AC-CV-011） | ISLAND-E2E-008 | 下推量公式改为「超出顶栏下沿部分 + 14」，贴底重钉底 / 上滚补偿不得变 |
+| 目标状态位与旧入口移除（AC-CV-075/083） | ISLAND-E2E-009 | 状态位点击展开岛内目标行不变 |
+
+### 数字与来源
+
+- 几何基准数字（岛顶 46 / 上移量 = 顶栏高 43 / 单行收起 岛高 36 / 多行收起 岛高 104 / 展开 岛高 134 / padTop 18·75·105 / 净间距 25·14·14 / 1024 岛宽 292.5）**来自项目经理转达的生产接入最终交付陈述与 e2e 实测**，本设计文档不自行重测。
+- 文档明确：**净间距不是常量、按公式推导**——`belowToolbar = max(0, 岛高 − 上移量)`，`padTop = belowToolbar > 0 ? belowToolbar + 14 : 18`（实现 `ConversationView.vue` 的 `islandPadPx`）。岛体**伸出顶栏下沿**（岛高 > 43）时净间距**恒 14**（多行收起 104 → padTop 75；展开 134 → padTop 105）；岛体**完全落在顶栏带内**（岛高 ≤ 43，如单行收起 36）时**不下推**、padTop 回落 18、净间距 **25**。QA 按公式核验，**不得拿 25 或 14 单独当通用标准**。
+- **2026-12-21 二次修正**：初版曾把「岛底到首条消息净间距」写成常量 14，与实现不符——收起态未必是单行（ISLAND-E2E-008 中途注入 ask 请求，岛收起后仍多行，实测岛高 104、padTop 75、净间距 14）；单行收起时净间距为 25。已改为「按公式推导 + 三种情形期望值」，并同步 PRD AC-CV-082、`coverage-matrix` 的迁移说明 / AC-CV-082 / ISLAND-E2E-008 三处。

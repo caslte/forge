@@ -492,24 +492,32 @@ function formatDuration(seconds: number): string {
   list-style: none;
   margin: 0;
   padding: 0;
+  /* 步骤行几何：圆圈、行内边距、行距、连线宽都由这一组变量推导，圈心与线心必然同轴 */
+  --mk-size: 19px;
+  --mk-offset-y: 1px;
+  --step-pad-x: 11px;
+  --step-pad-y: 10px;
+  --step-gap: 2px;
+  --step-line-w: 1.5px;
 }
 .step {
   display: flex;
   gap: 11px;
-  padding: 10px 11px;
+  padding: var(--step-pad-y) var(--step-pad-x);
   border-radius: var(--radius-md, 8px);
   position: relative;
 }
 .step + .step {
-  margin-top: 2px;
+  margin-top: var(--step-gap);
 }
 .step.current {
   background: color-mix(in oklab, var(--brand-accent) 10%, var(--background));
-  border: 1px solid color-mix(in oklab, var(--brand-accent) 35%, var(--border));
+  /* 用 inset 阴影代替 border：高亮不再占 1px 盒内空间，圆圈与连线不随当前行漂移 */
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 35%, var(--border));
 }
 .step .mk {
-  width: 19px;
-  height: 19px;
+  width: var(--mk-size);
+  height: var(--mk-size);
   border-radius: 50%;
   flex: none;
   display: grid;
@@ -518,7 +526,7 @@ function formatDuration(seconds: number): string {
   font-weight: 700;
   border: 1.5px solid var(--border);
   color: var(--muted-foreground);
-  margin-top: 1px;
+  margin-top: var(--mk-offset-y);
 }
 .step.done .mk {
   background: var(--success);
@@ -549,11 +557,14 @@ function formatDuration(seconds: number): string {
 }
 .step-line {
   position: absolute;
-  left: 20px;
-  top: 30px;
-  bottom: -3px;
-  width: 1.5px;
+  /* 线心 = 圈心；从本圈底边画到下一圈顶边（下一行上内边距 + 行距 + 圆圈上偏移） */
+  left: calc(var(--step-pad-x) + (var(--mk-size) - var(--step-line-w)) / 2);
+  top: calc(var(--step-pad-y) + var(--mk-offset-y) + var(--mk-size));
+  bottom: calc(-1 * (var(--step-gap) + var(--step-pad-y) + var(--mk-offset-y)));
+  width: var(--step-line-w);
   background: var(--border);
+  /* 画在下一行背景之上，下一行是高亮行时线也不被盖住 */
+  z-index: 1;
 }
 .step.done .step-line {
   background: color-mix(in oklab, var(--success) 55%, var(--border));

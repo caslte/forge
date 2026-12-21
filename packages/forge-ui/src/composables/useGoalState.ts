@@ -233,6 +233,13 @@ export function useGoalEvents(): void {
 
   unsubs.push(
     window.forge.goal.onNotified((payload) => {
+      // 启动播报不再弹右下角 toast（2026-12-21 用户反馈）：灵动岛的目标行已经表达
+      // 「目标已启动」，右下角再弹一张卡是重复打扰。原文仍打到 console 备查；
+      // 暂停 / 恢复 / 受阻 / 预算 / 上限等其它播报保持现状照常弹。
+      if (/^Goal started:/.test(payload.message)) {
+        console.debug('[goal] pi-goal 原文:', payload.message);
+        return;
+      }
       // pi-goal 的原文是英文（它只服务 TUI，不区分 locale），这里做展示层本地化
       // （2026-11-03 用户反馈"右下角提示全是英文"）。
       // 匹配不上时**原样透出**英文 —— 宁可让用户看到原文，也不能给一个译错的

@@ -29,6 +29,14 @@ const props = defineProps<{
   statusText: string | null;
   /** 目标模式已开启（已从浮窗选中「目标」，等待在输入框写目标并发送） */
   goalMode: boolean;
+  /**
+   * 隐藏「运行中」状态标记（2026-12-21 用户要求）。
+   *
+   * 岛常驻后，目标在跑这件事已经由顶部岛的目标行表达，输入框里再挂一个
+   * 绿点 +「进行中」就是重复。只隐藏**运行态**标记：目标模式的 `[⊗ 目标]`
+   * 仍然保留（那是用户主动进入、退出模式的唯一入口）。
+   */
+  hideStatusChip?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -84,8 +92,14 @@ const chipTitle = computed<string>(() => {
  *
  * 关键一条：**完成后不残留**。pi-goal 目标结束后仍会保留 `complete` 状态串，
  * 照旧显示会让标记永久挂在工具行上，用户以为目标还在跑。
+ *
+ * 2026-12-21：输入框侧传入 hideStatusChip → 运行态标记不再显示（岛的目标行已表达）。
+ * 目标模式的 `[⊗ 目标]` 不受影响：那是用户主动进入、退出模式的唯一入口。
  */
-const showChip = computed(() => shouldShowGoalChip(props.statusText, props.goalMode));
+const showChip = computed(() => {
+  if (props.hideStatusChip && !props.goalMode) return false;
+  return shouldShowGoalChip(props.statusText, props.goalMode);
+});
 
 function closeAll(): void {
   addOpen.value = false;

@@ -715,7 +715,7 @@ pi-goal 内置受管运行协议（`pi.events` 上的 `pi-goal:start`/`cancel`/`
 
 ## conversation/getTodoSnapshot（RPC 方法，CV-S15 目标跟踪）
 
-**说明**：读取当前会话的步骤快照，供右侧「目标跟踪」抽屉展示。数据源是 rpiv-todo 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），**forge 只读**、不写转录、不自建步骤存储，不改 rpiv-todo 源码。转录缺失 / 损坏 / 空数组视为「暂无步骤」，返回 `snapshot: null`，不抛错。与 CV-S14 的 `goal/status` 一样走磁盘转录、不依赖运行时 lease，故应用重启 / 切回历史会话同样读得出。
+**说明**：读取当前会话的步骤快照，供顶部「灵动岛」的任务行与任务卡展示。数据源是 rpiv-todo 写进会话转录的 `rpiv-todo-state` custom entry（last-write-wins），**forge 只读**、不写转录、不自建步骤存储，不改 rpiv-todo 源码。转录缺失 / 损坏 / 空数组视为「暂无步骤」，返回 `snapshot: null`，不抛错。与 CV-S14 的 `goal/status` 一样走磁盘转录、不依赖运行时 lease，故应用重启 / 切回历史会话同样读得出。
 
 请求参数：
 
@@ -733,12 +733,21 @@ pi-goal 内置受管运行协议（`pi.events` 上的 `pi-goal:start`/`cancel`/`
 
 **语义要点**：
 - 多条 `rpiv-todo-state` entry 取**最后写入**的一条（last-write-wins），与 rpiv-todo 的追加语义一致。
-- forge 只做展示投影：抽屉以 `tasks` **全量**渲染（过滤 `status === 'deleted'`、按 id 排序），**不套 `selectVisibleTasks`** —— 后者会隐藏上一轮已完成的项，正是「重启后步骤消失」的根因（见 PRD CV-S15 / AC-CV-069）。
-- 实时快照优先：抽屉同时接收 `todoSnapshot` 实时事件，RPC 结果不反覆盖更新的实时快照（`mergeGoalTodoSnapshots`）。
+- forge 只做展示投影：灵动岛的任务卡以 `tasks` **全量**渲染（过滤 `status === 'deleted'`、按 id 排序），**不套 `selectVisibleTasks`** —— 后者会隐藏上一轮已完成的项，正是「重启后步骤消失」的根因（见 PRD CV-S15 / AC-CV-069）。
+- 实时快照优先：岛内任务行与任务卡同时接收 `todoSnapshot` 实时事件，RPC 结果不反覆盖更新的实时快照（`mergeGoalTodoSnapshots`）。
 - 只读：调用不产生任何转录写入或副作用，重复调用同值幂等。
 - adapter 未实现该能力时降级为 `snapshot:null`（不报错）。
-- mock-bridge 已实现此方法供 e2e（CV-S15 TRACK-E2E-004/005）。
+- mock-bridge 已实现此方法供 e2e（CV-S15 ISLAND-E2E-003）。
 - 测试路径：`packages/forge-core/test/conversation/goalTodoSnapshot.test.ts`（7 条，A-CV-021/022 + 错误码）与 `packages/forge-desktop/test/pi/readLatestTodoState.test.ts`（4 条，转录读取）。
 
 > 步骤级跟踪的产品决策与边界见 PRD `03_conversation.md` CV-S15；数据与验证关系网见 `docs/test/03_conversation/coverage-matrix.md` §CV-S15。
+
+## 灵动岛承载位迁移（2026-12-21，CV-S15 改顶部提示窗）
+
+**已评估，无需调整**：本轮只改 UI 承载位与形态，**不新增 RPC、不改任何请求/响应契约**。
+
+- 岛内三类条目的数据来源全部沿用既有通道：需处理请求用 `conversation.askUserQuestionRequested` 事件 + `askUserQuestion/reply` 回填、目标裁决用 `goal/uiReply`、目标行用 `goal/status`、任务行用 `conversation/getTodoSnapshot` + `todoSnapshot` 事件、目标操作用既有斜杠命令。
+- 任务快照的请求/响应形状、错误码（1001 / 1002 / 5000）、`snapshot: null` 语义、last-write-wins 与「实时快照优先」规则**全部不变**；只是消费方从右侧抽屉换成岛内任务行/任务卡。
+- 原独立面板（`AskUserQuestionPanel` / `GoalDialog`）的挂载点移除后，其 RPC 与事件通道**一行未改**，仅承载 UI 位置迁移；回填载荷结构与 lease 语义不变（问卷见 §11，目标裁决见「goal 通道」段）。
+- 需要新增的只有**组件内部状态**（当前展开哪一行、当前选中哪个步骤节点、当前题号），属前端内存态，不构成接口。
 
