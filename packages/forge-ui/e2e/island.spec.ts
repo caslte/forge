@@ -1402,33 +1402,68 @@ test('ISLAND-E2E-009 旧入口移除：抽屉/TodoPanel/ask 面板/目标弹窗�
   guard.assertHealthy();
 });
 
-// ===== ISLAND-E2E-010 执行者头像（DS Bot 式，2026-12-21 用户要求） =====
+// ===== ISLAND-E2E-010 行级执行者归属（2026-12-21 用户裁定：不做岛顶一排头像） =====
 
-test('ISLAND-E2E-010 执行者头像：有岛时显示当前引擎 1 枚；无行时不渲染；1024 不溢出、不遮首条消息', async ({ page }) => {
+test('ISLAND-E2E-010 执行者归属：目标行/任务行带 π、请求行不标、展开卡显示执行者；1024 不溢出不遮消息', async ({ page }) => {
   const guard = attachHealthGuards(page);
   await openSession(page);
 
-  // 无行 → 岛不渲染，头像也不渲染（头像在岛容器内，随岛一起消失）
+  // 无行 → 岛不渲染，执行者标记也随之消失
   await expect(page.locator('.island')).toHaveCount(0);
-  await expect(page.locator('.island-avatars')).toHaveCount(0);
+  await expect(page.locator('.island .iowner')).toHaveCount(0);
 
   await seedGoal(page, GOAL_SNAPSHOT);
   await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
   await expect(page.locator('.island')).toBeVisible();
 
-  // 有岛 → 1 枚头像（当前只有 pi 引擎）
-  const avatars = page.locator('.island .island-avatars');
-  await expect(avatars).toHaveCount(1);
-  await expect(page.locator('.island .iavatar')).toHaveCount(1);
-  await expect(page.locator('.island .iavatar').first()).toHaveText('π');
-  // 头像带在行的上方（DS Bot 样式：头像在内容顶部）
-  const avBox = await page.locator('.island .iavatar').first().boundingBox();
-  const rowBox = await goalRow(page).boundingBox();
-  expect(avBox, '头像应有尺寸').not.toBeNull();
-  expect(rowBox, '目标行应有尺寸').not.toBeNull();
-  expect(avBox!.y, '头像带应在目标行上方').toBeLessThan(rowBox!.y);
+  // 目标行 / 任务行各有执行者，且为当前引擎 π
+  const goalOwner = page.locator('.island .irow[data-kind="goal"] .iowner');
+  const taskOwner = page.locator('.island .irow[data-kind="task"] .iowner');
+  await expect(goalOwner).toHaveCount(1);
+  await expect(taskOwner).toHaveCount(1);
+  await expect(goalOwner.locator('.iavatar')).toHaveText('π');
+  await expect(taskOwner.locator('.iavatar')).toHaveText('π');
+  await expect(goalOwner.locator('.oname')).toHaveText('π');
+  // 头像在行内（不是浮在岛顶），16px
+  const avatarBox = await goalOwner.locator('.iavatar').boundingBox();
+  const goalRowBox = await goalRow(page).boundingBox();
+  expect(avatarBox, '执行者头像应有尺寸').not.toBeNull();
+  expect(goalRowBox, '目标行应有尺寸').not.toBeNull();
+  expect(avatarBox!.width, '头像应为 16px').toBeLessThanOrEqual(17);
+  expect(avatarBox!.y, '头像应在目标行内').toBeGreaterThanOrEqual(goalRowBox!.y);
+  expect(avatarBox!.y + avatarBox!.height, '头像应在目标行内').toBeLessThanOrEqual(goalRowBox!.y + goalRowBox!.height);
 
-  // 几何：头像在岛容器内、不出屏、不压顶栏按钮、不遮首条消息
+  // 请求行不标执行者（ask 是要用户处理的事）
+  await page.evaluate((sid) => {
+    window.__forgeMock!.emit(sid, 'conversation.askUserQuestionRequested', {
+      requestId: 'ask-owner-1',
+      questions: [
+        {
+          question: '用哪种方案？',
+          header: '方案',
+          options: [{ label: 'A', description: '一行改动' }, { label: 'B', description: '不动顺序' }],
+        },
+      ],
+      timeoutMs: 60_000,
+    });
+  }, SESSION_ID);
+  await expect(page.locator('.island .irow[data-kind="ask"]')).toBeVisible();
+  await expect(page.locator('.island .irow[data-kind="ask"] .iowner')).toHaveCount(0);
+  // 三行并存时仍只有目标行/任务行有归属
+  await expect(page.locator('.island .irow .iowner')).toHaveCount(2);
+
+  // 展开目标卡：已运行旁显示执行者
+  await openGoalCard(page);
+  await expect(page.locator('.island .island-goal-card .goal-owner')).toHaveCount(1);
+  await expect(page.locator('.island .island-goal-card .goal-owner .iavatar')).toHaveText('π');
+  // 展开任务卡：顶部标「执行者 π」
+  await page.locator('.island .irow[data-kind="task"]').click();
+  await expect(page.locator('.island .island-task-card .task-owner')).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card .task-owner-label')).toHaveText('执行者');
+  await expect(page.locator('.island .island-task-card .task-owner .iavatar')).toHaveText('π');
+
+  // 几何：执行者头像在岛内、不压顶栏按钮、首条消息不被遮
   const geo = await page.evaluate(() => {
     const r = (el: Element | null) => {
       if (!el) return null;
@@ -1436,8 +1471,7 @@ test('ISLAND-E2E-010 执行者头像：有岛时显示当前引擎 1 枚；无�
       return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height };
     };
     const island = document.querySelector('.island');
-    const avatar = document.querySelector('.island .iavatar');
-    const toolbar = document.querySelector('.app-toolbar');
+    const owners = Array.from(document.querySelectorAll('.island .iowner .iavatar'));
     const btns = Array.from(document.querySelectorAll('.app-toolbar .app-toolbar-btn'))
       .map((b) => {
         const q = b.getBoundingClientRect();
@@ -1445,50 +1479,44 @@ test('ISLAND-E2E-010 执行者头像：有岛时显示当前引擎 1 枚；无�
       })
       .filter((q) => q.right > q.left && q.bottom > q.top);
     const firstMsg = document.querySelector('.conv-messages-inner > *');
-    const islandRect = island?.getBoundingClientRect();
+    const ir = island?.getBoundingClientRect();
     return {
-      avatar: r(avatar),
       island: r(island),
-      toolbar: r(toolbar),
-      btns,
       firstMsg: r(firstMsg),
-      vw: window.innerWidth,
-      docScrollW: document.documentElement.scrollWidth,
-      // 头像是否越出岛容器（应在容器内）
-      avatarInsideIsland:
-        islandRect !== undefined &&
-        avatar !== null &&
-        avatar.getBoundingClientRect().left >= islandRect.left - 1 &&
-        avatar.getBoundingClientRect().right <= islandRect.right + 1,
-      // 头像是否压住顶栏按钮
-      btnOverlap: btns.filter((b) => {
-        const a = avatar?.getBoundingClientRect();
-        if (!a) return false;
-        return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      owners: owners.map(r),
+      btnOverlap: owners.filter((o) => {
+        const a = o.getBoundingClientRect();
+        return btns.some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
       }).length,
+      insideIsland: owners.every((o) => {
+        const a = o.getBoundingClientRect();
+        return ir !== undefined && a.left >= ir.left - 1 && a.right <= ir.right + 1 && a.top >= ir.top - 1 && a.bottom <= ir.bottom + 1;
+      }),
+      docScrollW: document.documentElement.scrollWidth,
+      vw: window.innerWidth,
     };
   });
-  expect(geo.avatar, '头像应有几何').not.toBeNull();
-  expect(geo.avatarInsideIsland, '头像必须在岛容器内').toBe(true);
-  expect(geo.btnOverlap, '头像不得压住顶栏按钮').toBe(0);
-  expect(geo.avatar!.top, '头像不得出屏（top ≥ 0）').toBeGreaterThanOrEqual(0);
-  // 头像在岛内 → 岛高增加由 height-change 下推，首条消息不被遮
+  expect(geo.owners.length, '应有 2 枚行级执行者头像').toBe(2);
+  expect(geo.insideIsland, '执行者头像必须在岛容器内').toBe(true);
+  expect(geo.btnOverlap, '执行者头像不得压住顶栏按钮').toBe(0);
   expect(geo.firstMsg!.top, '首条消息应在岛底之下').toBeGreaterThan(geo.island!.bottom);
 
-  // 1024 窄窗：无横向溢出，头像仍完整可见
+  // 1024 窄窗：无横向溢出，头像仍完整可见（名字按 CSS 隐藏，title 保留）
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForTimeout(400);
   const narrow = await page.evaluate(() => {
-    const a = document.querySelector('.island .iavatar');
-    const b = a?.getBoundingClientRect();
+    const list = Array.from(document.querySelectorAll('.island .iowner .iavatar'));
     return {
       docScrollW: document.documentElement.scrollWidth,
       vw: window.innerWidth,
-      avatarVisible: b !== undefined && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= window.innerWidth,
+      visible: list.length === 2 && list.every((el) => {
+        const b = el.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= window.innerWidth;
+      }),
     };
   });
   expect(narrow.docScrollW, '1024 下不得横向溢出').toBeLessThanOrEqual(narrow.vw + 1);
-  expect(narrow.avatarVisible, '1024 下头像应完整可见').toBe(true);
+  expect(narrow.visible, '1024 下执行者头像应完整可见').toBe(true);
 
   guard.assertHealthy();
 });

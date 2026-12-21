@@ -18,11 +18,23 @@ export interface IslandGoalItem {
   goal: GoalStatusSnapshot | null;
 }
 
+/**
+ * 行级执行者归属（2026-12-21 用户裁定）。
+ *
+ * 为什么不是「岛顶一排头像」：那只能说明「有人在干」，看不出谁在干哪一件。
+ * 所以归属挂在行上——目标行标谁在跑这个目标，任务行标谁负责这组任务；
+ * 请求行（ask / 目标裁决）不标：那是要用户处理的事，没有执行者。
+ */
 export type IslandRow =
   | { key: `ask:${string}`; kind: 'ask' }
   | { key: `goal-request:${string}`; kind: 'goal-request' }
-  | { key: `goal:${string}`; kind: 'goal'; goal: IslandGoalItem }
-  | { key: 'task'; kind: 'task' };
+  | { key: `goal:${string}`; kind: 'goal'; goal: IslandGoalItem; owner: IslandAvatar }
+  | { key: 'task'; kind: 'task'; owner: IslandAvatar };
+
+/** 行级执行者：请求行没有执行者（返回 null），目标/任务行归传入的执行者 */
+export function rowOwner(row: IslandRow): IslandAvatar | null {
+  return row.kind === 'goal' || row.kind === 'task' ? row.owner : null;
+}
 
 /**
  * 行顺序（v8）：ask → goal-request → goals（按传入顺序）→ task（仅任务行可见时）。
@@ -33,14 +45,17 @@ export function buildIslandRows(input: {
   goalRequest: { requestId: string } | null;
   goals: IslandGoalItem[];
   taskSnapshot: TodoSnapshot | null;
+  /** 目标行/任务行的执行者；不传回退为当前引擎 1 枚（defaultIslandOwner） */
+  owner?: IslandAvatar;
 }): IslandRow[] {
+  const owner = input.owner ?? defaultIslandOwner();
   const rows: IslandRow[] = [];
   if (input.askRequest !== null) rows.push({ key: `ask:${input.askRequest.requestId}`, kind: 'ask' });
   if (input.goalRequest !== null) {
     rows.push({ key: `goal-request:${input.goalRequest.requestId}`, kind: 'goal-request' });
   }
-  for (const goal of input.goals) rows.push({ key: `goal:${goal.id ?? 'null'}`, kind: 'goal', goal });
-  if (summarizeIslandTasks(input.taskSnapshot).visible) rows.push({ key: 'task', kind: 'task' });
+  for (const goal of input.goals) rows.push({ key: `goal:${goal.id ?? 'null'}`, kind: 'goal', goal, owner });
+  if (summarizeIslandTasks(input.taskSnapshot).visible) rows.push({ key: 'task', kind: 'task', owner });
   return rows;
 }
 
@@ -140,16 +155,13 @@ export interface IslandAvatar {
   working?: boolean;
 }
 
-/** 头像最多直接显示几枚，其余折叠为 +N */
-export const ISLAND_AVATAR_MAX = 5;
-
 /**
- * 未传 avatars 时的默认：当前会话只有 pi 引擎 → 1 枚「π」头像。
+ * 未传 owner 时的默认执行者：当前会话只有 pi 引擎 → 1 枚「π」头像。
  *
  * 引擎徽标来自 pi 生态的通用记号，不写死品牌色（颜色交给中性 token）。
  */
-export function defaultIslandAvatars(): IslandAvatar[] {
-  return [{ id: 'engine-pi', label: 'π', working: true }];
+export function defaultIslandOwner(): IslandAvatar {
+  return { id: 'engine-pi', label: 'π', working: true };
 }
 
 /** 头像文字：取名字首字符（中文取首字、英文取首字母）；空串兜底成「?」 */
@@ -157,15 +169,4 @@ export function avatarLabel(name: string): string {
   const trimmed = name.trim();
   if (trimmed === '') return '?';
   return Array.from(trimmed)[0] ?? '?';
-}
-
-/**
- * 头像列表裁剪：最多直接显示 ISLAND_AVATAR_MAX 枚，其余记为 overflow（渲染成 +N）。
- */
-export function buildIslandAvatars(avatars: IslandAvatar[]): {
-  shown: IslandAvatar[];
-  overflow: number;
-} {
-  const list = avatars.slice(0, ISLAND_AVATAR_MAX);
-  return { shown: list, overflow: Math.max(0, avatars.length - list.length) };
 }

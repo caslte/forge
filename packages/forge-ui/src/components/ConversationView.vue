@@ -14,7 +14,7 @@ import { usePreferences } from '../composables/usePreferences';
 import { useSessionConversation } from '../composables/useSessionConversation';
 import { buildRoundSnapshot, type RoundSnapshot } from '../utils/conversationTimeline';
 import { decideGoalStepOwnership, mergeGoalTodoSnapshots } from '../utils/goalTodoTracker';
-import { defaultIslandAvatars, goalRowVisible, type IslandGoalItem } from '../utils/islandEntries.ts';
+import { defaultIslandOwner, goalRowVisible, type IslandGoalItem } from '../utils/islandEntries.ts';
 import type { TodoSnapshot } from '../utils/todoPanel';
 import type { GoalStatusSnapshot } from '@forge/core';
 import { solvePopoverPosition, type Rect } from '../utils/popoverPosition';
@@ -390,12 +390,12 @@ function openGoalTracker(): void {
 }
 
 /**
- * 岛上的执行者头像（DS Bot 式，2026-12-21 用户要求）。
+ * 岛内目标行/任务行的执行者（2026-12-21 用户裁定：归属挂在行上，不做岛顶一排头像）。
  *
- * 当前 Forge 只有 pi 一个引擎，故回退为 1 枚「π」头像；Bot 单聊传该 Bot、
+ * 当前 Forge 只有 pi 一个引擎，故回退为 1 枚「π」；Bot 单聊传该 Bot、
  * 群话题传正在干活的成员，等 MVP 的 Bot 实体落地后在这里替换即可（岛只负责渲染）。
  */
-const islandAvatars = computed(() => defaultIslandAvatars());
+const islandOwner = computed(() => defaultIslandOwner());
 
 /** 岛展开目标行 → 补拉目标快照（全文/已运行只在该卡展示，快照可能尚未就绪） */
 function onIslandRequestGoalSnapshot(): void {
@@ -1365,7 +1365,7 @@ onMounted(() => {
         :goal-remaining-sec="goalRemaining"
         :goals="islandGoals"
         :task-snapshot="trackerTodo"
-        :avatars="islandAvatars"
+        :owner="islandOwner"
         :goal-fetched-at-ms="trackerGoalFetchedAtMs"
         :top-offset-px="islandTopOffsetPx"
         :left-inset-px="islandLeftInsetPx"

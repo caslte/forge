@@ -7,15 +7,14 @@ import { test } from 'node:test';
 
 import {
   avatarLabel,
-  buildIslandAvatars,
   buildIslandRows,
-  defaultIslandAvatars,
+  defaultIslandOwner,
   formatElapsed,
   goalElapsedSeconds,
   goalRowVisible,
   islandTasks,
+  rowOwner,
   summarizeIslandTasks,
-  type IslandAvatar,
   type IslandGoalItem,
 } from '../src/utils/islandEntries.ts';
 
@@ -157,11 +156,10 @@ test('goalElapsedSeconds：基数缺失与时钟回拨的边界', () => {
   assert.equal(goalElapsedSeconds(Number.NaN, t0, t0 + 1_000, true), 1);
 });
 
-test('defaultIslandAvatars：未传 avatars 时回退为当前引擎 1 枚头像', () => {
-  const list = defaultIslandAvatars();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].label, 'π');
-  assert.equal(list[0].id, 'engine-pi');
+test('defaultIslandOwner：未传 owner 时回退为当前引擎 1 枚头像', () => {
+  const av = defaultIslandOwner();
+  assert.equal(av.label, 'π');
+  assert.equal(av.id, 'engine-pi');
 });
 
 test('avatarLabel：头像上的文字取首字符（π / 英文首字母 / 中文首字）', () => {
@@ -174,17 +172,46 @@ test('avatarLabel：头像上的文字取首字符（π / 英文首字母 / 中�
   assert.equal(avatarLabel('   '), '?');
 });
 
-test('buildIslandAvatars：超过 5 个折叠为 +N，其余原样保留', () => {
-  const mk = (n: number): IslandAvatar[] =>
-    Array.from({ length: n }, (_, i) => ({ id: `a${i}`, label: `a${i}` }));
-  assert.equal(buildIslandAvatars(mk(3)).shown.length, 3);
-  assert.equal(buildIslandAvatars(mk(3)).overflow, 0);
-  const six = buildIslandAvatars(mk(6));
-  assert.equal(six.shown.length, 5);
-  assert.equal(six.overflow, 1);
-  const nine = buildIslandAvatars(mk(9));
-  assert.equal(nine.shown.length, 5);
-  assert.equal(nine.overflow, 4);
-  // 空列表 → 不渲染头像
-  assert.equal(buildIslandAvatars([]).shown.length, 0);
+test('buildIslandRows：目标行/任务行带 owner，请求行不带（2026-12-21 行级归属）', () => {
+  const owner = { id: 'bot-x', label: '小墨', working: true };
+  const rows = buildIslandRows({
+    askRequest: { requestId: 'ask-1' },
+    goalRequest: { requestId: 'gr-1' },
+    goals: [{ id: 'g-1', statusText: 'active 3m', goal: null }],
+    taskSnapshot: {
+      tasks: [
+        { id: 1, subject: '第一步', status: 'in_progress', description: '' },
+        { id: 2, subject: '第二步', status: 'pending', description: '' },
+      ],
+      version: 1,
+    },
+    owner,
+  });
+  const ask = rows.find((r) => r.kind === 'ask');
+  const goalReq = rows.find((r) => r.kind === 'goal-request');
+  const goal = rows.find((r) => r.kind === 'goal');
+  const task = rows.find((r) => r.kind === 'task');
+  // 请求行：那是要用户处理的事，没有执行者
+  assert.equal(rowOwner(ask!), null);
+  assert.equal(rowOwner(goalReq!), null);
+  // 目标行/任务行：带传入的执行者
+  assert.deepEqual(rowOwner(goal!), owner);
+  assert.deepEqual(rowOwner(task!), owner);
+});
+
+test('buildIslandRows：未传 owner 时目标行/任务行回退为 π', () => {
+  const rows = buildIslandRows({
+    askRequest: null,
+    goalRequest: null,
+    goals: [{ id: 'g-1', statusText: 'active 3m', goal: null }],
+    taskSnapshot: {
+      tasks: [{ id: 1, subject: '第一步', status: 'in_progress', description: '' }],
+      version: 1,
+    },
+  });
+  for (const row of rows) {
+    assert.equal(rowOwner(row)?.label, 'π');
+  }
+  // 无行时不渲染（头像随之消失）
+  assert.equal(rows.length, 2);
 });

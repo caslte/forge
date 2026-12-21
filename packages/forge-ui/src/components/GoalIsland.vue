@@ -15,9 +15,7 @@ import type { AskUserQuestionAnsweredPayload } from '../utils/islandAsk.ts';
 import type { TodoSnapshot } from '../utils/todoPanel.ts';
 import {
   avatarLabel,
-  buildIslandAvatars,
   buildIslandRows,
-  defaultIslandAvatars,
   formatElapsed,
   goalElapsedSeconds,
   summarizeIslandTasks,
@@ -55,10 +53,10 @@ const props = defineProps<{
   leftInsetPx?: number;
   rightInsetPx?: number;
   /**
-   * 执行者头像（DS Bot 式小圆头像，2026-12-21 用户要求）。
-   * 不传时回退为当前引擎 1 枚；Bot 单聊传该 Bot，群话题传正在干活的成员。
+   * 目标行/任务行的执行者（2026-12-21 用户裁定：归属挂在行上，不做岛顶一排头像）。
+   * 不传回退为当前引擎 1 枚（π）；请求行不显示执行者。
    */
-  avatars?: IslandAvatar[];
+  owner?: IslandAvatar;
 }>();
 
 const emit = defineEmits<{
@@ -79,6 +77,7 @@ const rows = computed<IslandRow[]>(() =>
     goalRequest: props.goalRequest,
     goals: props.goals,
     taskSnapshot: props.taskSnapshot,
+    owner: props.owner,
   }),
 );
 
@@ -179,14 +178,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   document.removeEventListener('pointerdown', onDocumentPointerDown, true);
 });
-
-/**
- * 执行者头像行。
- *
- * 未传 avatars 时回退为当前引擎 1 枚（见 defaultIslandAvatars）——普通会话当前只有 pi。
- * Bot 单聊 / 群话题的多头像由宿主（ConversationView）传入，>5 折叠成 +N。
- */
-const avatarRow = computed(() => buildIslandAvatars(props.avatars ?? defaultIslandAvatars()));
 
 /** 行摘要：v8 的 reqWord/reqBrief / 目标状态词 / 任务圆点。 */
 function askWord(): string {
@@ -315,23 +306,6 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
     }"
   >
     <div ref="islandEl" class="island" role="region" aria-label="灵动岛">
-      <!-- 执行者头像（DS Bot 式小圆头像，2026-12-21 用户要求）
-           为什么在容器内而不是浮在岛上方：岛贴顶栏行（岛顶=46）而 .content 是
-           overflow:hidden，浮到岛上方的那一半会被裁掉。放容器内顶部，
-           岛高随之增加 → height-change 下推消息，不会遮首条消息。 -->
-      <div v-if="avatarRow.shown.length > 0" class="island-avatars" aria-label="执行者">
-        <span
-          v-for="(av, idx) in avatarRow.shown"
-          :key="av.id"
-          class="iavatar"
-          :class="{ working: av.working, stacked: idx > 0 }"
-          :style="av.color ? { background: av.color } : undefined"
-          :title="av.label"
-        >{{ avatarLabel(av.label) }}</span>
-        <span v-if="avatarRow.overflow > 0" class="iavatar more" :class="{ stacked: true }">
-          +{{ avatarRow.overflow }}
-        </span>
-      </div>
       <template v-for="row in rows" :key="row.key">
         <!-- 行摘要：等宽行、同一容器内，行间 1px 分隔线 -->
         <button
@@ -357,6 +331,11 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
             <span class="rlabel">{{ statusWord(row.goal) }}</span>
             <span class="rsep"></span>
             <span class="rmeta">{{ statusElapsed(row.goal) }}</span>
+            <!-- 行级执行者：谁在跑这个目标 -->
+            <span class="iowner" :title="row.owner.label">
+              <span class="iavatar" :class="{ working: row.owner.working }">{{ avatarLabel(row.owner.label) }}</span>
+              <span class="oname">{{ row.owner.label }}</span>
+            </span>
           </template>
           <template v-else>
             <span class="rlabel">任务</span>
@@ -365,6 +344,11 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
               <span v-if="taskDots.more > 0" class="more">+{{ taskDots.more }}</span>
             </span>
             <span class="rmeta">{{ taskSummary.completed }}/{{ taskSummary.total }}</span>
+            <!-- 行级执行者：谁负责这组任务 -->
+            <span class="iowner" :title="row.owner.label">
+              <span class="iavatar" :class="{ working: row.owner.working }">{{ avatarLabel(row.owner.label) }}</span>
+              <span class="oname">{{ row.owner.label }}</span>
+            </span>
           </template>
           <span class="chev">▾</span>
         </button>
@@ -390,10 +374,11 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
             :goal="row.goal.goal"
             :status-text="row.goal.statusText"
             :elapsed-seconds="elapsedSecondsOf(row.goal)"
+            :owner="row.owner"
             @edit-goal="emit('edit-goal')"
             @command="emit('goal-command', $event)"
           />
-          <IslandTaskCard v-else-if="row.kind === 'task'" :snapshot="taskSnapshot" />
+          <IslandTaskCard v-else-if="row.kind === 'task'" :snapshot="taskSnapshot" :owner="row.owner" />
         </div>
       </template>
     </div>
@@ -424,22 +409,27 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg), var(--elev-1);
 }
-/* 执行者头像带（DS Bot 式，2026-12-21）：贴在岛内容顶部，小圆 + 轻微叠压 */
-.island-avatars {
-  display: flex;
+/* 行级执行者（2026-12-21 用户裁定）：目标行/任务行右侧标「谁在干这一件」。
+   请求行不标——那是要用户处理的事，没有执行者。 */
+.iowner {
+  display: inline-flex;
   align-items: center;
-  padding: 8px 12px 6px;
-  border-bottom: 1px solid var(--border);
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  max-width: 40%;
+  min-width: 0;
 }
-.iavatar {
+/* 头像与名字的样式用 :deep() 定义一次，同时覆盖行摘要与两张展开卡内部 */
+.island :deep(.iavatar) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   flex: none;
-  font-size: 11px;
+  font-size: 9px;
   line-height: 1;
   /* 底色用中性 token 推导，不写死品牌色；调用方可传 color 覆盖 */
   background: color-mix(in oklab, var(--muted-foreground) 26%, var(--card));
@@ -447,18 +437,22 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
   border: 1px solid var(--popover);
   user-select: none;
 }
-/* 叠压：第二枚起左移 6px，视觉上像一簇（DS Bot 样式） */
-.iavatar.stacked {
-  margin-left: -6px;
-}
 /* 干活中：绿色状态环 */
-.iavatar.working {
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--success) 78%, transparent);
+.island :deep(.iavatar.working) {
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--success) 78%, transparent);
 }
-.iavatar.more {
-  font-size: 10px;
+/* 执行者名字：宽时显示，窄窗只留头像（title 仍给全名） */
+.island :deep(.oname) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
   color: var(--muted-foreground);
-  background: color-mix(in oklab, var(--muted) 70%, var(--card));
+}
+@media (max-width: 1100px) {
+  .island :deep(.oname) {
+    display: none;
+  }
 }
 .irow {
   display: flex;
