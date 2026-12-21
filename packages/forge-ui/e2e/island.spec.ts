@@ -1417,6 +1417,11 @@ test('ISLAND-E2E-010 执行者归属：只在行摘要标（目标/任务 π、�
   await emitTodo(page, TASKS_3, 4);
   await expect(page.locator('.island')).toBeVisible();
 
+  // 岛顶不再有整行头像条：执行者只出现在行摘要里（AC-CV-084）
+  await expect(page.locator('.island-avatars'), '岛顶不得再有头像条').toHaveCount(0);
+  // 岛的第一个子元素就是行（没有头像条占据第一行）
+  await expect(page.locator('.island > :first-child')).toHaveClass(/irow/);
+
   // 目标行 / 任务行各有执行者，且为当前引擎 π
   const goalOwner = page.locator('.island .irow[data-kind="goal"] .iowner');
   const taskOwner = page.locator('.island .irow[data-kind="task"] .iowner');
@@ -1463,6 +1468,16 @@ test('ISLAND-E2E-010 执行者归属：只在行摘要标（目标/任务 π、�
   await expect(page.locator('.island .island-task-card')).toBeVisible();
   await expect(page.locator('.island .island-task-card .iavatar')).toHaveCount(0);
   await expect(page.locator('.island .island-task-card')).not.toContainText('执行者');
+  // 步骤节点文案/数量：TASKS_3 = 1 已完成 / 2 进行中 / 3 待办
+  //   → 3 个节点，编号列依次「✓ / 2 / 3」，标签列依次「完成 / 当前 / 待办」
+  const nodes = page.locator('.island .island-task-card .track-node');
+  await expect(nodes).toHaveCount(3);
+  await expect(nodes.locator('.n')).toHaveText(['✓', '2', '3']);
+  await expect(nodes.locator('.lb')).toHaveText(['完成', '当前', '待办']);
+  // 状态类：done 1 个、cur 1 个、其余 1 个
+  await expect(page.locator('.island .island-task-card .track-node.done')).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card .track-node.cur')).toHaveCount(1);
+  await expect(page.locator('.island .island-task-card .track-node:not(.done):not(.cur)')).toHaveCount(1);
   // 行摘要的归属仍在（展开不改变行摘要）
   await expect(page.locator('.island .irow .iowner')).toHaveCount(2);
 
@@ -1504,11 +1519,16 @@ test('ISLAND-E2E-010 执行者归属：只在行摘要标（目标/任务 π、�
   expect(geo.btnOverlap, '执行者头像不得压住顶栏按钮').toBe(0);
   expect(geo.firstMsg!.top, '首条消息应在岛底之下').toBeGreaterThan(geo.island!.bottom);
 
-  // 1024 窄窗：无横向溢出，头像仍完整可见（名字按 CSS 隐藏，title 保留）
+  // 宽窗（1366）：名字可见
+  await expect(page.locator('.island .iowner .oname').first()).toBeVisible();
+
+  // 1024 窄窗：无横向溢出，头像仍完整可见（名字按 CSS 隐藏，title 保留全名）
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForTimeout(400);
   const narrow = await page.evaluate(() => {
     const list = Array.from(document.querySelectorAll('.island .iowner .iavatar'));
+    const names = Array.from(document.querySelectorAll('.island .iowner .oname'));
+    const owners = Array.from(document.querySelectorAll('.island .iowner'));
     return {
       docScrollW: document.documentElement.scrollWidth,
       vw: window.innerWidth,
@@ -1516,10 +1536,19 @@ test('ISLAND-E2E-010 执行者归属：只在行摘要标（目标/任务 π、�
         const b = el.getBoundingClientRect();
         return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= window.innerWidth;
       }),
+      // 窄窗下名字元素 display:none（尺寸为 0 且不可见）
+      nameHidden: names.length === 2 && names.every((el) => {
+        const b = el.getBoundingClientRect();
+        return b.width === 0 && b.height === 0 && getComputedStyle(el).display === 'none';
+      }),
+      // title 仍保留全名（悬浮可读）
+      titles: owners.map((el) => el.getAttribute('title')),
     };
   });
   expect(narrow.docScrollW, '1024 下不得横向溢出').toBeLessThanOrEqual(narrow.vw + 1);
   expect(narrow.visible, '1024 下执行者头像应完整可见').toBe(true);
+  expect(narrow.nameHidden, '1024 下执行者名字应隐藏（只留头像）').toBe(true);
+  expect(narrow.titles, '1024 下头像 title 应保留名字').toEqual(['π', 'π']);
 
   guard.assertHealthy();
 });
