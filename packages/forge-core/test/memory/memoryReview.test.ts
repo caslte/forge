@@ -21,6 +21,9 @@ import path from 'node:path';
 
 import { MemoryStore } from '../../src/memory/memoryStore.ts';
 import { ReviewCursors } from '../../src/memory/reviewCursors.ts';
+// 落盘 `added` 与产品同一个「今天」函数：测试期望由它推导，绝不硬编码日期
+//（MemoryStore.append 未显式传 added 时默认 today()，见 memoryStore.ts createEntry）。
+import { today as todayOf } from '../../src/memory/memoryFormat.ts';
 import {
   MemoryReview,
   REVIEW_OTHER_LINE_MAX,
@@ -141,7 +144,8 @@ function makeHarness(options: {
     },
     enabled: () => enabled,
     cursors,
-    today: () => '2026-12-21',
+    // 注入的 today 只进复盘提示词（memoryReview.ts `今天是 …`），不决定落盘日期
+    today: () => todayOf(),
     setTimeoutFn: clock.setTimeoutFn,
     clearTimeoutFn: clock.clearTimeoutFn,
   };
@@ -439,7 +443,7 @@ test('U-MR-016 keep / change / remove 真写进作用域（change 保留原 id�
     },
     enabled: () => true,
     cursors: h.cursors,
-    today: () => '2026-12-21',
+    today: () => todayOf(),
     setTimeoutFn: h.clock.setTimeoutFn,
     clearTimeoutFn: h.clock.clearTimeoutFn,
   });
@@ -462,7 +466,7 @@ test('U-MR-016 keep / change / remove 真写进作用域（change 保留原 id�
   assert.equal(changed.source, 'review', '新写入的来源标记为 review');
 });
 
-test('U-MR-017 条目落盘带 source: review 与 added 日期', async () => {
+test('U-MR-017 条目落盘带 source: review 与 added 日期（真实今天，非注入）', async () => {
   const h = makeHarness({
     lines: makeLines([{ who: 'user', text: '我要求所有回复都用中文' }]),
     reply: '{"changes":[{"op":"keep","text":"用户要求所有回复都用中文"}]}',
@@ -470,7 +474,9 @@ test('U-MR-017 条目落盘带 source: review 与 added 日期', async () => {
   await h.review.runNow('s1');
   const text = readScopeFile(h.store, h.scope);
   assert.match(text, /source: review/, '写入来源应为 review');
-  assert.match(text, /added: 2026-12-21/, 'added 用注入的今天');
+  // added 由 MemoryStore 落盘时的真实 today() 决定（复盘 keep 未传 added），
+  // 与注入 deps.today 无关；期望按同一函数推导，任何日期跑都成立。
+  assert.match(text, new RegExp(`added: ${todayOf()}`), 'added 用落盘时的真实今天（today()）');
 });
 
 test('U-MR-018 单条超 300 字 / 带换行的 keep 被拒，不影响其它条', async () => {
