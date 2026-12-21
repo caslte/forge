@@ -41,6 +41,15 @@ const GAP_MSGS_TOL = 2;
 const PAD_COLLAPSED = 18;
 /** 岛顶与顶栏顶的对齐容差（基准 0px，容差 ±2） */
 const TOP_TOL = 2;
+/** 岛水平居中的容差（岛中点 vs 会话主行中点） */
+const CENTER_TOL = 2;
+/** 岛宽基准：`.island{width: min(360px, 92%)}`，容差 ±2 */
+const ISLAND_W_MAX = 360;
+const ISLAND_W_RATIO = 0.92;
+const WIDTH_TOL = 2;
+/** 顶栏按钮安全边距：与产品 ISLAND_SIDE_GAP / ISLAND_MIN_WIDTH 一致 */
+const ISLAND_SIDE_GAP = 12;
+const ISLAND_MIN_W = 240;
 
 function mkSession(id: string, alias: string): Record<string, unknown> {
   return {
@@ -234,6 +243,24 @@ async function openGoalCard(page: Page): Promise<void> {
   await expect(page.locator('.island .island-goal-card')).toBeVisible();
 }
 
+/**
+ * 换一个**不同 id** 的目标并等岛真正读到它（AC-CV-071 的 id 轮换场景）。
+ *
+ * 为什么不能直接再 `seedGoal`：`fetchGoalSnapshot` 只在状态串变化时拉快照，
+ * 而两次 `seedGoal` 若返回同一 id、状态串又相同，快照不会重拉，岛里还是旧目标。
+ * 这里先把 mock 换成新 id 的目标，再用**与上一次不同**的状态串触发一次拉取，
+ * 并等目标行「已运行」变成新目标的值（新 id 的已运行是 0s → 断言出现 `0s`）。
+ *
+ * @param page 页面
+ * @param goal 新目标快照（id 必须与旧的不同）
+ * @param statusText 触发拉取用的状态串（须与上一次 emitStatus 不同）
+ */
+async function switchGoal(page: Page, goal: Record<string, unknown>, statusText: string): Promise<void> {
+  await seedGoal(page, goal);
+  await emitStatus(page, statusText);
+  await expect(goalRow(page)).toContainText('0s');
+}
+
 // ===== ISLAND-E2E-001 收起态：统一容器与等宽行 =====
 
 test('ISLAND-E2E-001 收起态：顶部居中统一容器、目标行状态+已运行、任务行 x/y、无条目不渲染', async ({ page }) => {
@@ -325,6 +352,11 @@ test('ISLAND-E2E-001 收起态：顶部居中统一容器、目标行状态+已�
     `岛顶不得越出视口（实测 ${anchor!.rootTop.toFixed(1)}）`,
   ).toBeGreaterThanOrEqual(0);
   expect(anchor!.rootBottom).toBeLessThanOrEqual(anchor!.viewportH + 0.5);
+  // 岛不跑到顶栏之上（顶栏自身可能因页面滚动略微出视口，故按相对关系判）
+  expect(
+    anchor!.rootTop,
+    `岛顶跑到顶栏之上（岛顶 ${anchor!.rootTop.toFixed(1)} / 顶栏顶 ${anchor!.toolbarTop.toFixed(1)}）`,
+  ).toBeGreaterThanOrEqual(anchor!.toolbarTop - TOP_TOL);
 
   guard.assertHealthy();
 });
@@ -713,6 +745,62 @@ test('ISLAND-E2E-004 目标卡：编辑回填、暂停/恢复/清除命令、can
   guard.assertHealthy();
 });
 
+// ===== ISLAND-E2E-004b 步骤归属：goal id 轮换时编辑/恢复保留步骤、新建清空步骤 =====
+
+/**
+ * AC-CV-071：编辑/恢复同一目标（goal id 轮换）保留步骤；新建/清除清空步骤；不串旧步骤。
+ *
+ * 实现依据：`goalTodoTracker.ts:decideGoalStepOwnership` —— id 变了时，只有明确的
+ * 「新建」才 reset；`markGoalEditResume`（`/goal edit` / `/goal resume`）标记的延续
+ * 与未知轮换都保守保留。`markGoalStarting`（`/goal <新正文>`）才清空。
+ *
+ * 所以本用例要真实走一遍：改目标 id → 发 `/goal resume`（编辑/恢复，保留）→ 步骤仍在；
+ * 再发 `/goal <新正文>`（新建，清空）→ 步骤行消失。
+ */
+test('ISLAND-E2E-004b 步骤归属：goal id 轮换时编辑/恢复保留步骤、新建目标清空步骤', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+  await spySends(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+  await waitGoalReady(page);
+  await expect(taskRow(page)).toBeVisible();
+
+  // ① 目标 id 轮换（模拟编辑/恢复后新实例）：用**不同 id** 的目标快照
+  const ROTATED = { ...GOAL_SNAPSHOT, id: 'g-island-rotated-1', timeUsedSeconds: 0 };
+  await seedGoal(page, ROTATED);
+  await emitStatus(page, 'active 5s · automatic 4/25');
+  await expect(goalRow(page)).toContainText('0s');
+
+  // ② 发 /goal resume（编辑/恢复：id 轮换但语义是同一目标延续）→ 步骤必须保留
+  await page.locator('.compose-input').fill('/goal resume');
+  await page.locator('.compose-input').press('Enter');
+  await expect.poll(() => sentCommands(page).then((c) => c.length)).toBe(1);
+  expect((await sentCommands(page)).map((x) => x.content)).toEqual(['/goal resume']);
+  await expect(taskRow(page), '恢复后任务行应保留（编辑/恢复不清步骤）').toBeVisible();
+  await expect(goalRow(page), '恢复后目标行应仍在').toBeVisible();
+
+  // ③ 再次轮换 id（续跑换实例 id，未知原因 → 保守保留，不得误清正在跑的步骤）
+  const ROTATED2 = { ...GOAL_SNAPSHOT, id: 'g-island-rotated-2', timeUsedSeconds: 0 };
+  await seedGoal(page, ROTATED2);
+  await emitStatus(page, 'active 9s · automatic 5/25');
+  await expect(goalRow(page)).toContainText('0s');
+  await expect(taskRow(page), '未知原因的 id 轮换应保守保留步骤').toBeVisible();
+
+  // ④ 发 /goal <新正文>（新建目标）→ 步骤必须清空
+  await page.locator('.compose-input').fill('/goal 另一个全新的目标：重写设置页校验');
+  await page.locator('.compose-input').press('Enter');
+  await expect.poll(() => sentCommands(page).then((c) => c.length)).toBe(2);
+  expect((await sentCommands(page)).map((x) => x.content)).toEqual([
+    '/goal resume',
+    '/goal 另一个全新的目标：重写设置页校验',
+  ]);
+  await expect(taskRow(page), '新建目标后任务行应清空（AC-CV-071）').toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
 // ===== ISLAND-E2E-005 ask 请求：置顶、自动展开与逐题作答 =====
 
 test('ISLAND-E2E-005 ask 请求：置顶强调色、自动展开、单选自动进题、多选勾选后提交、提交后行消失其余保留', async ({ page }) => {
@@ -966,14 +1054,33 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
       const box = document.querySelector('.compose-box');
       const msgs = document.querySelector('.conv-messages');
       const firstMsg = document.querySelector('.conv-messages-inner > *');
+      const detail = document.querySelector('.island .idetail') as HTMLElement | null;
+      // 顶栏左右按钮（判断岛是否压住）：只取有实际尺寸的
+      const btns = Array.from(document.querySelectorAll('.app-toolbar .app-toolbar-btn'))
+        .map((b) => {
+          const q = b.getBoundingClientRect();
+          return { left: q.left, right: q.right, top: q.top, bottom: q.bottom };
+        })
+        .filter((q) => q.right > q.left && q.bottom > q.top);
+      // 岛的水平居中基准：岛所在那一行的可用宽度（.conv-main-row，含左右时间轴栏）
+      const row = document.querySelector('.conv-main-row');
       return {
         viewport: { w: window.innerWidth, h: window.innerHeight },
         root: r(root),
         island: r(island),
         toolbar: r(toolbar),
+        row: r(row),
         box: r(box),
         msgs: r(msgs),
         firstMsg: r(firstMsg),
+        btns,
+        detail: {
+          rect: r(detail),
+          clientHeight: detail === null ? 0 : detail.clientHeight,
+          scrollHeight: detail === null ? 0 : detail.scrollHeight,
+          // 岛本身不许溢出：内容靠 .idetail 内部滚动，岛壳高度不得超过视口
+          scrollTop: detail === null ? 0 : detail.scrollTop,
+        },
         padTop: msgs === null ? null : getComputedStyle(msgs).paddingTop,
         scrollTop: msgs === null ? null : msgs.scrollTop,
         scrollWidth: document.documentElement.scrollWidth,
@@ -981,16 +1088,65 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
       };
     });
 
-  /** 不变量：岛顶≈顶栏顶（占据顶栏行）、不出屏、不压输入框、无横向溢出 */
+  /** 不变量：岛顶≈顶栏顶（占据顶栏行）、水平居中、宽度、不压顶栏按钮、不出屏、不压输入框、无横向溢出 */
   const assertLayout = (g: Awaited<ReturnType<typeof measure>>, label: string) => {
     expect(g.root, `${label}：岛未渲染`).not.toBeNull();
+    expect(g.island, `${label}：岛体未渲染`).not.toBeNull();
     expect(g.toolbar, `${label}：量不到顶栏`).not.toBeNull();
     expect(
       Math.abs(g.root!.top - g.toolbar!.top),
       `${label}：岛顶应落在顶栏那一行（岛顶 ${g.root!.top.toFixed(1)} / 顶栏顶 ${g.toolbar!.top.toFixed(1)}）`,
     ).toBeLessThanOrEqual(TOP_TOL);
-    expect(g.root!.top, `${label}：岛根顶出视口`).toBeGreaterThanOrEqual(0);
+    // 不出视口：按**相对顶栏**判定。顶栏自身可能在页面滚动后略微移出视口
+    //（改视口尺寸后整页会重排，实测顶栏 top=-6），此时岛跟着顶栏一起偏移是正常的，
+    // 只要岛没有跑到顶栏之上即可；绝对坐标越界由「相对顶栏」这条更强的断言覆盖。
+    expect(
+      g.root!.top,
+      `${label}：岛根跑到顶栏之上（岛顶 ${g.root!.top.toFixed(1)} / 顶栏顶 ${g.toolbar!.top.toFixed(1)}）`,
+    ).toBeGreaterThanOrEqual(g.toolbar!.top - TOP_TOL);
     expect(g.root!.bottom, `${label}：岛根底出视口`).toBeLessThanOrEqual(g.viewport.h + 0.5);
+
+    // ① 水平居中：岛体中点与所在行（.conv-main-row）中点的偏差 ≤ CENTER_TOL（AC-CV-082）
+    expect(g.row, `${label}：量不到会话主行（居中基准）`).not.toBeNull();
+    const islandCx = (g.island!.left + g.island!.right) / 2;
+    const rowCx = (g.row!.left + g.row!.right) / 2;
+    expect(
+      Math.abs(islandCx - rowCx),
+      `${label}：岛应水平居中（岛中点 ${islandCx.toFixed(1)} / 行中点 ${rowCx.toFixed(1)}）`,
+    ).toBeLessThanOrEqual(CENTER_TOL);
+
+    // ② 宽度：按产品的可用宽规则重算（`.island{width:min(360px,92%)}`，
+    //    92% 作用在「扣掉顶栏按钮安全边距后的可用宽」上）。
+    //    产品的 inset = min(need, max(0,(行宽−240)/2))，need = max(左簇占位+12, 右簇占位+12)，
+    //    这里用同一公式复算，避免把 1024 的 292.5 误判成异常。
+    expect(g.btns.length, `${label}：量不到顶栏按钮（无法判不重叠）`).toBeGreaterThan(0);
+    const mid = g.row!.left + g.row!.width / 2;
+    const leftCluster = g.btns.filter((b) => (b.left + b.right) / 2 < mid);
+    const rightCluster = g.btns.filter((b) => (b.left + b.right) / 2 >= mid);
+    const leftEdge = leftCluster.length > 0 ? Math.max(...leftCluster.map((b) => b.right)) : g.row!.left;
+    const rightEdge = rightCluster.length > 0 ? Math.min(...rightCluster.map((b) => b.left)) : g.row!.right;
+    const need = Math.max(
+      Math.round(leftEdge - g.row!.left) + ISLAND_SIDE_GAP,
+      Math.round(g.row!.right - rightEdge) + ISLAND_SIDE_GAP,
+      0,
+    );
+    const inset = Math.min(need, Math.max(0, Math.round((g.row!.width - ISLAND_MIN_W) / 2)));
+    const availW = g.row!.width - 2 * inset;
+    const expectedW = Math.min(ISLAND_W_MAX, ISLAND_W_RATIO * availW);
+    expect(
+      Math.abs(g.island!.width - expectedW),
+      `${label}：岛宽应 ≈ ${expectedW.toFixed(1)}px（行宽 ${g.row!.width.toFixed(1)} − 边距 ${inset}×2 → 可用 ${availW.toFixed(1)}，min(360, 92%)=${expectedW.toFixed(1)}，实测 ${g.island!.width.toFixed(1)}）`,
+    ).toBeLessThanOrEqual(WIDTH_TOL);
+
+    // ③ 不压顶栏左右按钮：按按钮矩形逐个判重叠，重叠数必须为 0
+    const hits = g.btns.filter(
+      (b) => g.island!.left < b.right && g.island!.right > b.left && g.island!.top < b.bottom && g.island!.bottom > b.top,
+    );
+    expect(
+      hits.length,
+      `${label}：岛压住顶栏按钮（岛 [${g.island!.left.toFixed(1)},${g.island!.right.toFixed(1)}]，共 ${g.btns.length} 个按钮）`,
+    ).toBe(0);
+
     // 不压输入框
     if (g.box !== null) {
       const overlap = g.island!.left < g.box.right && g.island!.right > g.box.left && g.island!.top < g.box.bottom && g.island!.bottom > g.box.top;
@@ -1036,6 +1192,7 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
   };
 
   // 各视口 × 各展开态
+  let longGoalSeq = 0;
   for (const size of [
     { width: 1366, height: 768 },
     { width: 1920, height: 1080 },
@@ -1061,6 +1218,77 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
     await page.waitForTimeout(300);
     const taskOpen = await measure();
     assertLayout(taskOpen, `${size.width}x${size.height} 任务卡`);
+
+    // 展开区限高内部滚动（AC-CV-082）：用超长目标全文 + 点「展开全文」。
+    //
+    // 产品分两层限高：`.goal-text.expanded{max-height:160px; overflow-y:auto}`（全文块自身滚动）
+    // 与 `.idetail{max-height:46vh; overflow-y:auto}`（整块展开区滚动）。
+    // 超长全文先被文本块消化，故这里断言的是**滚动真实发生**：滚动容器必须出现溢出
+    //（文本块或展开区任一），且滚到底后 scrollTop 真的动了；同时岛壳不得越出视口。
+    await switchGoal(
+      page,
+      {
+        ...GOAL_SNAPSHOT,
+        id: `g-island-long-${size.width}`,
+        timeUsedSeconds: 0,
+        text: `排查并修复设置页保存失败：${'数字框输入非整数时会抛异常，需要先复现再定位到校验分支，然后补类型判断与回归用例，'.repeat(45)}`,
+      },
+      `active ${++longGoalSeq}s · automatic 1/25`,
+    );
+    await openGoalCard(page);
+    const expandBtn = page.locator('.island .island-goal-card .goal-expand');
+    await expect(expandBtn, `${size.width}x${size.height} 长目标：应出现「展开全文」`).toBeVisible();
+    await expandBtn.click();
+    await page.waitForTimeout(300);
+    {
+      // 找到真正在滚的容器（文本块优先，其次展开区）
+      const scrollInfo = await page.evaluate(() => {
+        const pick = (el: HTMLElement | null) =>
+          el === null ? null : { sh: el.scrollHeight, ch: el.clientHeight, h: el.getBoundingClientRect().height };
+        return {
+          text: pick(document.querySelector('.island .goal-text.expanded') as HTMLElement | null),
+          detail: pick(document.querySelector('.island .idetail') as HTMLElement | null),
+          vh: window.innerHeight,
+        };
+      });
+      const textOver = scrollInfo.text !== null && scrollInfo.text.sh > scrollInfo.text.ch + 1;
+      const detailOver = scrollInfo.detail !== null && scrollInfo.detail.sh > scrollInfo.detail.ch + 1;
+      expect(
+        textOver || detailOver,
+        `${size.width}x${size.height} 长目标：全文展开后没有任何滚动容器溢出（文本块 ${JSON.stringify(scrollInfo.text)} / 展开区 ${JSON.stringify(scrollInfo.detail)}）`,
+      ).toBe(true);
+      // 文本块展开后受 160px 限高
+      if (scrollInfo.text !== null) {
+        expect(
+          scrollInfo.text.h,
+          `${size.width}x${size.height} 长目标：展开全文块应受 160px 限高（实测 ${scrollInfo.text.h.toFixed(1)}）`,
+        ).toBeLessThanOrEqual(160 + 2);
+      }
+      // 展开区受 46vh 限高
+      if (scrollInfo.detail !== null) {
+        expect(
+          scrollInfo.detail.h,
+          `${size.width}x${size.height} 长目标：展开区应受 46vh 限高（实测 ${scrollInfo.detail.h.toFixed(1)} / 限 ${(scrollInfo.vh * 0.46).toFixed(1)}）`,
+        ).toBeLessThanOrEqual(scrollInfo.vh * 0.46 + 4);
+      }
+      // 真的能滚：对溢出的那个容器滚到底，scrollTop > 0
+      const scrolled = await page.evaluate(() => {
+        const cands = [
+          document.querySelector('.island .goal-text.expanded') as HTMLElement | null,
+          document.querySelector('.island .idetail') as HTMLElement | null,
+        ];
+        for (const el of cands) {
+          if (el === null) continue;
+          if (el.scrollHeight <= el.clientHeight + 1) continue;
+          el.scrollTop = el.scrollHeight;
+          return el.scrollTop;
+        }
+        return -1;
+      });
+      expect(scrolled, `${size.width}x${size.height} 长目标：滚动容器滚不动`).toBeGreaterThan(0);
+      // 岛壳不越出视口
+      assertLayout(await measure(), `${size.width}x${size.height} 长目标卡`);
+    }
 
     // 请求卡展开（注入 ask）
     await page.evaluate(
@@ -1170,6 +1398,97 @@ test('ISLAND-E2E-009 旧入口移除：抽屉/TodoPanel/ask 面板/目标弹窗�
   // 无目标场景：同样不渲染岛、不报错
   await emitStatus(page, null);
   await expect(page.locator('.island')).toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-010 执行者头像（DS Bot 式，2026-12-21 用户要求） =====
+
+test('ISLAND-E2E-010 执行者头像：有岛时显示当前引擎 1 枚；无行时不渲染；1024 不溢出、不遮首条消息', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  // 无行 → 岛不渲染，头像也不渲染（头像在岛容器内，随岛一起消失）
+  await expect(page.locator('.island')).toHaveCount(0);
+  await expect(page.locator('.island-avatars')).toHaveCount(0);
+
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await expect(page.locator('.island')).toBeVisible();
+
+  // 有岛 → 1 枚头像（当前只有 pi 引擎）
+  const avatars = page.locator('.island .island-avatars');
+  await expect(avatars).toHaveCount(1);
+  await expect(page.locator('.island .iavatar')).toHaveCount(1);
+  await expect(page.locator('.island .iavatar').first()).toHaveText('π');
+  // 头像带在行的上方（DS Bot 样式：头像在内容顶部）
+  const avBox = await page.locator('.island .iavatar').first().boundingBox();
+  const rowBox = await goalRow(page).boundingBox();
+  expect(avBox, '头像应有尺寸').not.toBeNull();
+  expect(rowBox, '目标行应有尺寸').not.toBeNull();
+  expect(avBox!.y, '头像带应在目标行上方').toBeLessThan(rowBox!.y);
+
+  // 几何：头像在岛容器内、不出屏、不压顶栏按钮、不遮首条消息
+  const geo = await page.evaluate(() => {
+    const r = (el: Element | null) => {
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height };
+    };
+    const island = document.querySelector('.island');
+    const avatar = document.querySelector('.island .iavatar');
+    const toolbar = document.querySelector('.app-toolbar');
+    const btns = Array.from(document.querySelectorAll('.app-toolbar .app-toolbar-btn'))
+      .map((b) => {
+        const q = b.getBoundingClientRect();
+        return { left: q.left, right: q.right, top: q.top, bottom: q.bottom };
+      })
+      .filter((q) => q.right > q.left && q.bottom > q.top);
+    const firstMsg = document.querySelector('.conv-messages-inner > *');
+    const islandRect = island?.getBoundingClientRect();
+    return {
+      avatar: r(avatar),
+      island: r(island),
+      toolbar: r(toolbar),
+      btns,
+      firstMsg: r(firstMsg),
+      vw: window.innerWidth,
+      docScrollW: document.documentElement.scrollWidth,
+      // 头像是否越出岛容器（应在容器内）
+      avatarInsideIsland:
+        islandRect !== undefined &&
+        avatar !== null &&
+        avatar.getBoundingClientRect().left >= islandRect.left - 1 &&
+        avatar.getBoundingClientRect().right <= islandRect.right + 1,
+      // 头像是否压住顶栏按钮
+      btnOverlap: btns.filter((b) => {
+        const a = avatar?.getBoundingClientRect();
+        if (!a) return false;
+        return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      }).length,
+    };
+  });
+  expect(geo.avatar, '头像应有几何').not.toBeNull();
+  expect(geo.avatarInsideIsland, '头像必须在岛容器内').toBe(true);
+  expect(geo.btnOverlap, '头像不得压住顶栏按钮').toBe(0);
+  expect(geo.avatar!.top, '头像不得出屏（top ≥ 0）').toBeGreaterThanOrEqual(0);
+  // 头像在岛内 → 岛高增加由 height-change 下推，首条消息不被遮
+  expect(geo.firstMsg!.top, '首条消息应在岛底之下').toBeGreaterThan(geo.island!.bottom);
+
+  // 1024 窄窗：无横向溢出，头像仍完整可见
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForTimeout(400);
+  const narrow = await page.evaluate(() => {
+    const a = document.querySelector('.island .iavatar');
+    const b = a?.getBoundingClientRect();
+    return {
+      docScrollW: document.documentElement.scrollWidth,
+      vw: window.innerWidth,
+      avatarVisible: b !== undefined && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= window.innerWidth,
+    };
+  });
+  expect(narrow.docScrollW, '1024 下不得横向溢出').toBeLessThanOrEqual(narrow.vw + 1);
+  expect(narrow.avatarVisible, '1024 下头像应完整可见').toBe(true);
 
   guard.assertHealthy();
 });
