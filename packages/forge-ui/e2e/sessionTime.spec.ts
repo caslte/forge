@@ -12,7 +12,21 @@ import { test, expect, type Page } from '@playwright/test';
 import { expandAllProjects, seedSessions } from './helpers/index';
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const iso = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+/**
+ * 跨年夹具：**去年** 6 月 15 日 12:00（本地时区，与 `relativeTimeParts` 的判定口径一致）。
+ *
+ * 为什么不用 `iso(320 * DAY)`：那是「320 天前」，12 月前后倒推会落在**同一年**，
+ * 而实现只在「时间戳年份 ≠ 当前年份」时才补年份（否则只到月日），于是
+ * `^<今年-1>/` 的期望在年末必红（主干也红）。用一个明确属于去年的日期，
+ * 无论哪天跑都满足「不同年 + 超过 30 天」，永远不会漂。
+ */
+const crossYearAt = (() => {
+  const now = new Date();
+  return new Date(now.getFullYear() - 1, 5, 15, 12, 0, 0);
+})();
 
 function mkSession(over: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -45,15 +59,18 @@ test('SESSION-TIME-001：行尾相对时间分档渲染，title 给绝对时间'
     mkSession({ alias: '二十五分', lastActiveAt: iso(25 * 60_000) }),
     mkSession({ alias: '十一小时', lastActiveAt: iso(11 * HOUR) }),
     mkSession({ alias: '三天前', lastActiveAt: iso(3 * 24 * HOUR) }),
-    mkSession({ alias: '跨年', lastActiveAt: iso(320 * 24 * HOUR) }),
+    mkSession({ alias: '跨年', lastActiveAt: crossYearAt.toISOString() }),
   ]);
 
   await expect(timeOf(page, '刚活跃')).toHaveText('刚刚');
   await expect(timeOf(page, '二十五分')).toHaveText('25分钟');
   await expect(timeOf(page, '十一小时')).toHaveText('11小时');
   await expect(timeOf(page, '三天前')).toHaveText('3天');
-  // 超远时间退化成日期：跨年补年份，同年只到月日
-  await expect(timeOf(page, '跨年')).toHaveText(new RegExp(`^${new Date().getFullYear() - 1}/`));
+  // 超远时间退化成日期：跨年补年份，同年只到月日。
+  // 期望值由夹具推导（不是硬编码年份），与实现同一口径：`{year}/{month}/{day}`（不补零）。
+  await expect(timeOf(page, '跨年')).toHaveText(
+    `${crossYearAt.getFullYear()}/${crossYearAt.getMonth() + 1}/${crossYearAt.getDate()}`,
+  );
   await expect(timeOf(page, '十一小时')).toHaveAttribute('title', /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/);
 });
 
