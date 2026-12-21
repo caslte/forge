@@ -296,12 +296,36 @@ async function refreshTrackerGoal(): Promise<void> {
  */
 const GOAL_SNAPSHOT_RETRY_DELAYS = [250, 600, 1500] as const;
 let goalSnapshotSeq = 0;
+/** 视图已卸载：卸载后不再补取，也不让退避 setTimeout 继续挂着 */
+let viewDisposed = false;
+let goalRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let goalRetryResolve: (() => void) | null = null;
+
+/**
+ * 可中断的退避等待：卸载时清掉定时器并立刻放行（不留下 2.35s 的尾调用）。
+ * 直接 `await new Promise(r => setTimeout(r, ms))` 无法取消，卸载后会继续走一轮取数。
+ */
+function waitOrDispose(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (viewDisposed) {
+      resolve();
+      return;
+    }
+    goalRetryResolve = resolve;
+    goalRetryTimer = setTimeout(() => {
+      goalRetryTimer = null;
+      goalRetryResolve = null;
+      resolve();
+    }, ms);
+  });
+}
 
 async function ensureGoalSnapshot(excludeId: string | null = null): Promise<void> {
   const sid = activeSessionId.value;
   if (sid === null) return;
   const seq = ++goalSnapshotSeq;
-  const stillWanted = (): boolean => seq === goalSnapshotSeq && activeSessionId.value === sid;
+  const stillWanted = (): boolean =>
+    seq === goalSnapshotSeq && activeSessionId.value === sid && !viewDisposed;
   const accept = (goal: GoalStatusSnapshot | null): boolean =>
     goal !== null && (excludeId === null || goal.id !== excludeId);
 
@@ -310,7 +334,7 @@ async function ensureGoalSnapshot(excludeId: string | null = null): Promise<void
     // 目标已结束 / 被清除 → 不再补取（负面：mock 恒返回 null 时在此收敛，不无限重试）
     const text = goalStatusText.value;
     if (text === null || text.trim() === '' || text.trim() === 'complete') return;
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await waitOrDispose(delay);
     if (!stillWanted()) return;
     if (accept(await fetchGoalSnapshot())) return;
   }
@@ -408,6 +432,19 @@ onUnmounted(() => {
   islandAnchorObs?.disconnect();
   islandAnchorObs = null;
   window.removeEventListener('resize', measureIslandAnchors);
+  // 目标快照相关的定时器全部收干净：卸载后不再补取，也不留 2.35s 的退避尾调用
+  viewDisposed = true;
+  if (goalRefreshTimer !== null) {
+    clearTimeout(goalRefreshTimer);
+    goalRefreshTimer = null;
+  }
+  if (goalRetryTimer !== null) {
+    clearTimeout(goalRetryTimer);
+    goalRetryTimer = null;
+  }
+  // 正在退避等待的循环要放行，否则它的 Promise 永远挂着
+  goalRetryResolve?.();
+  goalRetryResolve = null;
 });
 
 /**

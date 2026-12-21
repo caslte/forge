@@ -123,23 +123,16 @@ async function enterGoalMode(page: Page): Promise<void> {
  *（InstructionInput 传 `hide-status-chip` —— 岛的目标行已表达「目标在跑」，输入框里再挂一个就是重复）。
  * 故这里改为**直接点岛内目标行**展开目标卡，不再依赖 chip。
  *
- * 手风琴 toggle：已展开时再点会收起，故先看目标卡在不在；点击以「目标卡可见」为成功判据重试
- *（新请求到达时的自动展开会与点击竞争 openKey）。
+ * 手风琴 toggle：已展开时再点会收起，故先确认目标卡不在再点。
+ * 2026-12-21（QA P1-3 返工）：原先这里最多重试 5 次点击，掩盖了「目标行 key 随 id 变化
+ * 导致已展开卡塌陷」的竞态；产品侧已改为 id 更新时续接展开态，此处恢复为直接断言。
  */
 async function openStatusMenu(page: Page): Promise<void> {
   const goalRow = page.locator('.island .irow[data-kind="goal"]');
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    if ((await page.locator('.island .island-goal-card').count()) > 0) return;
-    await expect(goalRow, '岛内应有目标行').toBeVisible();
-    await goalRow.click();
-    try {
-      await expect(page.locator('.island .island-goal-card')).toBeVisible({ timeout: 2000 });
-      return;
-    } catch {
-      // 展开被别的行抢走或点击落在行重建空档：重定位后再点
-    }
-  }
-  await expect(page.locator('.island .island-goal-card'), '点了 5 次目标行仍未展开').toBeVisible();
+  await expect(goalRow, '岛内应有目标行').toBeVisible();
+  // 幂等：已展开时不再点（手风琴 toggle，再点会收起）
+  if ((await page.locator('.island .island-goal-card').count()) === 0) await goalRow.click();
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
 }
 
 /** 岛内目标卡的相位动作按钮文案（顺序即 goalMenuActions 的展示顺序） */

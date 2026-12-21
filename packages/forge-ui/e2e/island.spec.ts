@@ -78,11 +78,20 @@ async function emitStatus(page: Page, text: string | null, sid = SESSION_ID): Pr
   );
 }
 
-/** 注入 goal/status 快照（目标全文 + 用量） */
-async function seedGoal(page: Page, goal: Record<string, unknown> | null): Promise<void> {
-  await page.evaluate((g) => {
-    window.__forgeMock!.seed('goal/status', () => ({ code: 0, message: 'ok', data: { goal: g } }));
-  }, goal);
+/** 注入 goal/status 快照（目标全文 + 用量）；delayMs > 0 时延迟返回（模拟快照迟到） */
+async function seedGoal(page: Page, goal: Record<string, unknown> | null, delayMs = 0): Promise<void> {
+  await page.evaluate(
+    ({ g, delay }) => {
+      window.__forgeMock!.seed('goal/status', () => {
+        const envelope = { code: 0, message: 'ok', data: { goal: g } };
+        if (delay > 0) {
+          return new Promise<Record<string, unknown>>((resolve) => setTimeout(() => resolve(envelope), delay));
+        }
+        return envelope;
+      });
+    },
+    { g: goal, delay: delayMs },
+  );
 }
 
 /** 注入 getTodoSnapshot 的 RPC 返回（重启恢复源）；onlySessionId 之外的会话返回 null（隔离） */
@@ -191,9 +200,10 @@ async function enterGoalMode(page: Page): Promise<void> {
 }
 
 /**
- * 等目标快照加载完（岛的目标行 key = `goal:<id>`，快照到达前 id 为 null、到达后变真 id，
- * key 变化会让整行 DOM 被重建 → 点按钮时元素被 detach）。
+ * 等目标快照加载完。
  * 快照到达的可见信号：目标行开始显示「已运行」时长（rmeta 来自快照的 timeUsedSeconds）。
+ * 2026-12-21（QA P1-3）：目标行 key 会从 `goal:null` 变为 `goal:<id>`，产品侧已保证此时
+ * 展开态续接、不会塌陷；这里只是等数据就位，不再是「必须避开 DOM 重建」的时序要求。
  */
 async function waitGoalReady(page: Page): Promise<void> {
   await expect(goalRow(page)).toContainText('7m32s');
@@ -202,45 +212,26 @@ async function waitGoalReady(page: Page): Promise<void> {
 /**
  * 点一行并确保它展开了。
  *
- * 为什么不能只点一次：目标行的 key 是 `goal:<id>`，goal/status 快照到达前 id 为 null、
- * 到达后变真 id → 整行 DOM 被重建；若点击正好落在重建前后之间，点击会丢（或落到被替换
- * 的旧节点上）。这里以「展开区出现」为成功判据重试点击，直到展开或超时。
+ * 2026-12-21（QA P1-3 返工）：原先这里以「展开区出现」为判据重试最多 5 次，
+ * 掩盖了目标行 key 随 id 变化（`goal:null` → `goal:<id>`）导致已展开卡自动塌陷的竞态。
+ * 产品侧已改为「id 更新时续接展开态」，此处恢复为直接断言：点一次就必须展开。
+ * 幂等：已展开时不再点（手风琴 toggle，再点会收起）。
  */
 async function clickRowUntilOpen(page: Page, row: ReturnType<typeof goalRow>): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    if ((await detail(page).count()) > 0) return;
-    await row.click();
-    try {
-      await expect(detail(page)).toHaveCount(1, { timeout: 2000 });
-      return;
-    } catch {
-      // 点击落在重建前后的空档：重定位后再点
-    }
-  }
-  await expect(detail(page), '点了 5 次仍未展开').toHaveCount(1);
+  if ((await detail(page).count()) === 0) await row.click();
+  await expect(detail(page)).toHaveCount(1);
 }
 
 /**
  * 点目标行并确保**目标卡**展开了（不是只看有没有展开区）。
  *
- * 为什么不能只点一次：岛有两条会改 `openKey` 的路径 —— 用户点击 `toggleRow`，
- * 和新请求到达时的 `watch(requestId)` 自动展开。007 场景里 ask/goal-request 刚到达、
- * 自动展开与这次点击会竞争，偶尔把展开停在请求行上。这里以「目标行 aria-expanded=true
- * 且目标卡可见」为成功判据重试。
+ * 2026-12-21（QA P1-3 返工）：同 clickRowUntilOpen，产品侧修好 key 稳定性后不再需要重试兜底。
+ * 幂等：目标卡已在展开态时不点（避免把已展开的卡点收起）。
  */
 async function openGoalCard(page: Page): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    if ((await page.locator('.island .island-goal-card').count()) > 0) return;
-    await goalRow(page).click();
-    try {
-      await expect(goalRow(page)).toHaveAttribute('aria-expanded', 'true', { timeout: 2000 });
-      await expect(page.locator('.island .island-goal-card')).toBeVisible({ timeout: 2000 });
-      return;
-    } catch {
-      // 展开被别的行抢走（或点击落在行重建空档）：重定位后再点
-    }
-  }
-  await expect(page.locator('.island .island-goal-card'), '点了 5 次目标行仍未展开').toBeVisible();
+  if ((await page.locator('.island .island-goal-card').count()) === 0) await goalRow(page).click();
+  await expect(goalRow(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
 }
 
 // ===== ISLAND-E2E-001 收起态：统一容器与等宽行 =====
@@ -375,12 +366,76 @@ test('ISLAND-E2E-002 手风琴：同时只展开一条、切换内容对应、�
   await page.keyboard.press('Escape');
   await expect(detail(page)).toHaveCount(0);
 
+  // 点岛外收起（AC-CV-077）：展开后点消息区空白处 → 详情消失，行本身仍在
+  await clickRowUntilOpen(page, goalRow(page));
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+  await page.mouse.click(8, 400);
+  await expect(detail(page)).toHaveCount(0);
+  await expect(goalRow(page)).toBeVisible();
+
   // 行消失后展开态复位：展开任务行 → 任务全完成（行消失）→ 不残留悬空展开区
   await taskRow(page).click();
   await expect(detail(page)).toHaveCount(1);
   await emitTodo(page, TASKS_3.map((t) => ({ ...t, status: 'completed' })), 4);
   await expect(taskRow(page)).toHaveCount(0);
   await expect(detail(page)).toHaveCount(0);
+
+  guard.assertHealthy();
+});
+
+// ===== ISLAND-E2E-002b 目标卡长文与快照迟到（2026-12-21 QA P1-2 / P1-3 回归锁）=====
+
+test('ISLAND-E2E-002b 目标卡：2 行被截断时出现「展开全文」并可展开；快照迟到不塌陷已展开态', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+
+  /** 单段长目标：360px 宽 12px 字号下必然超过 2 行，但远小于旧阈值 240 字（P1-2 的漏网场景） */
+  const longText =
+    '把设置页保存失败的完整排查过程记录下来：先复现数字框输入非整数时的异常，再定位 parseField 的类型判断问题，' +
+    '然后补上回归用例并验证空值、负数、超大数三种边界都能正确保存且给出明确提示，最后整理成可复用的排错清单。';
+  expect(longText.length, '本用例依赖「超过 2 行但不足 240 字」的长度').toBeGreaterThan(80);
+  expect(longText.length).toBeLessThan(240);
+
+  const LONG_GOAL = { ...GOAL_SNAPSHOT, id: 'g-island-long', text: longText };
+  // 快照延迟 900ms 到达：期间 id 为 null（key=goal:null），到达后变 goal:<id>
+  await seedGoal(page, LONG_GOAL, 900);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await expect(goalRow(page)).toBeVisible();
+
+  // 快照未到达时就展开：此时 key 仍是 goal:null
+  await goalRow(page).click();
+  await expect(detail(page)).toHaveCount(1);
+
+  // 快照到达（行显示已运行时长）后，展开态必须还在（P1-3：key 变化不得被当成行消失）
+  await waitGoalReady(page);
+  await expect(detail(page), '快照到达后目标卡不得塌陷').toHaveCount(1);
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+  await expect(goalRow(page)).toHaveAttribute('aria-expanded', 'true');
+
+  // P1-2：2 行 clamp 截断 → 必须有「展开全文」入口
+  const expandBtn = page.locator('.island .island-goal-card .goal-expand');
+  await expect(expandBtn, '被 2 行截断的长文必须提供展开入口').toBeVisible();
+  await expect(expandBtn).toHaveText('展开全文');
+
+  const clamped = await page.locator('.island .goal-text').evaluate((el) => ({
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+  expect(clamped.scrollHeight, '前提：正文确实被截断').toBeGreaterThan(clamped.clientHeight);
+
+  // 点开 → 解除 clamp，全文可见（不再被截断），按钮变「收起」
+  await expandBtn.click();
+  await expect(page.locator('.island .goal-text')).toHaveClass(/expanded/);
+  await expect(expandBtn).toHaveText('收起');
+  const expanded = await page.locator('.island .goal-text').evaluate((el) => ({
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+  expect(expanded.scrollHeight, '展开后正文应完整可见').toBeLessThanOrEqual(expanded.clientHeight + 1);
+
+  // 再点收起 → 回到 2 行，按钮回到「展开全文」
+  await expandBtn.click();
+  await expect(expandBtn).toHaveText('展开全文');
 
   guard.assertHealthy();
 });

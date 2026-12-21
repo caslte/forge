@@ -111,20 +111,65 @@ watch(
   },
 );
 
-/** 行消失（请求处理 / 目标完成 / 任务清空）时收起对应的展开态。 */
-watch(rows, (list) => {
-  if (openKey.value !== null && !list.some((r) => r.key === openKey.value)) openKey.value = null;
+/**
+ * 行消失（请求处理 / 目标完成 / 任务清空）时收起对应的展开态。
+ *
+ * 例外：目标行的 key 含 id（`goal:null` → `goal:<id>`）。快照未到时 id 为 null，
+ * 快照到达后 key 变化，但**这仍是同一条目标行**，不能当成「行消失」把展开态清掉
+ * （否则已展开的目标卡会在快照到达时自己塌陷）。按「同位置目标行」续接。
+ */
+watch(rows, (list, prevList) => {
+  const key = openKey.value;
+  if (key === null) return;
+  if (list.some((r) => r.key === key)) return;
+  if (key.startsWith('goal:')) {
+    const prevGoals = (prevList ?? []).filter((r) => r.kind === 'goal');
+    const idx = prevGoals.findIndex((r) => r.key === key);
+    const nextGoals = list.filter((r) => r.kind === 'goal');
+    const next = idx >= 0 ? nextGoals[idx] : undefined;
+    if (next !== undefined) {
+      openKey.value = next.key;
+      return;
+    }
+  }
+  openKey.value = null;
 });
 
 /** Esc 收起（只在有展开行时挂监听，避免常驻劫持按键）。 */
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') openKey.value = null;
 }
+
+/**
+ * 点岛外收起（AC-CV-077）。
+ *
+ * 用 `pointerdown` 而不是 `click`：按下即收起，与「点空白处先失焦」的直觉一致，
+ * 也不会因为点在按钮上被 click 的 preventDefault 吞掉。
+ * 岛根 `pointer-events: none`、只有 `.island` 本体收事件，故判定用 `.island` 的包含关系；
+ * 点在岛内按钮/行上不收起，顶栏与输入框等其它区域的点击照常生效（不 preventDefault）。
+ */
+function onDocumentPointerDown(e: PointerEvent): void {
+  if (openKey.value === null) return;
+  const island = islandEl.value;
+  const target = e.target as Node | null;
+  if (island !== null && target !== null && island.contains(target)) return;
+  openKey.value = null;
+}
+
 watch(openKey, (key) => {
-  if (key === null) window.removeEventListener('keydown', onKeydown);
-  else window.addEventListener('keydown', onKeydown);
+  if (key === null) {
+    window.removeEventListener('keydown', onKeydown);
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+  } else {
+    window.addEventListener('keydown', onKeydown);
+    // 捕获阶段监听：即使岛内组件 stopPropagation 也能收到，判定交给 contains
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+  }
 });
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown);
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+});
 
 /** 行摘要：v8 的 reqWord/reqBrief / 目标状态词 / 任务圆点。 */
 function askWord(): string {
@@ -212,6 +257,8 @@ function dotClass(idx: number): string {
 
 /** 高度变化：ResizeObserver 观察根高度；不渲染时发 0。 */
 const rootEl = ref<HTMLElement | null>(null);
+/** 岛本体（`.island`）：点岛外收起时用它判定「点是否在岛内」 */
+const islandEl = ref<HTMLElement | null>(null);
 let ro: ResizeObserver | null = null;
 watch(
   rootEl,
@@ -250,7 +297,7 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
       paddingRight: rightInsetPx ? `${rightInsetPx}px` : undefined,
     }"
   >
-    <div class="island" role="region" aria-label="灵动岛">
+    <div ref="islandEl" class="island" role="region" aria-label="灵动岛">
       <template v-for="row in rows" :key="row.key">
         <!-- 行摘要：等宽行、同一容器内，行间 1px 分隔线 -->
         <button
