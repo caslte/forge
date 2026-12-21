@@ -34,9 +34,9 @@
 
 ### 验证
 
-- forge-ui 全量单测 **661/661**（合并远端后）、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：QA 复核 2026-12-21 独立复跑，合并提交 `540495f` 之后；后续如再变以最终为准）。
+- forge-ui 全量单测 **664/664**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：2026-12-21 返工后实测；后续如再变以最终为准）。
 - 新增单测：`islandEntries.test.ts` 7 条（行构建与可见性）、`islandAsk.test.ts` 12 条（ask 逐题作答与提交载荷）。
-- e2e：ISLAND-E2E-001~009 + **002b**（长目标展开全文、快照迟到不塌陷）已全部落地并执行——`island.spec.ts` **11 passed（48.1s）**；六个相关 spec 合并 **54 passed（1.8m）**（来源：QA 复核 2026-12-21 独立复跑；后续如再变以最终为准）。
+- e2e：ISLAND-E2E-001~010（含 002b / 003b / 004b）已全部落地并执行——`island.spec.ts` **13 passed（45.0s）**；五个相关 spec（island + goalVisibleSurface + goal + goalFloatingMenuGeometry + settings）合并 **49 passed（1.9m）**；`islandEntries.test.ts` **13/13**（来源：2026-12-21 返工后实测；后续如再变以最终为准）。
 
 ### 文档
 

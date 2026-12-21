@@ -322,7 +322,7 @@
 ### 数字与来源
 
 - forge-ui 全量单测 **661/661**（合并远端后）、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：QA 复核 2026-12-21 独立复跑，合并提交 `540495f` 之后；后续如再变以最终为准）。
-- e2e：ISLAND-E2E-001~009 与新增的 **002b** 已全部落地并执行——`island.spec.ts` **11 passed（48.1s）**、六个相关 spec 合并 **54 passed（1.8m）**（来源同上）。
+- e2e：ISLAND-E2E-001~010（含 002b / 004b / 010）已全部落地并执行——`island.spec.ts` **13 passed（45.0s）**、五个相关 spec 合并 **49 passed（1.9m）**、`islandEntries.test.ts` **13/13**（来源同上）。
 - 旧 TRACK-E2E-001~007 的历史数字（`trackGoalPanel` 7 passed）属抽屉形态，随 spec 删除不再作为当前口径。
 
 ---
@@ -407,3 +407,39 @@ QA 复核 `540495f` 指出「PRD / 测试设计与最终实现没收口」，本
 - 661/661、609、109、502/499/3 skipped、`island.spec` **11 passed（48.1s）**、六 spec 合并 **54 passed（1.8m）** **均来自 QA 复核 2026-12-21 的独立复跑**（合并提交 `540495f` 之后，含 `413e974` 返工），本设计文档不自行重测；后续如再变以最终为准。
 - 状态位移除依据：`packages/forge-ui/src/components/InstructionInput.vue`（传 `hide-status-chip`）、`GoalTools.vue:99-102`（`showChip`）、`e2e/island.spec.ts` ISLAND-E2E-009（断言 `.goal-chip` 计数为 0）。
 - 节点形态依据：`packages/forge-ui/src/components/IslandTaskCard.vue:63-72`（`nodeGlyph` / `nodeLabel`）。
+
+
+---
+
+## 本次测试设计变更 · 测试缺口补齐（2026-12-21，随 `504afb9` / `bae79fa`）
+
+> 说明：本轮 e2e 同时新增了「执行者归属」相关用例（ISLAND-E2E-010）。该功能形态在用户反馈后由「岛顶一排头像」改为**行级执行者归属**（请求行不标、目标行标目标执行者、任务行标任务负责人、展开卡显示执行者），实现与断言以新提交为准，**本轮文档只登记已稳定的部分**，执行者归属的 AC 与用例待新提交落地后按实际 API / 类名 / 断言补登记。
+
+### ① 改了什么
+
+| 文件 | 位置 | 改动 |
+|---|---|---|
+| `test/03_conversation/e2e.md` | **新增 ISLAND-E2E-004b**（真实轮换 goal id）、**ISLAND-E2E-008 断言收紧**、覆盖汇总表加 004b 行并更新 008 行 | 004b：resume（编辑/恢复）保留步骤、未知轮换保守保留、`/goal <新正文>` 新建清空；008：居中偏差、宽度按 `min(360, 92%×可用宽)` 复算（**不能拿 360 硬判**，1024 应为 292.5）、逐个量 `.app-toolbar-btn` 判相交数 0、展开区 46vh 限高内可滚，全部改为**真量 DOM 矩形** |
+| `test/03_conversation/coverage-matrix.md` | 覆盖基线新增 ISLAND-E2E-004b 行、更新 008 行 | 同步 004b 的断言要点与 008 的真量口径 |
+| `changelog.md`、`test/index.md`、本文件 | 数字段 | 单测 **661 → 664**、`island.spec` **11 → 13 passed（45.0s）**、合并 spec **54 → 49 passed（1.9m，五个 spec 口径）**、`islandEntries.test.ts` **13/13** |
+
+### ② 为什么
+
+- **004b 是补 QA 查出的测试空洞**：原 ISLAND-E2E-004 只用了固定 goal id，编辑/恢复并没有真的换 id，AC-CV-071 的「id 轮换时编辑/恢复保留、新建清空」从未被真正验证。改为从输入框真实发 `/goal resume`、`/goal <新正文>`，并让 `goal/status` 返回不同 id。
+- **008 原先只写文字没真量**：名为「顶部居中…卡内限高滚动」却没断言居中、宽度、不压按钮与内部滚动，属 P2 测试空洞。现按产品公式复算宽度，逐个量顶栏按钮矩形判相交数 0，并真量 `scrollHeight > clientHeight` 且 `scrollTop` 可增大。
+- **数字过期**：`island.spec` 已由 11 → 13、`@forge/ui` 由 661 → 664（新增 3 条单测）、合并 spec 口径改为五 spec 49 passed。
+
+### ③ 回归项
+
+| 回归项 | 关联 | 说明 |
+|---|---|---|
+| 布局与下推（AC-CV-082） | ISLAND-E2E-008 | 只把文字断言改为真量矩形，`padTop` / 净间距公式与贴底重钉底、上滚补偿未改 |
+| 步骤归属（AC-CV-071） | ISLAND-E2E-004 / **004b** | 004 原有命令与 cancelStream 语义不变；004b 新增真实 id 轮换，验证 `decideGoalStepOwnership` 的新建 / 延续判定 |
+| 请求优先级与手风琴（AC-CV-077/079） | ISLAND-E2E-002 / 007 | 行序与展开逻辑未动 |
+| 旧入口移除与状态位口径（AC-CV-083/075） | ISLAND-E2E-009 | `.goal-chip` 仍为 0，输入框侧不残留运行态状态位 |
+
+### 数字与来源
+
+- **664/664**（@forge/ui）、**13/13**（`islandEntries.test.ts`）、**13 passed（45.0s）**（`island.spec.ts`）、**49 passed（1.9m）**（五个 spec 合并）来自 `504afb9` / `bae79fa` 的实测交付；后续如再变以最终为准。
+- 004b 实现依据：`goalTodoTracker.ts:decideGoalStepOwnership`（id 变化时只有明确「新建」才 reset，`markGoalEditResume` 标记的延续保守保留）。
+- 008 宽度依据：`.island{width:min(360px,92%)}`，92% 作用在「扣掉顶栏按钮安全边距后的可用宽」上；1366 下实测 360、1024 下 292.5。
