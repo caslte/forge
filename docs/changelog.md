@@ -32,16 +32,29 @@
 
 岛**上移到对话顶栏那一行**（岛顶 = 顶栏顶，实测 46），水平居中、不压顶栏左右按钮、不遮输入框；展开时消息区按**超出顶栏下沿的部分**下推（`padTop = max(0, 岛高 − 顶栏高) + 14`，岛体全落在顶栏带内时回落 18），任何展开都不遮第一条消息；窄窗（1024）不横向溢出、岛宽 292.5 居中且不压按钮；卡内限高内部滚动。
 
+### 行摘要执行者归属（2026-12-21 用户两次裁定后定稿）
+
+用户原话：「灵动岛上面，可以像我之前说的 dsbot 的截图，把做这个任务的 bot 头像列出来」→ 首版做成**岛顶一排头像**后当场否决：「你是把干活的放到了顶部是吗？但是你这个问题是不知道是谁干什么任务…第一个是向用户提问不管，第二进行中的谁在 doing 不知道，第三个任务列表谁在做不知道」→ 改为**行级归属**；随后再收一次：「这个我箭头表的这些地方都不要展示人，就在每个任务项横条展示就行了，也没有需要这么细，只要知道谁大概在干什么事就可以」。
+
+最终形态（只在行摘要上标）：
+
+- **目标行 / 任务行**摘要右侧：16px 圆形头像 + 名字（`.iowner > .iavatar + .oname`）；干活中（`working`）加绿色状态环；窗口 ≤1100px 时**只留头像**、全名走 `title` 提示。
+- **请求行不标**：那是要用户处理的事，没有执行者。
+- **展开卡一律不展示人**：目标卡与任务卡内无头像、无「执行者」字样；任务卡步骤节点只留 完成 / 当前 / 待办 + 编号。
+- **不做岛顶头像条**：一排头像只能说明「有人在干」，看不出「谁在干哪一件」。
+- 数据：`IslandRow` 的 goal / task 分支带 `owner`（`IslandAvatar{id,label,color?,working?}`），`rowOwner()` 取行归属、请求行返回 `null`；未传时回退 `defaultIslandOwner()`（单引擎会话 = 1 枚 `π`，`working: true`）；`avatarLabel()` 取名字首字符、空串兜底 `?`。宿主 `ConversationView.vue` 传 `islandOwner = defaultIslandOwner()`；**多 Bot / 群的多归属待 Bot 实体接入后由宿主按会话成员传入**，岛侧接口不改结构。
+- 样式全部由中性 token 推导（`color-mix(... var(--muted-foreground) ...)`、绿环 `var(--success)`），`color` 仅作覆盖用，不写死品牌色；无新增 RPC / 轮询，无新数据源，文字走 `{{ }}` 插值自动转义。
+
 ### 验证
 
-- forge-ui 全量单测 **664/664**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：2026-12-21 返工后实测；后续如再变以最终为准）。
-- 新增单测：`islandEntries.test.ts` 7 条（行构建与可见性）、`islandAsk.test.ts` 12 条（ask 逐题作答与提交载荷）。
-- e2e：ISLAND-E2E-001~010（含 002b / 003b / 004b）已全部落地并执行——`island.spec.ts` **13 passed（45.0s）**；五个相关 spec（island + goalVisibleSurface + goal + goalFloatingMenuGeometry + settings）合并 **49 passed（1.9m）**；`islandEntries.test.ts` **13/13**（来源：2026-12-21 返工后实测；后续如再变以最终为准）。
+- forge-ui 全量单测 **665/665**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：2026-12-21 定稿后实测；后续如再变以最终为准）。
+- 新增单测：`islandEntries.test.ts` 7 条（行构建与可见性）、`islandAsk.test.ts` 12 条（ask 逐题作答与提交载荷）、行摘要执行者归属 3 条（`defaultIslandOwner` 回退 / 目标行与任务行带 owner 且请求行不带 / 未传 owner 回退 π）。
+- e2e：ISLAND-E2E-001~010（含 002b / 003b / 004b）已全部落地并执行——`island.spec.ts` **13 passed（46.3s）**；五个相关 spec（island + goalVisibleSurface + goal + goalFloatingMenuGeometry + settings）合并 **49 passed（1.8m）**；`islandEntries.test.ts` **14/14**（来源：2026-12-21 定稿后实测；后续如再变以最终为准）。
 
 ### 文档
 
-- PRD `03_conversation.md`：CV-S15 重写为顶部灵动岛，AC-CV-068~083（原 068~076 中与抽屉绑定的条款按新形态改写，070/071/072/075/076 继续适用；新增 077~083）。
-- 测试设计：数据/验证关系网重写（8 实体、16 条 AC）、边界契约新增 BC-CV-012/013、覆盖基线扩到 16 条 AC、新增 U-CV-042/043、A-CV-023、ISLAND-E2E-001~009；旧 TRACK-E2E-001~007 / TODO-E2E / 抽屉几何用例的去向逐条登记在 `e2e.md`。
+- PRD `03_conversation.md`：CV-S15 重写为顶部灵动岛，AC-CV-068~**084**（原 068~076 中与抽屉绑定的条款按新形态改写，070/071/072/075/076 继续适用；新增 077~083；**084 = 行摘要执行者归属**）。
+- 测试设计：数据/验证关系网重写（**9 实体、17 条 AC**）、边界契约新增 BC-CV-012/013、覆盖基线扩到 **17 条 AC**、新增 U-CV-042/043/**044**、A-CV-023、**ISLAND-E2E-001~010**；旧 TRACK-E2E-001~007 / TODO-E2E / 抽屉几何用例的去向逐条登记在 `e2e.md`。
 - API / DB：**已评估，无需调整**——本轮无新增 RPC、无表结构变化，`goal/status`、`conversation/getTodoSnapshot` 与 TodoSnapshot 形状均沿用既有契约。
 
 ### 遗留

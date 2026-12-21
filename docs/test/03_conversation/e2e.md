@@ -2,7 +2,7 @@
 
 > 模块：03 对话与消息
 > 来源：`coverage-matrix.md` + PRD 03
-> 状态：已确认（含扩展 CV-S06 E-CV-007~011、扩展 CV-S08 E-CV-014~018、扩展 CV-S11 E-CV-020~025、扩展 CV-S12 E-CV-026~028、CV-S14 GOAL-E2E/GEOM-E2E/SETTINGS-E2E、CV-S15 ISLAND-E2E-001~009）
+> 状态：已确认（含扩展 CV-S06 E-CV-007~011、扩展 CV-S08 E-CV-014~018、扩展 CV-S11 E-CV-020~025、扩展 CV-S12 E-CV-026~028、CV-S14 GOAL-E2E/GEOM-E2E/SETTINGS-E2E、CV-S15 ISLAND-E2E-001~010）
 > 触发：流式 mock 事件序列/时序、XSS fixtures、断流/取消时序复杂，按 contract §D 客观触发展开。
 
 ---
@@ -561,7 +561,7 @@
 
 ## CV-S15 目标跟踪 · 顶部灵动岛
 
-> 用例 ID 前缀 `ISLAND-E2E-`，关联 AC-CV-068~083（PRD 03 CV-S15）。设计以 `prototypes/goal-island-v8.html` 为准（用户拍板最终稿）。
+> 用例 ID 前缀 `ISLAND-E2E-`，关联 AC-CV-068~084（PRD 03 CV-S15）。设计以 `prototypes/goal-island-v8.html` 为准（用户拍板最终稿）。
 > 岛只管当前会话、只负责展示：按传入条目渲染成**一个统一容器内的等宽行**，点哪行在哪行下方展开（手风琴，同时只展开一条）。
 > 步骤真源是 rpiv-todo 写进会话转录的 `rpiv-todo-state`，forge 只读、不自建存储。数据形状见 `coverage-matrix.md` §CV-S15 关系网。
 > **本轮（2026-12-21）形态改写**：右侧抽屉 → 顶部灵动岛。旧 TRACK-E2E-001~007 已迁入本组（去向见下方「旧用例去向」），旧 `trackGoalPanel.spec.ts` 与 `todoPanel.spec.ts` 随之删除。
@@ -693,6 +693,24 @@ flowchart TD
 - **负向**：不得残留旧面板节点或旧遮罩；不得在输入框侧残留运行态状态位；不得因点目标行触发出错。
 - **证据 / 可自动化**：mock-backend，DOM 计数与交互断言，可自动化。
 
+### ISLAND-E2E-010 行摘要执行者归属：只在行摘要标、展开卡不展示人（AC-CV-084，P1）
+
+- **前置 / 数据**：会话已激活且无条目（岛不渲染）→ seed 目标状态（`active 3m · automatic 3/25`）+ 3 步任务快照 → 再发一条 `ask_user` 请求，形成「请求 + 目标 + 任务」三行并存。
+- **操作**：先确认无条目时岛与 `.iowner` 都不存在 → seed 后读目标行 / 任务行摘要右侧的 `.iowner` → 发 ask 请求后读请求行 → 展开目标卡读卡内元素 → 展开任务卡读卡内元素与步骤节点 → 量执行者头像几何 → 切 1024 视口复测。
+- **断言**：
+  1. **无条目时**：`.island` 计数 0，`.island .iowner` 计数 0（执行者标记随岛一起消失，不留残影）。
+  2. **目标行 / 任务行各 1 枚**：`.irow[data-kind="goal"] .iowner` 与 `.irow[data-kind="task"] .iowner` 计数均为 1；`.iavatar` 文字为 `π`、`.oname` 文字为 `π`（当前单引擎会话回退 `defaultIslandOwner()`）。
+  3. **头像在行内且为 16px**：`.iavatar` 宽度 ≤17px；纵向落在该行矩形内（`avatar.y ≥ row.y` 且 `avatar.y + avatar.height ≤ row.y + row.height`）——**不是浮在岛顶之上**。
+  4. **请求行不标**：`.irow[data-kind="ask"] .iowner` 计数 0；三行并存时**全岛 `.irow .iowner` 恰好 2 枚**（多一枚就说明请求行也标了，少一枚说明某行漏标）。
+  5. **展开目标卡不展示人**：`.island-goal-card` 内 `.iavatar` 计数 0，且整卡 `not.toContainText('执行者')`。
+  6. **展开任务卡不展示人**：`.island-task-card` 内 `.iavatar` 计数 0，整卡不含「执行者」字样；步骤节点仍只有 完成 / 当前 / 待办 + 编号（节点数 3，无节点级头像）。
+  7. **展开不改变行摘要**：两张卡展开后再数一次 `.irow .iowner` 仍为 2 枚。
+  8. **几何**：2 枚执行者头像全部落在岛容器矩形内（`insideIsland`）；与顶栏按钮（`.app-toolbar .app-toolbar-btn`）相交数为 **0**；首条消息 `top > 岛底 bottom`（不被遮）。
+  9. **1024 窄窗**：`documentElement.scrollWidth ≤ innerWidth + 1`（不横向溢出）；2 枚头像 `width/height > 0` 且完整落在视口内（名字按 `@media (max-width:1100px)` 隐藏，全名走 `title` 提示）。
+- **负向**：不得出现岛顶头像条（`.island` 顶部无头像容器）；不得在展开卡里出现任何头像或「执行者」字样；不得在请求行标执行者；不得因 1100px 断点把头像一起藏掉（只藏名字）；不得横向溢出。
+- **证据 / 可自动化**：mock-backend，DOM 计数 + `getBoundingClientRect` 真量 + 视口切换，可自动化（`island.spec.ts` ISLAND-E2E-010）。
+- **实现依据**：`islandEntries.ts` 的 `IslandAvatar{id,label,color?,working?}` / `defaultIslandOwner()`（回退 `{id:'engine-pi',label:'π',working:true}`）/ `avatarLabel()`（取首字符、空串兜底 `?`）/ `rowOwner()`（目标行、任务行返回 `owner`，请求行返回 `null`）；`GoalIsland.vue` 行摘要 `.iowner > .iavatar + .oname`（16px、`working` 加 `box-shadow` 绿环、`@media (max-width:1100px)` 隐藏 `.oname`）；宿主 `ConversationView.vue` 传 `islandOwner = defaultIslandOwner()`。多 Bot / 群的多归属待 Bot 实体接入后由宿主传入，岛侧接口不改结构。
+
 ### 旧用例去向（本轮改写）
 
 | 旧用例 | 去向 |
@@ -767,3 +785,4 @@ flowchart TD
 | ISLAND-E2E-007 | 068/079 | P0 | mock-backend | 优先级 请求>目标>任务/请求内部 提问>目标裁决、同类按到达序/只展开一条/处理一条后其余仍在/仍为一个容器 |
 | ISLAND-E2E-008 | 082 | P0 | mock-backend | 岛顶上移到顶栏行（顶=顶栏顶 实测 46）/净间距按公式推导：伸出顶栏下沿恒 14（多行收起 岛高104→padTop75、展开 岛高134→padTop105）；全在顶栏带内→padTop18、单行收起 岛高36→间距25；**真量 DOM 矩形**：水平居中偏差 ≤ CENTER_TOL/宽度按 min(360,92%×可用宽)复算（1366=360、1024=292.5）/与顶栏按钮相交数 0/展开区 46vh 限高内可滚/无横向溢出 |
 | ISLAND-E2E-009 | 083/075 | P0 | mock-backend | 抽屉/TodoPanel/ask 面板/目标弹窗计数为 0/非目标模式 `.goal-chip` 计数为 0（运行态状态位移除）/点岛内目标行展开目标卡/无目标或已完成安全无操作 |
+| ISLAND-E2E-010 | 084 | P1 | mock-backend | 行摘要执行者归属：无条目时 `.iowner` 为 0/目标行与任务行各 1 枚 π（`.iavatar` 16px 且在行内）/请求行 0 枚、三行并存全岛恰好 2 枚/展开目标卡与任务卡内 `.iavatar` 为 0 且不含「执行者」/展开不改变行摘要/头像全在岛内、与顶栏按钮相交 0、首条消息在岛底之下/1024 不横向溢出且头像完整可见 |
