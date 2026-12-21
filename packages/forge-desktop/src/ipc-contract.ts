@@ -372,6 +372,8 @@ export type ForgeEvent =
   | 'session.statusChanged'
   | 'session.removed'
   | 'session.updated'
+  | 'session.archived'
+  | 'session.unarchived'
   | 'conversation.statusChanged'
   | 'conversation.delta'
   | 'conversation.message'
@@ -424,6 +426,9 @@ export const FORGE_EVENTS: readonly ForgeEvent[] = [
   'session.statusChanged',
   'session.removed',
   'session.updated',
+  // FORGE-007 / P2b：归档只读徽标（漏登记 → 渲染进程收不到 → 输入框不禁用）
+  'session.archived',
+  'session.unarchived',
   'conversation.statusChanged',
   'conversation.delta',
   'conversation.message',

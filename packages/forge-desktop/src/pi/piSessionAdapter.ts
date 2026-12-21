@@ -90,12 +90,19 @@ export class PiSessionAdapter implements ForgePiSessionAdapter {
    * @param sessionId forge 会话 ID
    * @param projectPath 所属项目工作目录（null = 自由会话，按 free-workspace 专用
    *   目录推导 pi 转录路径与子 agent 输出目录）
+   * @param workDir 会话 cwd 覆盖（Bot 单聊 = Bot 工作目录、群话题 = 群工作目录，
+   *   契约 §8.2）：非空时优先于 projectPath（两级解析 workDir → projectPath；
+   *   两者都空才回落 free-workspace）。P1a 遗留：此前端口只带 projectPath，
+   *   Bot 单聊 / 群话题的转录落在 free-workspace 下，删不掉。
    * @throws 目标存在但删除失败（句柄占用/权限）时抛错，由调用方保留 store 记录
    */
-  async deleteSession(sessionId: string, projectPath: string | null): Promise<void> {
-    // 删除路径只拿得到 projectPath（端口签名未带 workDir）：Bot 单聊 / 群话题会话
-    // 的磁盘清理在 P2a 随 CRUD 一起把 workDir 传进来（契约 §8.2 三级解析）。
-    const cwd = resolveSessionCwd({ projectPath }, this.agentDir);
+  async deleteSession(
+    sessionId: string,
+    projectPath: string | null,
+    workDir?: string | null,
+  ): Promise<void> {
+    // 三级解析：workDir（Bot 单聊 / 群话题）→ projectPath → free-workspace
+    const cwd = resolveSessionCwd({ projectPath, workDir }, this.agentDir);
     const sessionFile = tryResolveForgeSessionFile(sessionId, cwd, this.agentDir);
     if (sessionFile === null) {
       // 历史脏数据：ID 含非法字符推不出路径。不阻断删除，但留下可追溯的告警

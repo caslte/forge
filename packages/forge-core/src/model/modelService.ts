@@ -37,6 +37,7 @@
  */
 
 import type { SessionRecord, StoreKey } from '../types/forge-store.ts';
+import { assertWritable } from '../session/writableGuard.ts';
 
 /** 思考级别枚举（docs/api/05_model.md §8/§9，同 pi thinkingLevelMap 级别，顺序固定） */
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -270,11 +271,11 @@ export interface ModelServiceDeps {
 /**
  * 通用方法结果（判别联合）。
  * - `{ ok: true, data }`：成功
- * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004/5000）
+ * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004/1007/5000）
  */
 export type ModelResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: 1001 | 1002 | 1004 | 5000; message: string };
+  | { ok: false; code: 1001 | 1002 | 1004 | 1007 | 5000; message: string };
 
 /** 由 name 生成稳定 id（小写、非字母数字转连字符） */
 function slugify(name: string): string {
@@ -820,6 +821,11 @@ export class ModelService {
     if (session === undefined) {
       return { ok: false, code: 1002, message: `会话不存在: ${sid}` };
     }
+    // 归档只读门禁（契约 §8.5）：归档会话不得改会话级模型
+    const writable = assertWritable(this.deps.store, sid);
+    if (!writable.ok) {
+      return { ok: false, code: writable.code, message: writable.message };
+    }
     this.deps.store.saveSession({
       ...session,
       modelOverride: providerId === null ? null : providerId.trim(),
@@ -911,6 +917,11 @@ export class ModelService {
     const session = this.deps.store.getSession(sid);
     if (session === undefined) {
       return { ok: false, code: 1002, message: `会话不存在: ${sid}` };
+    }
+    // 归档只读门禁（契约 §8.5）：归档会话不得改会话级思考级别
+    const writable = assertWritable(this.deps.store, sid);
+    if (!writable.ok) {
+      return { ok: false, code: writable.code, message: writable.message };
     }
     this.deps.store.saveSession({ ...session, thinkingLevel: level });
     // 同步全局默认（新会话创建时快照全局默认，故已存在会话互不影响）

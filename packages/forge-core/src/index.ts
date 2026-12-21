@@ -54,7 +54,13 @@ export type {
   PiSessionAdapter,
   SessionResult,
   SessionListItem,
+  CreateSessionOptions,
+  SessionServiceOptions,
 } from './session/sessionService.ts';
+
+// 归档只读门禁（FORGE-007 / P2b，契约 §8.5）
+export { assertWritable, createWritableGuard, ARCHIVED_SESSION_MESSAGE } from './session/writableGuard.ts';
+export type { WritableCheck, SessionReadable } from './session/writableGuard.ts';
 
 // 会话管理 RPC 方法层（wu-02-rpc）
 export { SessionApi, createSessionApi } from './rpc/sessionMethods.ts';

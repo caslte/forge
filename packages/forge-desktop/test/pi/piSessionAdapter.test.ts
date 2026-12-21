@@ -199,3 +199,36 @@ test(
     }
   },
 );
+
+test('deleteSession 认 workDir：Bot 单聊/群话题会话按 workDir 删转录（workDir 优先于 projectPath）', async () => {
+  const agentDir = makeTempDir();
+  const workDir = path.join(agentDir, 'group-ws');
+  try {
+    const adapter = new PiSessionAdapter({ agentDir });
+    // workDir 下的转录（群话题会话真实落点）与子 agent 输出（待删目标）
+    const workFile = resolveForgeSessionFile(SID, workDir, agentDir);
+    fs.mkdirSync(path.dirname(workFile), { recursive: true });
+    fs.writeFileSync(workFile, '{"type":"session"}\n', 'utf8');
+    const workSubagent = resolveSubagentOutputDir(workDir, SID);
+    fs.mkdirSync(path.join(workSubagent, 'tasks'), { recursive: true });
+    // 同 sessionId 在 projectPath 下的陈旧转录（归属变更前留下的），不得被当成目标
+    const projectFile = resolveForgeSessionFile(SID, PROJECT, agentDir);
+    fs.mkdirSync(path.dirname(projectFile), { recursive: true });
+    fs.writeFileSync(projectFile, '{"type":"session"}\n', 'utf8');
+
+    await adapter.deleteSession(SID, PROJECT, workDir);
+
+    assert.equal(fs.existsSync(workFile), false, 'workDir 下的转录应被删除');
+    assert.equal(fs.existsSync(workSubagent), false, 'workDir 下的子 agent 输出应被删除');
+    assert.equal(fs.existsSync(projectFile), true, 'projectPath 下的转录不在本次删除目标内');
+
+    // workDir 为空串 = 按 projectPath 回退（旧调用形态，不传第三个参数）
+    const fallbackFile = resolveForgeSessionFile(SID, PROJECT, agentDir);
+    await adapter.deleteSession(SID, PROJECT, '   ');
+    assert.equal(fs.existsSync(fallbackFile), false, '空 workDir 应回落 projectPath');
+  } finally {
+    fs.rmSync(agentDir, { recursive: true, force: true });
+    fs.rmSync(path.join(subagentRoot(), encodeCwd(workDir)), { recursive: true, force: true });
+    fs.rmSync(path.join(subagentRoot(), encodeCwd(PROJECT)), { recursive: true, force: true });
+  }
+});

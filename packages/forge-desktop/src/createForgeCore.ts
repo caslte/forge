@@ -36,6 +36,7 @@ import {
   createMemoryApi,
   MemoryService,
   MemoryStore,
+  assertWritable,
   type MemoryScope,
   type RpcResult,
   type ModelsFileAdapter,
@@ -260,17 +261,27 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     {
       createSession: (projectPath: string | null) => piSessionAdapter.createSession(projectPath),
       stopSession: (sessionId: string) => piSessionAdapter.stopSession(sessionId),
-      deleteSession: async (sessionId: string, projectPath: string | null) => {
+      deleteSession: async (sessionId: string, projectPath: string | null, workDir?: string | null) => {
         // wu-06：先清理子 agent 会话内存态与门控（时间坌需在 adapter removeSession 前清理，
         // // 避免迟到事件订阅退订前该 gate 被释放仍创建新状态）
         disarmMainTurnWatchdog(sessionId); // 会话删除同步撤防主轮看门狗
         subagentServiceRef?.disposeSession(sessionId);
         await conversationAdapter.removeSession(sessionId);
         // 真删磁盘残留（pi 转录 JSONL + 子 agent 输出目录）。projectPath 由服务层
-        // 从 store 记录取出后透传（null = 自由会话，adapter 映射 free-workspace）——
+        // 从 store 记录取出后透传（null = 自由会话，adapter 映射 free-workspace）；
+        // workDir（Bot 单聊 / 群话题的真实 cwd）一并透传，否则转录删不掉。
         // 仅凭 sessionId 推不出路径。
         // 此处抛错会让 SessionService 保留会话记录（不吞异常），故"删除成功"即磁盘已清。
-        await piSessionAdapter.deleteSession(sessionId, projectPath);
+        await piSessionAdapter.deleteSession(sessionId, projectPath, workDir ?? null);
+      },
+    },
+    {
+      // 归档（FORGE-007 / P2b，契约 §8.5）：停活动流并释放运行时，释放后该会话
+      // 不再能被发送路径拉起（写方法另有只读门禁兜底）。
+      onArchived: async (sessionId: string) => {
+        disarmMainTurnWatchdog(sessionId);
+        subagentServiceRef?.disposeSession(sessionId);
+        await conversationAdapter.removeSession(sessionId);
       },
     },
   );
@@ -522,6 +533,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     // CV-S08：会话模式上报未到 / 草稿态模式直查的轻量资源 port（skills+模板，不加载扩展）
     slashCommandResources: createSlashCommandResources(agentDir),
     sessionExists: (id: string) => store.getSession(id) !== undefined,
+    // 归档只读门禁（FORGE-007 / P2b，契约 §8.5）：归档会话的写操作统一 1007
+    assertWritable: (id: string) => assertWritable(store, id),
     // 会话别名缺失判断：未设置 alias 视为第一条消息尚未自动命名
     sessionAliasMissing: (id: string) => {
       const s = store.getSession(id);

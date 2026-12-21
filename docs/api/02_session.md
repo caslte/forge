@@ -11,13 +11,20 @@
 
 ### session/createSession
 
-**说明**：在当前项目下新建 pi session（SM-S01）。调用时机为**发送首条用户消息时**（前端草稿输入态点"新建会话"不调用本接口，不产生会话记录）；会话别名在发送首条消息后由 forge-core 基于首条问题自动生成（`onFirstUserMessage` -> `updateSessionAlias`），并经 `session.updated` 事件通知 UI 会话树刷新。
+**说明**：新建 pi session（SM-S01）。调用时机为**发送首条用户消息时**（前端草稿输入态点"新建会话"不调用本接口，不产生会话记录）；会话别名在发送首条消息后由 forge-core 基于首条问题自动生成（`onFirstUserMessage` -> `updateSessionAlias`），并经 `session.updated` 事件通知 UI 会话树刷新。
+
+三线会话（FORGE-007 / P2b，契约 §2.2、§8.2）：`kind` 缺省为 `single`（旧行为不变）；`bot` = Bot 单聊；`group-topic` = 群话题。后两者 `projectPath` 恒为 `null`，cwd 由 `workDir` 决定（三级解析 `workDir` → `projectPath` → free-workspace）。
 
 请求参数：
 
 | 参数名 | 类型 | 必填 | 说明 |
 |--------|------|------|------|
-| projectPath | string | 是 | 所属项目路径 |
+| projectPath | string | 否 | 所属项目路径；`null`/缺省 = 自由会话。`kind` 为 `bot`/`group-topic` 时忽略（强制 `null`） |
+| kind | `single` \| `bot` \| `group-topic` | 否 | 会话种类，缺省 `single`；非法值 1001 |
+| engine | string | 否 | 引擎 ID，缺省 `pi`；必须是 `agent/queryAgentList` 里 `available` 的引擎，否则 1001（创建时定死，契约 §8.1） |
+| botId | string \| null | 否 | `kind='bot'` 必填；缺 1001、不存在 1002 |
+| topicId | string \| null | 否 | `kind='group-topic'` 必填；缺 1001、话题/所属群不存在 1002 |
+| workDir | string \| null | 否 | 显式 cwd 覆盖（`kind='single'` 用）；非空必须是已存在目录，否则 1001（不静默回退 free-workspace）。`kind='bot'` 取 `bots.workDir`、`kind='group-topic'` 取群 `workDir`（群目录优先） |
 
 响应：
 
@@ -29,10 +36,18 @@
     "alias": null,
     "lastActiveAt": "2026-08-08T10:00:00Z",
     "createdAt": "2026-08-08T10:00:00Z",
-    "modelOverride": null
+    "modelOverride": null,
+    "kind": "single",
+    "botId": null,
+    "topicId": null,
+    "workDir": null,
+    "engine": "pi",
+    "archivedAt": null
   }
 }
 ```
+
+`kind`/`botId`/`topicId`/`workDir`/`engine`/`archivedAt` 为 v2 字段（契约 §1.1），旧调用不传即按默认值落库。
 
 ---
 
@@ -40,13 +55,14 @@
 
 ### session/querySessionList
 
-**说明**：返回全部会话（跨项目会话池，SM-S05），或按项目过滤。
+**说明**：返回全部会话（跨项目会话池，SM-S05），或按项目/种类过滤。
 
 请求参数：
 
 | 参数名 | 类型 | 必填 | 说明 |
 |--------|------|------|------|
 | projectPath | string | 否 | 为空时返回所有项目的会话 |
+| kind | `single` \| `bot` \| `group-topic` | 否 | 按会话种类过滤；缺省 = 全部；非法值 1001 |
 
 响应：
 
@@ -61,6 +77,12 @@
       "createdAt": "...",
       "modelOverride": null,
       "doneReadAt": null,
+      "kind": "single",
+      "botId": null,
+      "topicId": null,
+      "workDir": null,
+      "engine": "pi",
+      "archivedAt": null,
       "status": "idle"
     }
   ]
@@ -68,6 +90,7 @@
 ```
 
 `doneReadAt`：最近一次查看完成结果时间（会话树绿点已读落盘，见 §5）；null/缺省 = 完成结果未读。
+`archivedAt`：非空 = 该会话已归档（只读），见 §11。
 
 ---
 
@@ -277,6 +300,22 @@ TD-SM-06：thinking、被压缩折叠的早期上下文、工具原始入参全�
 { "session": { "sessionId": "sess_xxx", "doneReadAt": "..." } }
 ```
 
+### session.archived
+
+**触发**：`session/archiveSession` 成功（归档 = 只读，UI 显示只读徽标并禁用输入框）。
+
+```json
+{ "sessionId": "sess_xxx" }
+```
+
+### session.unarchived
+
+**触发**：`session/unarchiveSession` 成功（恢复可写）。
+
+```json
+{ "sessionId": "sess_xxx" }
+```
+
 ---
 
 ## 10. 错误码
@@ -284,8 +323,56 @@ TD-SM-06：thinking、被压缩折叠的早期上下文、工具原始入参全�
 | code | 说明 |
 |------|------|
 | 1001 | 参数错误 |
-| 1002 | 会话不存在 / 项目不存在 |
+| 1002 | 会话不存在 / 项目不存在 / Bot 或话题不存在 |
 | 1004 | 会话重复开窗（已有关注窗口） |
+| 1007 | 该会话已归档，只读 |
 | 5000 | 内部错误 |
 
 > SM-S08 的 `forge:session:exportBundle` **不经此错误码表**（shell 级通道，返回 `{ ok, reason }`）。
+
+---
+
+## 11. 归档 / 取消归档
+
+### session/archiveSession
+
+**说明**：归档会话（契约 §8.5）。置 `archivedAt` → 停活动流并释放运行时 → 该会话**只读**：
+`conversation/sendMessage`、`conversation/compact`、`askUserQuestion/reply`、`goal/uiReply`、
+`conversation/removeQueuedMessage`、`conversation/sendQueuedMessageNow`、
+`session/updateSessionAlias`、`model/setSessionModel`、`model/setSessionThinkingLevel`
+一律返回 **1007**（「该会话已归档，只读」）；只读接口（`queryHistory` / `getContextUsage` /
+`goal/status` / `conversation/getTodoSnapshot` / `getSlashCommands` / `getSessionStatus`）照常放行。
+
+归档后运行时已释放，发送路径不会再把会话拉起（写门禁兜底）。幂等：重复归档不改写 `archivedAt`。
+
+请求参数：
+
+| 参数名 | 类型 | 必填 | 说明 |
+|--------|------|------|------|
+| sessionId | string | 是 | 会话 ID |
+
+响应：`{ "session": { ...会话记录，archivedAt 为 ISO 时间... } }`
+
+错误：空 `sessionId` 1001；会话不存在 1002。
+
+### session/unarchiveSession
+
+**说明**：取消归档，清 `archivedAt`，恢复可写。幂等（未归档会话原样返回成功）。
+
+请求参数同 `session/archiveSession`；响应 `{ "session": { ... } }`（`archivedAt` 为 `null`）。
+
+---
+
+## 12. 成员结果回灌通道（契约 §8.6 实测结论）
+
+群话题里成员跑完后，管理员会话需要收到「成员结果」并接着跑一轮汇总。实测（pi 1.10，
+`scripts/probe-member-result-injection.mjs`，本地假 provider、临时目录、零网络）：
+
+| 通道 | 转录里的角色 | 能否触发下一轮 | 结论 |
+|---|---|---|---|
+| `sendCustomMessage({ customType, content, display }, { triggerTurn: true })` | `custom`（非 user） | 能（实测新增 assistant 消息） | **P4 采用这条** |
+| `sendCustomMessage(..., { triggerTurn: false })` | `custom` | 不能（只落条目） | 用于「只记录不打断」 |
+| `followUp(text)` | **`user`**（占用户消息位） | 只能等有轮次在跑时排队投递 | **不作回灌通道**，仅用于用户自己排队的消息 |
+
+实测证据：注入 `custom` 条目后 `messages` 里 `user` 计数不变；`triggerTurn: true` 后新增
+assistant 消息；`followUp` 排队后经一轮被消费，最终以 `role: "user"` 落进转录。

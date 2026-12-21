@@ -28,6 +28,7 @@
 import { EventEmitter } from 'node:events';
 import type { RpcResult, EventSink } from './projectMethods.ts';
 import type { SessionService, SessionResult, SessionStatus } from '../session/sessionService.ts';
+import type { SessionKind } from '../types/forge-store.ts';
 
 /** 构造成功信封 */
 function ok<T>(data: T): RpcResult<T> {
@@ -86,6 +87,8 @@ export class SessionApi {
       'session/getSessionStatus': (params) => this.getSessionStatus(params),
       'session/attachSessionWindow': (params) => this.attachSessionWindow(params),
       'session/detachSessionWindow': (params) => this.detachSessionWindow(params),
+      'session/archiveSession': (params) => this.archiveSession(params),
+      'session/unarchiveSession': (params) => this.unarchiveSession(params),
     };
   }
 
@@ -112,31 +115,131 @@ export class SessionApi {
   }
 
   /**
-   * session/createSession：创建会话（SM-S01）。
+   * session/createSession：创建会话（SM-S01 + FORGE-007 / P2b 三线会话）。
    * projectPath 缺省/null/空白 = 自由会话（与服务层语义一致）；非空字符串 =
    * 归属项目；其他类型（如数字）返回 1001。
+   * kind/engine/botId/topicId/workDir 可选（不传 = 现状）；类型不合法返回 1001。
    */
   private createSession(params: unknown): Promise<RpcResult> {
+    const options = this.parseCreateOptions(params);
+    if ('error' in options) {
+      return Promise.resolve(fail(1001, options.error));
+    }
     if (!isRecord(params) || !('projectPath' in params) || params.projectPath === null) {
-      return this.call('createSession', () => this.service.createSession(null));
+      return this.call('createSession', () => this.service.createSession(null, options));
     }
     const raw = params.projectPath;
     if (typeof raw !== 'string') {
       return Promise.resolve(fail(1001, '参数错误：projectPath 必须为非空字符串或 null'));
     }
     if (raw.trim() === '') {
-      return this.call('createSession', () => this.service.createSession(null));
+      return this.call('createSession', () => this.service.createSession(null, options));
     }
-    return this.call('createSession', () => this.service.createSession(raw));
+    return this.call('createSession', () => this.service.createSession(raw, options));
   }
 
-  /** session/querySessionList：查询会话列表（SM-S05 跨项目会话池） */
+  /**
+   * 解析建会话的可选参数（契约 §2.2）。
+   * @param params 原始入参
+   * @returns 成功返回参数对象；类型非法返回 `{ error }`（调用方转 1001）
+   */
+  private parseCreateOptions(
+    params: unknown,
+  ):
+    | { error: string }
+    | {
+        kind?: SessionKind;
+        engine?: string;
+        botId?: string | null;
+        topicId?: string | null;
+        workDir?: string | null;
+      } {
+    if (!isRecord(params)) {
+      return {};
+    }
+    const options: {
+      kind?: SessionKind;
+      engine?: string;
+      botId?: string | null;
+      topicId?: string | null;
+      workDir?: string | null;
+    } = {};
+    if ('kind' in params && params.kind !== undefined && params.kind !== null) {
+      const kind = params.kind;
+      if (kind !== 'single' && kind !== 'bot' && kind !== 'group-topic') {
+        return { error: `参数错误：kind 非法: ${String(kind)}` };
+      }
+      options.kind = kind;
+    }
+    if ('engine' in params && params.engine !== undefined && params.engine !== null) {
+      if (typeof params.engine !== 'string') {
+        return { error: '参数错误：engine 必须为字符串' };
+      }
+      options.engine = params.engine;
+    }
+    for (const key of ['botId', 'topicId', 'workDir'] as const) {
+      if (!(key in params) || params[key] === undefined) {
+        continue;
+      }
+      const value = params[key];
+      if (value !== null && typeof value !== 'string') {
+        return { error: `参数错误：${key} 必须为字符串或 null` };
+      }
+      options[key] = value as string | null;
+    }
+    return options;
+  }
+
+  /**
+   * session/querySessionList：查询会话列表（SM-S05 跨项目会话池）。
+   * 支持按 kind 过滤（不传 = 全部）；非法 kind 返回 1001。
+   */
   private querySessionList(params: unknown): Promise<RpcResult> {
     let projectPath: string | undefined;
-    if (isRecord(params) && typeof params.projectPath === 'string' && params.projectPath.trim() !== '') {
-      projectPath = params.projectPath;
+    let kind: SessionKind | undefined;
+    if (isRecord(params)) {
+      if (typeof params.projectPath === 'string' && params.projectPath.trim() !== '') {
+        projectPath = params.projectPath;
+      }
+      if (params.kind !== undefined && params.kind !== null) {
+        if (params.kind !== 'single' && params.kind !== 'bot' && params.kind !== 'group-topic') {
+          return Promise.resolve(fail(1001, `参数错误：kind 非法: ${String(params.kind)}`));
+        }
+        kind = params.kind;
+      }
     }
-    return this.call('querySessionList', () => this.service.querySessionList(projectPath));
+    return this.call('querySessionList', () => this.service.querySessionList(projectPath, kind));
+  }
+
+  /**
+   * session/archiveSession：归档会话（契约 §8.5）——写 archivedAt、停流释放运行时、
+   * 之后该会话只读（写操作返回 1007）。成功后发射 session.archived。
+   */
+  private async archiveSession(params: unknown): Promise<RpcResult> {
+    const sessionId = requireString(params, 'sessionId');
+    if (sessionId === null) {
+      return fail(1001, '参数错误：sessionId 必须为非空字符串');
+    }
+    const result = await this.call('archiveSession', () => this.service.archiveSession(sessionId));
+    if (result.code === 0) {
+      this.events.emit('session.archived', { sessionId });
+    }
+    return result;
+  }
+
+  /**
+   * session/unarchiveSession：取消归档（恢复可写）。成功后发射 session.unarchived。
+   */
+  private async unarchiveSession(params: unknown): Promise<RpcResult> {
+    const sessionId = requireString(params, 'sessionId');
+    if (sessionId === null) {
+      return fail(1001, '参数错误：sessionId 必须为非空字符串');
+    }
+    const result = await this.call('unarchiveSession', () => this.service.unarchiveSession(sessionId));
+    if (result.code === 0) {
+      this.events.emit('session.unarchived', { sessionId });
+    }
+    return result;
   }
 
   /** session/deleteSession：删除会话（SM-S03），成功后发射 session.removed */

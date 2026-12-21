@@ -38,6 +38,7 @@
 
 /** 仅类型依赖（无运行时开销，保持本层零依赖的 import 纪律） */
 import type { ClassifiedError } from '../errors/errorClassifier.ts';
+import type { WritableCheck } from '../session/writableGuard.ts';
 
 /** 会话执行状态（docs/api/03_conversation.md §5：streaming/done/canceled/error，加 idle 默认态） */
 export type ConversationStatus = 'idle' | 'streaming' | 'done' | 'canceled' | 'error';
@@ -433,6 +434,11 @@ export interface ConversationServiceOptions {
    * 未注入 / 抛错 / 查询失败一律返回空清单不报错（AC-CV-033）。
    */
   slashCommandResources?: SlashCommandResources;
+  /**
+   * 归档只读门禁（FORGE-007 / P2b，契约 §8.5）：归档会话（`archivedAt` 非空）
+   * 的写方法统一返回 1007。未注入则跳过（兼容不装配门禁的旧调用方）。
+   */
+  assertWritable?: (sessionId: string) => WritableCheck;
 }
 
 /** 提取异常消息（5000 错误联合用） */
@@ -443,11 +449,11 @@ function toMessage(err: unknown): string {
 /**
  * 通用方法结果（判别联合）。
  * - `{ ok: true, data }`：成功
- * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004/5000）
+ * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004/1007/5000）
  */
 export type ConversationResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: 1001 | 1002 | 1004 | 5000; message: string };
+  | { ok: false; code: 1001 | 1002 | 1004 | 1007 | 5000; message: string };
 
 /**
  * 对话与消息服务：发送/取消/历史查询/状态，消费注入的 pi 适配器。
@@ -465,6 +471,24 @@ export class ConversationService {
   constructor(adapter: PiConversationAdapter, options: ConversationServiceOptions = {}) {
     this.adapter = adapter;
     this.options = options;
+  }
+
+  /**
+   * 归档只读门禁（契约 §8.5）：写方法在**副作用之前**过这道门。
+   * 未注入门禁端口时放行（兼容不装配门禁的旧调用方与旧测试）。
+   * @param sessionId 会话 ID
+   * @returns null = 放行；否则为 1007 的失败结果（调用方直接返回）
+   */
+  private checkWritable(sessionId: string): { ok: false; code: 1007; message: string } | null {
+    const guard = this.options.assertWritable;
+    if (guard === undefined) {
+      return null;
+    }
+    const result = guard(sessionId);
+    if (result.ok) {
+      return null;
+    }
+    return { ok: false, code: 1007, message: result.message };
   }
 
   /**
@@ -488,6 +512,11 @@ export class ConversationService {
     }
     if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    // 归档只读门禁（契约 §8.5）：归档会话不得再发消息
+    const blocked = this.checkWritable(sessionId);
+    if (blocked !== null) {
+      return blocked;
     }
     if (this.options.providerReady !== undefined) {
       const ready = await this.options.providerReady();
@@ -572,6 +601,11 @@ export class ConversationService {
     if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
     }
+    // 归档只读门禁（契约 §8.5）：归档会话不得编辑待发队列
+    const blocked = this.checkWritable(sessionId);
+    if (blocked !== null) {
+      return blocked;
+    }
     if (!Number.isInteger(index) || index < 0) {
       return { ok: false, code: 1001, message: '参数错误：index 必须为非负整数' };
     }
@@ -609,6 +643,11 @@ export class ConversationService {
     }
     if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    // 归档只读门禁（契约 §8.5）：归档会话不得立即发送队列项
+    const blocked = this.checkWritable(sessionId);
+    if (blocked !== null) {
+      return blocked;
     }
     if (!Number.isInteger(index) || index < 0) {
       return { ok: false, code: 1001, message: '参数错误：index 必须为非负整数' };
@@ -708,6 +747,11 @@ export class ConversationService {
     }
     if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    // 归档只读门禁（契约 §8.5）：归档会话不得压缩上下文
+    const blocked = this.checkWritable(sessionId);
+    if (blocked !== null) {
+      return blocked;
     }
     if (this.adapter.compact === undefined) {
       return { ok: true, data: { result: { ok: false, message: '当前环境不支持手动压缩' } } };
@@ -839,6 +883,11 @@ export class ConversationService {
     if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
     }
+    // 归档只读门禁（契约 §8.5）：归档会话不得回填问卷
+    const blocked = this.checkWritable(sessionId);
+    if (blocked !== null) {
+      return blocked;
+    }
     if (this.adapter.replyAskUserQuestion === undefined) {
       return { ok: true, data: { delivered: false } };
     }
@@ -887,6 +936,11 @@ export class ConversationService {
     }
     if (this.options.sessionExists !== undefined && !this.options.sessionExists(sessionId)) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    // 归档只读门禁（契约 §8.5）：归档会话不得回填 goal UI
+    const blocked = this.checkWritable(sessionId);
+    if (blocked !== null) {
+      return blocked;
     }
     if (this.adapter.replyGoalUi === undefined) {
       return { ok: true, data: { delivered: false } };

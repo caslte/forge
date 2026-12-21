@@ -31,9 +31,12 @@
  *    调用方无需 try/catch 即可映射错误码；adapter 异常向上抛出由 rpc 层映射 5000。
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { ForgeStore, normalizeProjectPath } from '../store/index.ts';
-import type { SessionRecord } from '../types/forge-store.ts';
+import { AGENT_ENGINES, isAgentEngineId } from '../agent/capabilities.ts';
+import { assertWritable } from './writableGuard.ts';
+import type { SessionKind, SessionRecord } from '../types/forge-store.ts';
 
 /** 会话运行状态（docs/api/02_session.md §6：idle / running / done / error） */
 export type SessionStatus = 'idle' | 'running' | 'done' | 'error';
@@ -45,25 +48,58 @@ export type SessionStatus = 'idle' | 'running' | 'done' | 'error';
  *   自由会话（未绑定项目），适配器据此把引擎 cwd 映射到专用工作目录。
  * @param stopSession 停止会话执行（删除运行中会话前必须先停止）
  * @param deleteSession 删除 pi session（硬删，不可逆）。projectPath 为会话所属项目
- *   工作目录（null = 自由会话，适配器按专用目录推导）—— 适配器据此推导 pi 转录
- *   文件与子 agent 输出目录的磁盘路径（才能真删文件；仅凭 sessionId 无法定位）。
+ *   工作目录（null = 自由会话，适配器按专用目录推导）；workDir 为会话 cwd 覆盖
+ *   （Bot 单聊 = Bot 工作目录、群话题 = 群工作目录，契约 §8.2）—— 适配器据此推导
+ *   pi 转录文件与子 agent 输出目录的磁盘路径（三级解析 workDir → projectPath →
+ *   free-workspace，才能真删文件；仅凭 sessionId 无法定位）。
  *   删除失败（文件被占用等）时适配器抛错，服务层不吞异常 → 会话记录保留，保证
  *   「删除成功」等价于「磁盘已清」。
  */
 export interface PiSessionAdapter {
   createSession(projectPath: string | null): Promise<string>;
   stopSession(sessionId: string): Promise<void>;
-  deleteSession(sessionId: string, projectPath: string | null): Promise<void>;
+  deleteSession(
+    sessionId: string,
+    projectPath: string | null,
+    workDir?: string | null,
+  ): Promise<void>;
+}
+
+/**
+ * 建会话的可选参数（FORGE-007 / P2b，契约 §1.1、§2.2、§8.2）。
+ * 全部可缺省：不传 = 旧行为（`kind='single'`、`engine='pi'`、cwd 走 projectPath）。
+ */
+export interface CreateSessionOptions {
+  /** 会话种类；缺省 `single` */
+  kind?: SessionKind;
+  /** 引擎；缺省 `pi`，必须是能力表里 `available` 的引擎（否则 1001） */
+  engine?: string;
+  /** `kind='bot'` 必填：Bot 单聊所属 Bot */
+  botId?: string | null;
+  /** `kind='group-topic'` 必填：群话题 */
+  topicId?: string | null;
+  /** 显式 cwd 覆盖（`kind='single'` 用）；非空必须是已存在目录，否则 1001 */
+  workDir?: string | null;
+}
+
+/**
+ * 会话服务构造选项。
+ * @param onArchived 归档后释放运行时（停流 / dispose lease / 子代理收口）。
+ *   由宿主（createForgeCore）注入；失败只告警不阻断——archivedAt 已落盘，
+ *   只读保证不依赖释放是否成功。
+ */
+export interface SessionServiceOptions {
+  onArchived?: (sessionId: string) => void | Promise<void>;
 }
 
 /**
  * 通用方法结果（判别联合）。
  * - `{ ok: true, data }`：成功
- * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004）
+ * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004/1007）
  */
 export type SessionResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: 1001 | 1002 | 1004; message: string };
+  | { ok: false; code: 1001 | 1002 | 1004 | 1007; message: string };
 
 /** 会话列表项（会话记录 + 运行时状态，docs/api/02_session.md §2 响应含 status） */
 export type SessionListItem = SessionRecord & { status: SessionStatus };
@@ -82,14 +118,16 @@ export interface SessionStatusOptions {
 export class SessionService {
   private readonly store: ForgeStore;
   private readonly adapter: PiSessionAdapter;
+  private readonly options: SessionServiceOptions;
   /** 会话运行时状态表（sessionId -> status），默认 idle；无模块级可变会话数据 */
   private readonly sessionRuntimeStates: Map<string, SessionStatus> = new Map();
   /** 窗口绑定表（已开观察窗口的 sessionId 集合，TD-SM-04 一会话一窗口） */
   private readonly windowBindings: Set<string> = new Set();
 
-  constructor(store: ForgeStore, adapter: PiSessionAdapter) {
+  constructor(store: ForgeStore, adapter: PiSessionAdapter, options: SessionServiceOptions = {}) {
     this.store = store;
     this.adapter = adapter;
+    this.options = options;
   }
 
   /**
@@ -106,50 +144,136 @@ export class SessionService {
   }
 
   /**
-   * 创建会话（SM-S01）：校验项目已注册 → adapter 建 pi session → 写 forge 元数据。
+   * 规范化 workDir：空白视为未设置（null）。
+   * @param value 入参（可能为 undefined/空串/带空白）
+   * @returns 去空白后的路径；空 = null
+   */
+  private normalizeWorkDir(value: string | null | undefined): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  }
+
+  /**
+   * workDir 是否可用的目录（契约 §8.3：不存在返回 1001，不静默回退 free-workspace，
+   * 否则 Bot/群话题会跑到错目录里写文件）。
+   * @param dir 已规范化的目录（非 null）
+   * @returns true = 存在且是目录
+   */
+  private isExistingDir(dir: string): boolean {
+    try {
+      return fs.statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 创建会话（SM-S01）：校验入参 → adapter 建 pi session → 写 forge 元数据。
    * 会话信任继承所属项目（不额外存储信任字段）。
+   *
+   * 三线会话（FORGE-007 / P2b，契约 §2.2、§8.2）：
+   * - `kind='single'`（缺省）：旧行为；projectPath 为项目路径，workDir 可选覆盖；
+   * - `kind='bot'`：Bot 单聊，`projectPath=null`，cwd = `bots.workDir`（空则 free-workspace）；
+   * - `kind='group-topic'`：群话题，`projectPath=null`，cwd = 群 `workDir`（群目录优先）。
    * @param projectPath 所属项目路径；null/undefined/空白 = 自由会话（不绑定项目，
    *   跳过项目注册校验，见 forge-store.ts SessionRecord.projectPath 说明）
-   * @returns 成功返回会话记录；项目未注册返回 1002；projectPath 为非字符串类型
-   *   （如数字）返回 1001
+   * @param options 会话种类 / 引擎 / 归属（缺省 = 现状，兼容旧调用）
+   * @returns 成功返回会话记录；参数非法（kind/engine/workDir/归属缺失）1001；
+   *   项目未注册、Bot 不存在、话题/群不存在 1002
    */
   async createSession(
     projectPath: string | null | undefined,
+    options: CreateSessionOptions = {},
   ): Promise<SessionResult<{ session: SessionRecord }>> {
     if (projectPath !== null && projectPath !== undefined && typeof projectPath !== 'string') {
       return { ok: false, code: 1001, message: '项目路径必须为字符串或 null' };
     }
-    if (projectPath === null || projectPath === undefined || projectPath.trim() === '') {
-      const sessionId = await this.adapter.createSession(null);
-      const now = new Date().toISOString();
-      const session: SessionRecord = {
-        sessionId,
-        projectPath: null,
-        alias: null,
-        lastActiveAt: now,
-        createdAt: now,
-        modelOverride: null,
-        thinkingLevel: null,
-        doneReadAt: null,
-      };
-      this.store.saveSession(session);
-      return { ok: true, data: { session } };
+    const kind = options.kind ?? 'single';
+    if (kind !== 'single' && kind !== 'bot' && kind !== 'group-topic') {
+      return { ok: false, code: 1001, message: `会话种类非法: ${String(kind)}` };
     }
-    const key = this.resolveProjectKey(projectPath);
-    if (this.store.getProject(key) === null) {
-      return { ok: false, code: 1002, message: `项目不存在: ${key}` };
+    // 引擎创建时定死（契约 §8.1）：只接受能力表里已接入的引擎。
+    // 显式传空串/空白算非法参数（不回落 pi），只有「不传」才用默认 pi。
+    let engine = 'pi';
+    if (options.engine !== undefined && options.engine !== null) {
+      if (typeof options.engine !== 'string' || options.engine.trim() === '') {
+        return { ok: false, code: 1001, message: '引擎必须为非空字符串' };
+      }
+      engine = options.engine.trim();
     }
-    const sessionId = await this.adapter.createSession(key);
+    if (!isAgentEngineId(engine)) {
+      return { ok: false, code: 1001, message: `引擎未接入: ${engine}` };
+    }
+    if (!AGENT_ENGINES[engine].available) {
+      return { ok: false, code: 1001, message: `引擎未接入: ${engine}` };
+    }
+
+    // 三线会话各自的归属与 cwd 来源
+    let resolvedProject: string | null;
+    let botId: string | null = null;
+    let topicId: string | null = null;
+    let workDir: string | null;
+    if (kind === 'bot') {
+      botId = typeof options.botId === 'string' ? options.botId.trim() : '';
+      if (botId === '') {
+        return { ok: false, code: 1001, message: 'Bot 单聊必须指定 botId' };
+      }
+      const bot = this.store.getBot(botId);
+      if (bot === null) {
+        return { ok: false, code: 1002, message: `Bot 不存在: ${botId}` };
+      }
+      resolvedProject = null;
+      workDir = this.normalizeWorkDir(bot.workDir);
+    } else if (kind === 'group-topic') {
+      topicId = typeof options.topicId === 'string' ? options.topicId.trim() : '';
+      if (topicId === '') {
+        return { ok: false, code: 1001, message: '群话题会话必须指定 topicId' };
+      }
+      const topic = this.store.getTopic(topicId);
+      if (topic === null) {
+        return { ok: false, code: 1002, message: `话题不存在: ${topicId}` };
+      }
+      const group = this.store.getGroup(topic.groupId);
+      if (group === null) {
+        return { ok: false, code: 1002, message: `群不存在: ${topic.groupId}` };
+      }
+      resolvedProject = null;
+      // 群目录优先于管理员 Bot 的 workDir（契约 §8.3）
+      workDir = this.normalizeWorkDir(group.workDir);
+    } else {
+      resolvedProject =
+        projectPath === null || projectPath === undefined || projectPath.trim() === ''
+          ? null
+          : this.resolveProjectKey(projectPath);
+      if (resolvedProject !== null && this.store.getProject(resolvedProject) === null) {
+        return { ok: false, code: 1002, message: `项目不存在: ${resolvedProject}` };
+      }
+      workDir = this.normalizeWorkDir(options.workDir);
+    }
+    if (workDir !== null && !this.isExistingDir(workDir)) {
+      return { ok: false, code: 1001, message: `工作目录不存在: ${workDir}` };
+    }
+
+    const sessionId = await this.adapter.createSession(resolvedProject);
     const now = new Date().toISOString();
     const session: SessionRecord = {
       sessionId,
-      projectPath: key,
+      projectPath: resolvedProject,
       alias: null,
       lastActiveAt: now,
       createdAt: now,
       modelOverride: null,
       thinkingLevel: null,
       doneReadAt: null,
+      kind,
+      botId,
+      topicId,
+      workDir,
+      engine,
+      archivedAt: null,
     };
     this.store.saveSession(session);
     return { ok: true, data: { session } };
@@ -157,16 +281,25 @@ export class SessionService {
 
   /**
    * 查询会话列表（SM-S05 跨项目会话池）：不传 projectPath 返回全部项目会话，
-   * 传则按项目过滤；列表项附带运行时状态。
+   * 传则按项目过滤；列表项附带运行时状态与 v2 字段（kind/botId/topicId/engine/archivedAt）。
    * @param projectPath 可选：所属项目路径；为空/省略时返回所有项目的会话
+   * @param kind 可选：按会话种类过滤（不传 = 全部）；非法值返回 1001
    * @returns 会话列表（按最近活动倒序，store 已排序）
    */
-  querySessionList(projectPath?: string): SessionResult<{ sessions: SessionListItem[] }> {
+  querySessionList(
+    projectPath?: string,
+    kind?: SessionKind,
+  ): SessionResult<{ sessions: SessionListItem[] }> {
+    if (kind !== undefined && kind !== 'single' && kind !== 'bot' && kind !== 'group-topic') {
+      return { ok: false, code: 1001, message: `会话种类非法: ${String(kind)}` };
+    }
     const filter =
       typeof projectPath === 'string' && projectPath.trim() !== ''
         ? this.resolveProjectKey(projectPath)
         : undefined;
-    const sessions = this.store.listSessions(filter);
+    const sessions = this.store
+      .listSessions(filter)
+      .filter((s) => (kind === undefined ? true : (s.kind ?? 'single') === kind));
     return {
       ok: true,
       data: {
@@ -176,6 +309,63 @@ export class SessionService {
         })),
       },
     };
+  }
+
+  /**
+   * 归档会话（FORGE-007 / P2b，契约 §8.5）：写 `archivedAt` → 通知宿主释放运行时。
+   *
+   * 归档后该会话只读（写方法统一返回 1007），也不会再被 `ensureSession` 拉起——
+   * 发送路径先过门禁，运行时已释放。
+   * 幂等：重复归档不改写 `archivedAt`，也不重复通知释放（避免重复 dispose）。
+   * @param sessionId 会话 ID
+   * @returns 成功返回归档后的会话；空 ID 1001；会话不存在 1002
+   */
+  async archiveSession(sessionId: string): Promise<SessionResult<{ session: SessionRecord }>> {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      return { ok: false, code: 1001, message: '会话 ID 不能为空' };
+    }
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    if (typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
+      return { ok: true, data: { session } };
+    }
+    const updated: SessionRecord = { ...session, archivedAt: new Date().toISOString() };
+    this.store.saveSession(updated);
+    this.sessionRuntimeStates.set(sessionId, 'idle');
+    if (this.options.onArchived !== undefined) {
+      try {
+        await this.options.onArchived(sessionId);
+      } catch (err) {
+        // 释放运行时失败不阻断归档：archivedAt 已落盘，只读保证不依赖释放结果；
+        // 留告警便于定位"归档了但进程还在跑"的残留。
+        console.warn(`[SessionService] release runtime failed on archive: ${sessionId}`, err);
+      }
+    }
+    return { ok: true, data: { session: updated } };
+  }
+
+  /**
+   * 取消归档（契约 §2.1）：清 `archivedAt`，会话恢复可写。
+   * 幂等：未归档会话原样返回成功。
+   * @param sessionId 会话 ID
+   * @returns 成功返回恢复后的会话；空 ID 1001；会话不存在 1002
+   */
+  unarchiveSession(sessionId: string): SessionResult<{ session: SessionRecord }> {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      return { ok: false, code: 1001, message: '会话 ID 不能为空' };
+    }
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    if (session.archivedAt === null || session.archivedAt === undefined) {
+      return { ok: true, data: { session } };
+    }
+    const updated: SessionRecord = { ...session, archivedAt: null };
+    this.store.saveSession(updated);
+    return { ok: true, data: { session: updated } };
   }
 
   /**
@@ -201,7 +391,7 @@ export class SessionService {
       // 状态校验：运行中必须先停止执行（U-SM-001），stop 失败则错误上抛、会话保留
       await this.adapter.stopSession(sessionId);
     }
-    await this.adapter.deleteSession(sessionId, session.projectPath);
+    await this.adapter.deleteSession(sessionId, session.projectPath, session.workDir ?? null);
     this.store.removeSession(sessionId);
     this.sessionRuntimeStates.delete(sessionId);
     this.windowBindings.delete(sessionId);
@@ -210,9 +400,10 @@ export class SessionService {
 
   /**
    * 更新会话别名（SM-S03 重命名）：仅改 forge 元数据，不触碰 pi 消息文件。
+   * 归档只读门禁（契约 §8.5）：已归档会话改名返回 1007。
    * @param sessionId 会话 ID
    * @param alias 新别名（非空，前后空白会被去除）
-   * @returns 成功返回更新后的会话；空别名返回 1001；会话不存在返回 1002
+   * @returns 成功返回更新后的会话；空别名返回 1001；会话不存在返回 1002；已归档 1007
    */
   updateSessionAlias(sessionId: string, alias: string): SessionResult<{ session: SessionRecord }> {
     if (typeof alias !== 'string' || alias.trim() === '') {
@@ -224,6 +415,10 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     if (session === undefined) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    const writable = assertWritable(this.store, sessionId);
+    if (!writable.ok) {
+      return { ok: false, code: writable.code, message: writable.message };
     }
     const updated: SessionRecord = { ...session, alias: alias.trim() };
     this.store.saveSession(updated);

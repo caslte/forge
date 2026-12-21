@@ -1,5 +1,54 @@
 # 变更日志
 
+## v6.45（会话层三线化 + 归档只读门禁 + 回灌通道实测：三线 MVP 的 P2b）
+
+> 来源：P0 契约 `docs/plan/mvp-bot-org-p0-contract.md` §1.1、§2.1、§2.2、§8.2、§8.3、§8.5、§8.6。
+> 本段只记**已实现**的内部行为；归档徽标、输入框禁用等 UI 属 P3，未做。
+
+### 会话层认可三线会话（`forge-core/src/session/sessionService.ts`）
+
+- `createSession(projectPath, options)`：新增可选 `kind` / `engine` / `botId` / `topicId` / `workDir`，
+  **不传 = 旧行为**（`kind='single'`、`engine='pi'`）。
+  - `kind='bot'`：`projectPath=null`、`workDir=bots.workDir`（空则回落 free-workspace）、`botId` 必填；
+  - `kind='group-topic'`：`projectPath=null`、`workDir=群 workDir`（**群目录优先于管理员 Bot 目录**）、`topicId` 必填；
+  - `engine` 只接受能力表里 `available` 的引擎（v1 = pi），显式空串/未知引擎 → 1001，不静默回落；
+  - `workDir` 非空必须是已存在目录 → 否则 1001（不静默回退 free-workspace，避免 Bot 在错目录写文件）。
+- `querySessionList(projectPath?, kind?)`：列表项带 `kind/botId/topicId/engine/archivedAt`，支持按 `kind` 过滤；
+  非法 `kind` → 1001（不返回空列表冒充成功）。
+
+### 归档只读（契约 §8.5）
+
+- 新增 core 公共函数 `assertWritable(store, sessionId)`（`session/writableGuard.ts`）：`archivedAt` 非空 → **1007**
+  「该会话已归档，只读」；会话不存在时放行（不存在性由调用方先报 1002，门禁不越权造第二个口径）。
+- 九处写路径各自在**副作用之前**过门禁：`ConversationService` 的 `sendMessage` / `compact` /
+  `replyAskUserQuestion` / `replyGoalUi` / `removeQueuedMessage` / `sendQueuedMessageNow`、
+  `SessionService.updateSessionAlias`、`ModelService.setSessionModel` / `setSessionThinkingLevel`。
+  只读接口（历史 / 用量 / 目标 / 步骤 / 斜杠命令 / 状态）放行。
+- 新增 RPC `session/archiveSession` / `session/unarchiveSession`（幂等），事件 `session.archived` /
+  `session.unarchived`（已登记 `FORGE_EVENTS` 白名单）；归档时经 `onArchived` 端口停流并释放运行时，
+  之后发送路径先过门禁，不会再把会话拉起。
+
+### workDir 会话删除（P1a 遗留）
+
+- `PiSessionAdapter.deleteSession(sessionId, projectPath, workDir?)`：按三级解析（`workDir` → `projectPath` →
+  free-workspace）推导转录与子 agent 输出目录。此前只认 `projectPath`，Bot 单聊 / 群话题的转录永远删不掉。
+
+### §8.6 成员结果回灌通道（实测结论，供 P4 用）
+
+- 探针 `scripts/probe-member-result-injection.mjs`（真实 pi 1.10 会话 + 本地假 provider、临时目录、零网络）：
+  - `sendCustomMessage({customType,content},{triggerTurn:true})` → 落 `custom`（**非 user**）条目并起一轮：**采用**；
+  - `sendCustomMessage(...,{triggerTurn:false})` → 只落条目不起轮：用于「只记录」；
+  - `followUp(text)` → 排队后被消费为 **`user`** 消息（占用户消息位）：**不作回灌通道**。
+- 结论已写入 `docs/api/02_session.md` §12 与契约 §8.6。
+
+### 测试与文档
+
+- 新增 28 个 test（core 26：`U-SM-010~026`、`U-CV-101~107`、`U-MP-101/102`；desktop 1：`U-SM-027`；API 4：`A-SM-010~013`）。
+- 新增 `docs/test/02_session/coverage-matrix-p2b.md`（第 0 步关系网 + 必测/关联验证/边界契约列 + BC-SM-01~05），
+  `docs/api/02_session.md` 补 §1/§2 参数、§9 事件、§10 错误码 1007、§11 归档、§12 回灌结论。
+
+---
+
 ## v6.44（引擎抽象端口 + 常驻记忆注入：三线 MVP 的 P1b 底座）
 
 > 来源：P0 契约（`docs/plan/mvp-bot-org-p0-contract.md` §8.1 引擎边界、§3.6.3 记忆注入）。
