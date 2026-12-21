@@ -311,7 +311,7 @@ function buildEntry(body: string, comment?: string): MemoryEntry {
 }
 
 /** 去掉新格式条目正文的行首 `- `（正文口径不含前缀，`createEntry` 同口径） */
-function stripBulletPrefix(text: string): string {
+export function stripBulletPrefix(text: string): string {
   return text.startsWith('- ') ? text.slice(2) : text;
 }
 

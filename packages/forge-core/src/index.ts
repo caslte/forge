@@ -286,6 +286,7 @@ export type {
   MemoryAppendInput,
   MemoryReadData,
   MemoryRemoveSelector,
+  MemoryReplaceInput,
   MemoryResult,
   MemoryScope,
   MemoryScopeKind,
@@ -320,6 +321,48 @@ export type {
 export { BotApi, createBotApi } from './rpc/botMethods.ts';
 export { GroupApi, createGroupApi } from './rpc/groupMethods.ts';
 export { TopicApi, createTopicApi } from './rpc/topicMethods.ts';
+
+// 自动复盘（FORGE-008 / P2c，契约 §3.6.9）：空闲调度 + 游标 + keep/change/remove
+export {
+  MemoryReview,
+  REVIEW_CHANGES_MAX,
+  REVIEW_DELAY_MS,
+  REVIEW_OTHER_LINE_MAX,
+  REVIEW_PASSES_MAX,
+  REVIEW_READ_MS,
+  REVIEW_RETRY_BACKOFF_MS,
+  REVIEW_RETRY_MAX,
+  REVIEW_TEXT_MAX,
+  REVIEW_USER_LINE_MAX,
+  buildReviewRequest,
+  buildReviewSystemPrompt,
+  clipLine,
+  fenceLengthOf,
+  fenceNeed,
+  fenceQuotedText,
+  fitBatch,
+  parseReviewReply,
+  renderLines,
+  tailAnchor,
+} from './memory/memoryReview.ts';
+export type {
+  MemoryReviewDeps,
+  ReviewBatch,
+  ReviewChange,
+  ReviewCompletePort,
+  ReviewCursorMapPort,
+  ReviewEntryView,
+  ReviewLine,
+  ReviewMemoryPort,
+  ReviewOutcome,
+  ReviewParseResult,
+  ReviewRequestInput,
+  ReviewSystemInput,
+  ReviewTranscriptPort,
+  ReviewWho,
+} from './memory/memoryReview.ts';
+export { ReviewCursors } from './memory/reviewCursors.ts';
+export type { ReviewCursorMap } from './memory/reviewCursors.ts';
 
 /** forge-core 当前版本号（骨架期固定为 0.1.0） */
 export const FORGE_CORE_VERSION = '0.1.0';

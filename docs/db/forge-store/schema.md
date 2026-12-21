@@ -109,7 +109,8 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 
 ### 设计说明
 
-- 当前键集合：`defaultModel`（全局默认（主会话）模型配置别名）、`thinkingLevel`（全局默认思考级别，PRD05 MP-S05）；后续可扩展 `windowLayout`（多窗口布局持久化，如需重启恢复布局）、`theme` 等。
+- 当前键集合：`defaultModel`（全局默认（主会话）模型配置别名）、`thinkingLevel`（全局默认思考级别，PRD05 MP-S05）、`memory.autoReview`（自动复盘开关，P2c）；后续可扩展 `windowLayout`（多窗口布局持久化，如需重启恢复布局）、`theme` 等。
+- **`memory.autoReview`（P2c，契约 §3.6.9）**：布尔，**默认开**。键缺失 = 开（老数据没这个键 = 没人关过它，故 seed 数据里不写该键）。关闭期间自动复盘不读转录、不推进游标；重开后一次性补读积压（仍受 16000 字/次 + 最多 4 轮上限）。**不新增表、不新增字段**——复用既有 settings key-value。复盘游标不在这里，落 `<userData>/memory/cursors.json`（按 sessionId，见 `docs/api/12_memory.md` §5）。
 - **模型值类型（PRD05 MP-S02 别名锚点）**：`settings.defaultModel` 与 `session.modelOverride` 存的都是**模型配置别名锚点**（= provider id = pi models.json 的 provider key，可含空格），不是模型 ID。模型 ID 是读取时按别名取该配置首模型派生的值，故改配置里的模型 ID 零传播、所有引用自动跟随；只有改别名（重命名配置）才需传播，由 `ModelService.saveProvider` 写库成功后同步改写全局默认与引用旧别名的会话覆盖（静默，不弹提示）。
 - **旧数据自愈**：升级前存的是裸模型 ID 的值，首次读取解析到所属配置后即回写为别名（读一次即迁完，无独立迁移脚本）；解析不到（配置已删/已改名）时读取侧降级到全局默认，发送前探测自愈清掉该会话的悬空覆盖。
 - 全局默认模型语义：会话无 `modelOverride` 时才用全局默认，不影响已配置覆盖的会话。

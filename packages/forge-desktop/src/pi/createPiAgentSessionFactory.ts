@@ -13,7 +13,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 import { askUserQuestionExtension, canvasHintExtension, createForgeUiContext, createMemoryBridgeExtension, goalBridgeExtension, slashCommandReporterExtension, suggestNextStepsExtension } from '@forge/extensions';
-import type { MemoryBridgeReader, MemoryScope } from '@forge/extensions';
+import type { MemoryBridgeReader, MemoryScope, MemoryToolPort } from '@forge/extensions';
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 
 import type {
@@ -68,6 +68,14 @@ export interface CreatePiAgentSessionFactoryOptions {
    * 解析与读盘都走 `@forge/core`，扩展层不再自带 Markdown 解析（P1b 返工口径）。
    */
   memoryRead?: MemoryBridgeReader;
+  /**
+   * 记忆写端口（FORGE-008 / P2c，契约 §3.6.4）。生产 = P1a `MemoryStore`。
+   *
+   * 配了才注册 `remember/forget/recall` 三个模型工具；不配 = 只有注入、模型不能写
+   * （半套配置会让模型看得到记忆却改不了，像 bug）。
+   * 作用域仍由宿主锁死（`memoryScopeFor`），模型入参里没有 scope。
+   */
+  memoryWrite?: MemoryToolPort;
 }
 
 /** 子 agent 扩展事件总线最小接口（forge-core / pi-subagents 都按此订阅） */
@@ -182,7 +190,10 @@ function createStopSubagent(
  * @param forgeSessionId 本会话的 forge 会话 ID（`SessionRecord.sessionId`）
  */
 export function createSessionMemoryBridge(
-  options: Pick<CreatePiAgentSessionFactoryOptions, 'memoryScopeFor' | 'memoryRead'>,
+  options: Pick<
+    CreatePiAgentSessionFactoryOptions,
+    'memoryScopeFor' | 'memoryRead' | 'memoryWrite'
+  >,
   forgeSessionId: string,
 ): InlineExtension | undefined {
   const resolver = options.memoryScopeFor;
@@ -199,6 +210,8 @@ export function createSessionMemoryBridge(
       return resolver(forgeId) ?? null;
     },
     read: reader,
+    // 写端口有才注册 remember/forget/recall（FORGE-008 / P2c）
+    ...(options.memoryWrite !== undefined ? { write: options.memoryWrite } : {}),
   });
 }
 

@@ -59,6 +59,19 @@ async function getRuntime(modelsPath: string): Promise<ModelRuntime> {
 }
 
 /**
+ * 取 pi 模型运行时（与 `resolvePiModel` 同源同一份缓存）。
+ *
+ * 给「独立模型调用」用（自动复盘的一次性调用，契约 §8.7）：它要的是**同一个**
+ * runtime —— 换一份 runtime 会得到另一套凭据解析与可用性判断，复盘就会在
+ * 「会话能聊、复盘不能调」的怪状态下失败。
+ *
+ * @param modelsPath pi models.json 路径
+ */
+export function getPiModelRuntime(modelsPath: string = defaultPiModelsPath()): Promise<ModelRuntime> {
+  return getRuntime(modelsPath);
+}
+
+/**
  * 读取 models.json 中用户显式配置的 provider id 集合（仅取 providers 键名，
  * 不解析模型——id 集合用于查找排序，不关心其余字段）。
  * 文件缺失/损坏时返回空集合（视为无用户配置，走内置 catalog 查找）。

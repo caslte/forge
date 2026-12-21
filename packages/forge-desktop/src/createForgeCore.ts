@@ -45,6 +45,8 @@ import {
   BotService,
   GroupService,
   TopicService,
+  // FORGE-008 / P2c：自动复盘（空闲调度 + 游标；契约 §3.6.9）
+  ReviewCursors,
   type MemoryScope,
   type RpcResult,
   type ModelsFileAdapter,
@@ -79,6 +81,8 @@ import {
   resolveSubagentOutputFile,
 } from './pi/subagentOutput.ts';
 import { getPiSupportedThinkingLevels, probePiModel, resolvePiModel } from './pi/piModelResolver.ts';
+// FORGE-008 / P2c：自动复盘装配（空闲调度 + 游标 + 一次性模型调用）
+import { createPiMemoryReview } from './pi/piMemoryReview.ts';
 import { EnvVarKeychainAdapter } from './pi/keychainAdapter.ts';
 import { PiTrustStoreAdapter } from './pi/piTrustStoreAdapter.ts';
 import {
@@ -192,9 +196,12 @@ export interface ForgeCoreDeps {
 export function createMemoryBridgeOptions(deps: {
   memoryService: Pick<MemoryService, 'resolveScope'>;
   memoryStore: Pick<MemoryStore, 'read'>;
+  /** 记忆写端口（FORGE-008 / P2c）：配了才注册 remember/forget/recall */
+  memoryWrite?: Pick<MemoryStore, 'append' | 'remove' | 'recall'>;
 }): {
   memoryScopeFor: (sessionId: string) => MemoryScope | null;
   memoryRead: Pick<MemoryStore, 'read'>;
+  memoryWrite?: Pick<MemoryStore, 'append' | 'remove' | 'recall'>;
 } {
   return {
     // 会话不存在 / 缺 botId / 话题丢失 → null（本轮不注入，不抛：记忆读不到不该
@@ -204,6 +211,7 @@ export function createMemoryBridgeOptions(deps: {
       return resolved.ok ? resolved.data.scope : null;
     },
     memoryRead: deps.memoryStore,
+    ...(deps.memoryWrite !== undefined ? { memoryWrite: deps.memoryWrite } : {}),
   };
 }
 
@@ -317,7 +325,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       // 由 ProjectService.isTrustedForExecution 统一口径（会话创建与预热共用）
       projectTrustedFor: (cwd) => projectService.isTrustedForExecution(cwd),
       // FORGE-005 / P1b：常驻记忆注入（作用域与读取都走 P1a 的记忆层）
-      ...createMemoryBridgeOptions({ memoryService, memoryStore }),
+      // FORGE-008 / P2c：记忆写端口 → 注册 remember/forget/recall 三个模型工具
+      ...createMemoryBridgeOptions({ memoryService, memoryStore, memoryWrite: memoryStore }),
     });
   // P2-D 重启恢复：由 forge sessionId 推导 pi 会话文件
   // （agentDir/sessions/<encodeURIComponent(cwd)>/forge-<id>.jsonl，见 piSessionPaths）
@@ -485,6 +494,27 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         getPiSupportedThinkingLevels(model, piModelsPath),
     },
   });
+  // FORGE-008 / P2c：自动复盘（契约 §3.6.9）。
+  // 会话空闲约 2 秒后，后台读「游标之后」的新转录，让当前会话的模型决定记忆该
+  // keep / change / remove 什么。开关 `memory.autoReview` 默认开（老数据没这个键
+  // = 没人关过它）；关闭期间不读也不推进游标，重开后一次性补读。
+  const reviewCursors = new ReviewCursors(userDataDir);
+  const memoryReview = createPiMemoryReview({
+    memory: memoryStore,
+    cursors: reviewCursors,
+    resolveScope: (sessionId) => memoryService.resolveScope(sessionId),
+    resolveSessionFile,
+    resolveSessionModel: async (sessionId) => {
+      const result = await modelService.getSessionModel(sessionId);
+      return result.ok ? (result.data.model ?? undefined) : undefined;
+    },
+    modelsPath: piModelsPath,
+    isArchived: (sessionId) => {
+      const archivedAt = store.getSession(sessionId)?.archivedAt;
+      return typeof archivedAt === 'string' && archivedAt !== '';
+    },
+    enabled: () => store.getSetting('memory.autoReview') !== false,
+  });
   // 悬空模型自愈（回归：改完模型后发消息报「模型未配置或不可用: MiniMax M3.1-Flash-Preview」，
   // 且该会话此后每条消息都报同一个错）。
   //
@@ -604,8 +634,12 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         if (!retryRestorePending.delete(sid)) {
           subagentService.notifyMainTurnStart(sid);
         }
+        // FORGE-008 / P2c：新一轮开始 → 撤掉待跑的复盘（这一段等新内容到齐再读）
+        memoryReview.noteActivity(sid);
       } else {
         retryRestorePending.delete(sid);
+        // 会话不再进行中 → 空闲后复盘一次（契约 §3.6.9：空闲约 2 秒）
+        memoryReview.scheduleIdle(sid);
       }
       conversationApi.pushStatus(sid, status);
       // 会话树状态圆点数据源：conversation 状态流转同步到 session 运行时表

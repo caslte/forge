@@ -17,9 +17,11 @@
  *    用模块级单份快照（`pi-memory/index.ts:1550-1563` 是进程级一份，多会话会串）。
  * 2. **超预算保留最新 + pinned**，块尾附「另有 N 条未注入」——不静默丢；
  *    一条都放不下时也输出该提示。
- * 3. **只读**：本扩展绝不写文件。写入是 P2 的 `remember/forget/recall` 与侧栏/归档的事。
+ * 3. **注入侧只读**：注入块这条链路绝不写文件。写入是 P2 的 `remember/forget/recall`
+ *    工具（同一扩展内注册，走 store 的 per-scope 串行写队列）。
  */
 import type { ExtensionAPI, InlineExtension } from '@earendil-works/pi-coding-agent';
+import { Type } from 'typebox';
 import {
   isExpired,
   type MemoryEntry,
@@ -34,6 +36,17 @@ import {
   type MemoryScopeKind,
   type MemoryScopeResolver,
 } from './scope.ts';
+
+import {
+  FORGET_TOOL_NAME,
+  RECALL_TOOL_NAME,
+  REMEMBER_TOOL_NAME,
+  runForget,
+  runRecall,
+  runRemember,
+  type MemoryToolPort,
+  type MemoryToolResult,
+} from './tools.ts';
 
 // 预算计算与作用域常量是「注入块怎么算」的一部分，与注入同文件导出更顺
 // （scope.ts 里定义、这里再导出，避免调用方为一个纯函数多引一个模块）。
@@ -262,8 +275,93 @@ export interface CreateMemoryBridgeExtensionOptions {
   scopeFor?: MemoryScopeResolver;
   /** 记忆读取端口（生产 = P1a `MemoryStore`）；未提供 = 不注入 */
   read?: MemoryBridgeReader;
+  /**
+   * 记忆写端口（生产 = P1a `MemoryStore`）。
+   *
+   * **未提供 = 不注册 `remember/forget/recall`**：写能力必须显式授予，
+   * 半套配置（能注入不能写）等于模型看得到记忆却改不了，容易被误当成 bug。
+   */
+  write?: MemoryToolPort;
   /** 覆盖默认快照表（测试用） */
   store?: MemoryBridgeStore;
+}
+
+/** 记忆工具的入参 schema（TypeBox；作用域不在入参里，服务端锁死） */
+const RememberParamsSchema = Type.Object({
+  text: Type.String({
+    maxLength: 300,
+    description:
+      '要记住的那句话（单行，≤300 字）。写清楚「是谁的什么事实/偏好/规则」，别写只对当前任务有用的细节。',
+  }),
+  until: Type.Optional(
+    Type.String({
+      description: '可选：这条记忆的过期日（YYYY-MM-DD）。临时约束才填；长期事实不要填。',
+    }),
+  ),
+});
+
+const ForgetParamsSchema = Type.Object({
+  id: Type.Optional(
+    Type.String({ description: '要忘掉的那条记忆的 id（recall 的结果里带）。' }),
+  ),
+  text: Type.Optional(
+    Type.String({ description: '要忘掉的那条记忆的正文片段（子串匹配；没有 id 时用它）。' }),
+  ),
+});
+
+const RecallParamsSchema = Type.Object({
+  query: Type.String({ description: '要找的记忆的关键词（子串匹配）。' }),
+  limit: Type.Optional(Type.Number({ minimum: 1, maximum: 20, description: '最多返回几条（默认 20）。' })),
+});
+
+/**
+ * 注册 `remember` / `forget` / `recall` 三个工具。
+ *
+ * 作用域由**宿主**按当前会话推导（`scopeFor`），入参里没有 scope 字段 —— 模型
+ * 只能写自己当前会话的那一层（普通会话=user / Bot 单聊=bot / 群话题=group）。
+ */
+function registerMemoryTools(pi: ExtensionAPI, options: CreateMemoryBridgeExtensionOptions): void {
+  const scopeFor = options.scopeFor;
+  const memory = options.write;
+  if (scopeFor === undefined || memory === undefined) return;
+  const deps = { scopeFor, memory };
+  const sessionIdOf = (ctx: { sessionManager: { getSessionId(): string } }): string =>
+    ctx.sessionManager.getSessionId();
+
+  pi.registerTool({
+    name: REMEMBER_TOOL_NAME,
+    label: 'Remember',
+    description: `把一条长期该记住的事写进当前会话的记忆（用户层 / Bot 层 / 群层由系统按当前会话决定，不能指定）。
+
+用于：用户的长期偏好、硬性约束、明确要求「以后都这样」的事。只记长期有效的，别记只对当前任务有用的细节、代码库里现成能查到的信息、或密钥口令。一条一行，≤300 字。`,
+    parameters: RememberParamsSchema,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const result: MemoryToolResult = await runRemember(deps, sessionIdOf(ctx), params);
+      return result;
+    },
+  });
+
+  pi.registerTool({
+    name: FORGET_TOOL_NAME,
+    label: 'Forget',
+    description: `忘掉当前会话记忆里的一条（按 id 或正文片段）。钉扎的条目删不掉，会明确告诉你没删掉。`,
+    parameters: ForgetParamsSchema,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const result: MemoryToolResult = await runForget(deps, sessionIdOf(ctx), params);
+      return result;
+    },
+  });
+
+  pi.registerTool({
+    name: RECALL_TOOL_NAME,
+    label: 'Recall',
+    description: `在当前会话的记忆里按关键词找条目（子串匹配，最多 20 条）。返回带 id，可用于 forget 或 change。`,
+    parameters: RecallParamsSchema,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const result: MemoryToolResult = await runRecall(deps, sessionIdOf(ctx), params);
+      return result;
+    },
+  });
 }
 
 /**
@@ -282,6 +380,8 @@ export function createMemoryBridgeExtension(
   return {
     name: 'forge-memory-bridge',
     factory: (pi: ExtensionAPI) => {
+      // 记忆写工具（P2）：写端口与作用域解析器都齐了才注册
+      registerMemoryTools(pi, options);
       pi.on('before_agent_start', async (event, ctx) => {
         if (event.messageType !== 'user') return {};
         if (store === undefined) return {};

@@ -16,7 +16,7 @@
 | 12 | 内置代码浏览器 | test/12_code_explorer/coverage-matrix.md | 已确认（含扩展 CE-S11）| unit.md（diff 解析/树聚合/布局降级/取数编排/头像派生）+ api.md（CE-S11 三 RPC，**真 git 仓库 fixture**）+ e2e.md（三视图/提交详情/两级取数时序/空态）| 12 |
 | 13 | 引擎管理（引擎清单 / 能力表 / 会话路由 / 常驻记忆注入） | test/13_agent/coverage-matrix.md | 待 QA 复测（P1b 已与 P1a 合并后接线：生产装配 + 改用 P1a 解析）| 内嵌矩阵（unit U-AG-001~022 / U-MB-001~022 + API A-AG-001~003，共 47 行）；无 e2e（引擎下拉与右栏记忆属 P3）| —（契约 §8.1/§3.6，PRD 待 P3 补） |
 | 14 | 首次使用指引蒙层 | test/14_onboarding/coverage-matrix.md | 已确认（2026-10-09 随代码交付）| e2e.md（逐步骤量洞/卡片 rect、锚点可见性探针、红探针记录、实拍脚本）；unit 内嵌矩阵（`resolveStartupFlags` 5 例）| 14 |
-| 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 已实现（FORGE-004，2026-12-21；无 UI，E2E 待 P2/P3）| 矩阵内嵌 unit/API（26 行覆盖基线、后端 14 维全适用）；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块** | 无（P3 建 Bot/群 UI 时补 AC） |
+| 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 存储 + P1b 注入 + **P2c 写工具与自动复盘已实现并完成返工**（FORGE-008，2026-12-21；无 UI，E2E 待 P3）| 矩阵内嵌 unit/API 共 **94 行**（P1a 26 + P2c 52 + 返工 16），列含必测 / 关联验证 ID / 边界契约 ID；第 0 步关系网含写工具三路径 / 复盘 / 游标 / 模型调用 / 重试，BC-01~07；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块** | 无（P3 建 Bot/群 UI 时补 AC） |
 | 15 | Bot / 群 / 话题（存储与 API 层） | test/15_bot_group_topic/coverage-matrix.md | P2a 已实现并自测（FORGE-006，2026-12-21；QA 返工 1011/多行结论后复核；无 UI，E2E 待 P3）| 矩阵内嵌 unit/API（20 行覆盖基线 = AC-BG-001~018 + 013a/013b，后端 15 维全适用）；unit U-BOT/U-GRP/U-TOP + API U-RPC-BGT 共 34 条 | 15 |
 
 ## 跨模块集成（forge-core）
@@ -91,7 +91,15 @@
 
 **追加（2026-12-21，CV-S15 改为顶部灵动岛）**：PRD CV-S15 由「右侧抽屉」重写为「顶部灵动岛」（统一容器 + 等宽行 + 手风琴；条目：需处理请求 → 目标 → 任务；替换右侧抽屉、输入框上方 TodoPanel、AskUserQuestionPanel、GoalDialog 四处旧入口）。测试设计同步重写第 0 步业务关系网（数据关系网 9 实体、验证关系网 17 条 AC，写入类全挂一跳连带，覆盖率 100%）、边界契约新增 BC-CV-012/013；覆盖基线扩到 **AC-CV-068~084**；新增 unit（U-CV-042 `islandEntries.test.ts` 行构建与可见性、U-CV-043 `islandAsk.test.ts` 12 例、**U-CV-044 行摘要执行者归属 4 例**）、api（A-CV-023 `goal/uiReply` 契约）、e2e（ISLAND-E2E-001~**010**）；旧 TRACK-E2E-001~007、TODO-E2E、抽屉几何用例的去向已在 `e2e.md`「旧用例去向」表逐条登记。**数字（2026-12-21 定稿后实测）**：forge-ui **665/665**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；`island.spec.ts` **13 passed（46.3s）**、五个相关 spec 合并 **49 passed（1.8m）**、`islandEntries.test.ts` **14/14**；ISLAND-E2E 已登记 002b / 004b / **010**，008 几何断言已收紧（居中/宽度/不压按钮/内部滚动）；**执行者归属已按最终实现登记**（AC-CV-084 + ISLAND-E2E-010 + U-CV-044：只在行摘要标、请求行不标、展开卡不展示人、不做岛顶头像条）；后续如再变以最终为准。详见 `test/03_conversation/test-cases-change-log.md`。
 
-## 指标口径
+## 本次测试用例变更说明（P2c 记忆写工具 + 自动复盘，2026-12-21）
+
+> 对应 FORGE-008 / P2c（契约 §3.6.2、§3.6.4、§3.6.9、§8.7），矩阵见 `test/12_memory/coverage-matrix.md` 的「P2c 增补」段。
+
+- **①改了哪些用例**：`12_memory/coverage-matrix.md` 新增「P2c 增补」覆盖基线 **52 行**（工具 U-MT-001~018 / 复盘 U-MR-001~021 / 游标 U-RC-001~008 / 转录 U-RT-001~005）+ P2c 覆盖汇总；「未覆盖项与原因」把原「自动复盘待 P2b」「三工具待 P2」两条改写为已覆盖，并新增「真实模型联调无自动化（由准真实探针覆盖）」一条。新增测试文件 4 个：`forge-core/test/memory/memoryReview.test.ts`（21）、`forge-core/test/memory/reviewCursors.test.ts`（8）、`forge-extensions/test/memoryBridge/tools.test.ts`（18）、`forge-desktop/test/pi/piReviewTranscript.test.ts`（5）。
+- **②为什么改**：P2c 是新增能力（记忆写工具 + 空闲自动复盘），P1a 矩阵里这两项当时明确列为「P2/P2b 未实现，无用例」；本轮实现后必须把口径落成可核验的设计，否则 QA 无据可依。同时把契约 §3.6.9 的两条 PM 验收用例（长转录首次复盘 ≤16000 字/≤4 轮、关闭期间积压重开补读）写成自动化断言（U-MR-010/012、U-MR-005）。
+- **③哪些是回归项**：`memoryFormat` / `memoryStore` / `memoryService` / `memoryMethods` 既有 42 条（P1a）、`memoryBridge` 注入 22 条（U-MB-001~022，P1b）、`piGoalSettings` / `goalPromptFilter` / `readLatestGoalState`、`createForgeCore` 装配相关；均共享同一份 store / 转录 / 作用域解析，优先级不低于 P1。**回归实跑（2026-12-21，本分支）**：forge-core **700/700**、forge-extensions **149/149**、forge-desktop **523 tests / 520 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
+
+
 
 - 功能点设计覆盖率 = 已覆盖功能点 / 总功能点 × 100%
 - 风险维度设计覆盖率 = 已覆盖适用维数 / 适用维数 × 100%

@@ -1,7 +1,7 @@
 # 12 · 记忆（user / Bot / 群三作用域）
 
-> 模块编号：12　状态：已实现（FORGE-004 P1a：存储层 + RPC 骨架；`remember/forget/recall` 模型工具在 P2、自动复盘在 P2b）
-> 设计依据：`docs/plan/mvp-bot-org-p0-contract.md` §1.3 / §2.1 / §3.6.2–§3.6.4
+> 模块编号：12　状态：已实现（FORGE-004 P1a 存储层 + RPC；FORGE-005 P1b 常驻注入；**FORGE-008 P2c 写工具 `remember/forget/recall` + 自动复盘**）
+> 设计依据：`docs/plan/mvp-bot-org-p0-contract.md` §1.3 / §2.1 / §3.6.2–§3.6.4 / §3.6.9 / §8.7
 > 存储形态：**Markdown 文件**（不是 store 表），文件为唯一权威
 
 ## 0. 作用域与文件
@@ -58,7 +58,78 @@
 - **`recall`**：正文子串匹配（大小写不敏感），跳过过期条目，新的在前，最多 20 条。
 - **路径安全**：`botId` / `groupId` 只接受 `[A-Za-z0-9_-]{1,64}` 且解析后必须落在 `<userData>` 内，越界返回 1001。
 
-## 4. 尚未接线的部分（P1b / P2）
+## 4. 模型工具 `remember` / `forget` / `recall`（P2c，契约 §3.6.4）
 
-- 本模块代码在 `packages/forge-core/src/memory/`（`memoryFormat` / `memoryStore` / `memoryService`）与 `src/rpc/memoryMethods.ts`（`MemoryApi`）。
-- `forge-core/src/index.ts` 的对外导出由该文件维护者统一追加（P1a 未改）；`createForgeCore` 的方法表注册同样在 P1b 一并接入。
+在 `memoryBridge` 扩展里注册（`packages/forge-extensions/src/memoryBridge/tools.ts`），与会话内模型同进程，作用域**服务端锁死**。
+
+| 工具 | 入参 | 行为 | 失败返回 |
+|---|---|---|---|
+| `remember` | `text`（≤300 字，单行）、`until?`（YYYY-MM-DD） | 追加到当前会话作用域；满额移最旧非 pinned 到 `earlier.md`（**不拒绝**），回执带「已移 N 条」 | 空正文 / 含换行 / >300 字 / 无作用域 |
+| `forget` | `id?` 或 `text?`（正文子串） | 删掉匹配的非 pinned 条目 | 两者都没给 / 没匹配到 / 命中的全是 pinned |
+| `recall` | `query`（子串）、`limit?`（1..20） | 返回带 `id` 的条目（最多 20 条，新的在前） | 空查询 / 无作用域 |
+
+- **入参没有 `scope`**：模型写不了别的 Bot / 别的群。作用域由宿主按 `sessionId` 推导后闭包进扩展，工具拿不到别的入口。
+- **来源标记**：user 层记 `source: user`，bot / group 层记 `source: bot`；bot 层另记 `by: <botId>`。
+- **模型不能自我钉扎**：`pinned` 是用户动作（侧栏），工具不暴露该入参。
+- **写能力显式授予**：`createMemoryBridgeExtension` 没拿到写端口就不注册这三个工具（只配读 = 只有注入）。
+
+## 5. 自动复盘（memory review，P2c，契约 §3.6.9 / §8.7）
+
+会话空闲约 2 秒后，后台用**当前会话模型**读「游标之后」的新转录，决定记忆 keep / change / remove。
+
+**触发与调度**
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| 空闲延迟 | `REVIEW_DELAY_MS = 2000` | 会话进入终态（done / canceled / error / idle）后起；期间有新动静则撤销（`noteActivity`） |
+| 单飞 | 全局一个队列 | 同一时间只跑一个复盘，其它会话排队 |
+| 重试 | `30s / 120s / 600s`，最多 3 次 | 失败（超时 / 限流 / 解析失败）按退避重排 |
+| 开关 | `settings.memory.autoReview`，**默认开** | 关闭期间不读不推进；重开后一次性补读积压 |
+
+**输入上限**
+
+| 项 | 值 |
+|---|---|
+| 单次输入总字数 | `REVIEW_TEXT_MAX = 16000` |
+| 用户原话单行 | `REVIEW_USER_LINE_MAX = 3000`（超长保留头 2/3 + 尾 1/3） |
+| 其它行单行 | `REVIEW_OTHER_LINE_MAX = 800` |
+| 一次复盘最多几轮 | `REVIEW_PASSES_MAX = 4`（深积压按前向窗口分轮，游标单调前进） |
+| 一次答复最多几条变更 | `REVIEW_CHANGES_MAX = 8` |
+
+- **首次复盘只覆盖最近一段**：没有游标时先把锚点固定在「尾部 ≤16000 字」的起点并落盘（老会话不从头读），失败也不回退。
+- **没有用户原话不调模型**：整批都是模型回复 / 工具结果时直接推进游标（省一次调用）。
+- **模型调用**：`ModelRuntime.completeSimple`（同源 `resolvePiModel`），无工具、不进对话转录、不触发审批。
+
+**输出与应用**
+
+```json
+{"changes": [
+  {"op": "keep",   "text": "用户要求前端注释一律用中文"},
+  {"op": "change", "id": "7f3a1c02", "text": "用户住在上海"},
+  {"op": "remove", "id": "a1b2c3d4"}
+]}
+```
+
+- `keep` → `append`（`source: review`、`by`、`added`）；`change` → `replace`（**保留原 id**）；`remove` → `remove`（pinned 不动）。
+- 解析失败（不是 JSON / 缺 `changes` / 形状不对）**按失败处理**：计入重试，游标不前进，不猜着应用。
+- 单条被拒（>300 字 / 含换行 / 目标 id 不存在 / pinned）只影响那一条，其余照常应用。
+
+**信任边界**
+
+- 只有**用户本人原话**有「规则」权威；模型回复、工具结果、群成员发言只作素材（`who` 标注 `[user]` / `[assistant]` / `[tool]`）。
+- 转录一律进**动态长度围栏**：围栏长度 = 内容里最长尖括号 run + 1（至少 3），被引用内容无法闭合并注入。
+- pi-goal 注入的目标提示词是模型生成的，在复盘里**降级为素材**（否则模型能把自己的话升级成用户的规则）。
+
+**游标**
+
+- 落点 `<userData>/memory/cursors.json`，按 `sessionId` 存「下一条要读的转录条目下标」。
+- **成功才推进**；只增不减；写盘成功后才更新内存缓存（缓存永不领先磁盘）；全部变更走一条串行链。
+
+## 6. 已接线（P1b / P2c）
+
+- 记忆层代码：`packages/forge-core/src/memory/`（`memoryFormat` / `memoryStore` / `memoryService` / **`memoryReview`** / **`reviewCursors`**）与 `src/rpc/memoryMethods.ts`（`MemoryApi`）。
+- 注入：`memoryBridge` 扩展的 `before_agent_start`（会话级快照，预算 `clamp(2% × 窗口, 4000, scopeCap)`）。
+- 写工具：同扩展注册 `remember/forget/recall`（`packages/forge-extensions/src/memoryBridge/tools.ts`）。
+- 自动复盘装配：`packages/forge-desktop/src/pi/piMemoryReview.ts`（端口接线）+ `createForgeCore`（`onStatusChange` 驱动 `noteActivity` / `scheduleIdle`）。
+- 转录读取：`packages/forge-desktop/src/pi/piReviewTranscript.ts`；一次性模型调用：`packages/forge-desktop/src/pi/piAuxModel.ts`。
+- 仍未做（第一版不做，列二期）：每日整理（tidy）、批次撤销（`retired.jsonl`）、增量推送、自动召回（BM25 / 向量）、团队层、UI 记忆面板（P3）。

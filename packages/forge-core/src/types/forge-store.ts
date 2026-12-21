@@ -154,8 +154,13 @@ export interface TopicRecord {
   conclusion: string | null;
 }
 
-/** settings 表当前键集合（schema.md 设计说明） */
-export type StoreKey = 'defaultModel' | 'thinkingLevel' | 'schemaVersion';
+/**
+ * settings 表当前键集合（schema.md 设计说明）
+ *
+ * `memory.autoReview` = 自动复盘开关（契约 §3.6.9，默认**开**）。
+ * 缺省视为开：老数据里没有这个键 = 还没人关过它。
+ */
+export type StoreKey = 'defaultModel' | 'thinkingLevel' | 'schemaVersion' | 'memory.autoReview';
 
 /**
  * 全局偏好记录（对应 schema.md settings 表，单例 key-value）。

@@ -24,6 +24,7 @@ import {
   parseMemoryFile,
   serializeEntry,
   serializeMemoryFile,
+  stripBulletPrefix,
   textChars,
   totalChars,
   type MemoryEntry,
@@ -86,6 +87,20 @@ export interface MemoryAppendInput extends MemoryWriteOptions {
 export interface MemoryRemoveSelector {
   id?: string;
   substring?: string;
+}
+
+/** 就地改写一条条目的输入（自动复盘的 `change` 用；保留原 id） */
+export interface MemoryReplaceInput {
+  /** 目标条目 id */
+  id: string;
+  /** 新正文（单行，≤300 字；口径同 append） */
+  text: string;
+  /** 覆盖来源（缺省不改） */
+  source?: MemorySource;
+  /** 覆盖写入者（缺省不改） */
+  by?: string;
+  /** 覆盖过期日（`''` = 清除） */
+  until?: string;
 }
 
 /** 作用域 ID 合法字符集（botId / groupId 只允许安全字符，杜绝路径穿越） */
@@ -298,6 +313,90 @@ export class MemoryStore {
           filePath: resolved.filePath,
           cap: resolved.cap,
           moved: 0,
+        },
+      };
+    });
+  }
+
+  /**
+   * 就地改写一条条目（自动复盘的 `change`）。
+   *
+   * **保留原 id**：条目 id 是「记忆被谁引用」的锚（侧栏、后续 change/remove 都按 id
+   * 指名），改写正文不该换锚 —— 换 id 等于让「已改」变成「新增一条 + 删掉旧的」。
+   *
+   * `pinned` 条目不可改（与 remove 同口径：钉扎 = 用户明确保留）。
+   * @param scope 作用域
+   * @param input 目标 id 与新正文
+   */
+  async replace(
+    scope: MemoryScope,
+    input: MemoryReplaceInput,
+  ): Promise<MemoryResult<MemoryWriteData>> {
+    const target = this.resolve(scope);
+    if (!target.ok) return target;
+    const resolved = target.data;
+    const id = input.id?.trim() ?? '';
+    if (id === '') {
+      return { ok: false, code: 1001, message: '参数错误：id 必须为非空字符串' };
+    }
+    const text = input.text?.trim() ?? '';
+    if (text === '') {
+      return { ok: false, code: 1001, message: '参数错误：text 必须为非空字符串' };
+    }
+    if (text.includes('\n') || text.includes('\r')) {
+      return {
+        ok: false,
+        code: 1001,
+        message: '参数错误：单条记忆不支持换行，请拆成多条追加',
+      };
+    }
+    return this.runExclusive(resolved.filePath, async () => {
+      const current = this.readSync(resolved);
+      const idx = current.entries.findIndex((entry) => entry.id === id);
+      const target0 = idx === -1 ? undefined : current.entries[idx];
+      if (target0 === undefined) {
+        return { ok: false, code: 1002, message: `记忆条目不存在: ${id}` };
+      }
+      if (target0.pinned !== undefined && target0.pinned !== '') {
+        return { ok: false, code: 1004, message: '钉扎的记忆不可改写' };
+      }
+      const body = stripBulletPrefix(text);
+      if (textChars(body) > MEMORY_LIMITS.entry) {
+        return {
+          ok: false,
+          code: 1008,
+          message: `单条记忆超出 ${MEMORY_LIMITS.entry} 字上限（当前 ${textChars(body)} 字）`,
+        };
+      }
+      const next: MemoryEntry = {
+        ...target0,
+        text: body,
+        source: input.source ?? target0.source,
+        by: input.by ?? target0.by,
+        ...(input.until !== undefined ? { until: input.until === '' ? undefined : input.until } : {}),
+      };
+      const entries = [...current.entries];
+      entries[idx] = next;
+      const moved = this.overflowToEarlier(resolved, entries);
+      if (moved === null) {
+        return {
+          ok: false,
+          code: 1008,
+          message: `记忆超出上限且全部条目均已 pinned，无法移出（上限 ${resolved.cap} 字）`,
+        };
+      }
+      const serialized = serializeMemoryFile(entries);
+      this.writeFileSync(resolved.filePath, serialized);
+      return {
+        ok: true,
+        data: {
+          text: serialized,
+          entries,
+          chars: totalChars(entries),
+          mtimeMs: this.mtimeOf(resolved.filePath),
+          filePath: resolved.filePath,
+          cap: resolved.cap,
+          moved: moved.count,
         },
       };
     });
