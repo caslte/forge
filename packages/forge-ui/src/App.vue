@@ -24,7 +24,23 @@ import SettingsPanel from './components/SettingsPanel.vue';
 import BotOrgShell from './components/BotOrgShell.vue';
 // P3b：普通会话右栏 + 归档只读
 import RightSidebar from './components/RightSidebar.vue';
-import { unarchiveSession, invoke as botOrgInvoke, errorMessage as botOrgErrorMessage, listBots, type BotRecord } from './botOrgApi';
+import {
+  unarchiveSession,
+  invoke as botOrgInvoke,
+  errorMessage as botOrgErrorMessage,
+  listBots,
+  listGroups,
+  listTopics,
+  listEngines,
+  getGroup,
+  createBotSession,
+  type BotRecord,
+  type BotOption,
+  type GroupOption,
+  type TopicOption,
+  type EngineOption,
+  type BotOrgSession,
+} from './botOrgApi';
 import TrustAskDialog from './components/TrustAskDialog.vue';
 import ToastNotification from './components/ToastNotification.vue';
 import ExitConfirmDialog from './components/ExitConfirmDialog.vue';
@@ -39,8 +55,6 @@ import BootWelcome from './components/BootWelcome.vue';
 // FORGE-009 / P3a：三线新建浮层 + Bot/群侧栏（追加式接线，不替换既有项目树）
 import NewSessionDialog from './components/NewSessionDialog.vue';
 import BotOrgSidebar from './components/BotOrgSidebar.vue';
-import type { BotOption, GroupOption, TopicOption, EngineOption, BotOrgSession } from './botOrgApi.ts';
-import { listBots, listGroups, listTopics, listEngines, getGroup, createBotSession } from './botOrgApi.ts';
 // FORGE-009 / P3a 返工：后台问卷请求写共享表（岛按当前会话读，切回即回放）
 import {
   acceptSharedAskQuestion,
@@ -269,10 +283,15 @@ const botOrgTopics = ref<Record<string, TopicOption[]>>({});
 const botOrgGroupMembers = ref<Record<string, string[]>>({});
 const botOrgEngines = ref<EngineOption[]>([]);
 const unreadSessions = ref<Record<string, boolean>>({});
-/** 待处理徽标与岛同源：共享问卷表里仍有请求的会话（处理 / 取消 / 工具返回才消失） */
-const pendingSessions = computed<Record<string, boolean>>(() =>
-  Object.fromEntries(pendingAskSessionIds.value.map((id) => [id, true])),
-);
+/** 待处理徽标与岛同源：共享问卷表里仍有请求的会话（处理 / 取消 / 工具返回才消失）。
+    当前会话行不挂徽标——它的请求已直接显示在岛上，徽标只标记后台会话。 */
+const pendingSessions = computed<Record<string, boolean>>(() => {
+  const out: Record<string, boolean> = {};
+  for (const id of pendingAskSessionIds.value) {
+    if (id !== currentSessionId.value) out[id] = true;
+  }
+  return out;
+});
 const botNames = computed<Record<string, string>>(() =>
   Object.fromEntries(botOrgBots.value.map((b) => [b.botId, b.name])),
 );
@@ -840,17 +859,22 @@ async function loadSessions(): Promise<void> {
 async function loadBotOrg(): Promise<void> {
   try {
     const [bots, groups, engines] = await Promise.all([listBots(), listGroups(), listEngines()]);
-    botOrgBots.value = bots;
-    botOrgGroups.value = groups;
-    botOrgEngines.value = engines;
+    if (bots.ok) botOrgBots.value = bots.data.bots;
+    if (groups.ok) botOrgGroups.value = groups.data.groups;
+    if (engines.ok) botOrgEngines.value = engines.data;
+    const groupList = groups.ok ? groups.data.groups : [];
     const [topicPairs, memberPairs] = await Promise.all([
       Promise.all(
-        groups.map(async (g) => [g.groupId, await listTopics(g.groupId)] as const),
+        groupList.map(async (g) => {
+          const res = await listTopics(g.groupId);
+          return [g.groupId, res.ok ? res.data.topics : []] as const;
+        }),
       ),
       Promise.all(
-        groups.map(async (g) => {
+        groupList.map(async (g) => {
           const detail = await getGroup(g.groupId);
-          return [g.groupId, (detail?.members ?? []).map((m) => m.botId)] as const;
+          const members = detail.ok && detail.data ? detail.data.members : [];
+          return [g.groupId, members.map((m) => m.botId)] as const;
         }),
       ),
     ]);
@@ -877,12 +901,12 @@ async function onBotOrgCreated(sessionId: string): Promise<void> {
 
 /** Bot 行点击 = 直接开一个干净的新会话（原型旅程 ③） */
 async function onOpenBotSession(botId: string): Promise<void> {
-  try {
-    const created = await createBotSession(botId);
-    onBotOrgCreated(created.sessionId);
-  } catch {
-    showError(t('app.botNotFound'));
+  const created = await createBotSession(botId);
+  if (!created.ok) {
+    showError(created.message);
+    return;
   }
+  await onBotOrgCreated(created.data.sessionId);
 }
 
 /** 选中会话：清该会话的新消息徽标（§8.4）；待处理徽标随请求生命周期 */
@@ -1686,7 +1710,7 @@ onUnmounted(() => {
               <span>{{ t('app.archivedGroup') }}</span>
               <span data-testid="plain-archive-count">{{ archivedPlainSessions.length }}</span>
             </button>
-            <template v-if="showArchivedPlain">
+            <template v-if="showArchivedPlain || sessionSearchActive">
               <button
                 v-for="s in archivedPlainSessions"
                 :key="s.sessionId"

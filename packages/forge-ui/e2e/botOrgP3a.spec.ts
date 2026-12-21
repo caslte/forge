@@ -280,6 +280,8 @@ test('P3A-E2E-002 Bot 单聊：选 Bot → 创建 → Bot 视角出现该会话�
   await shot(page, '02-new-bot-1440.png');
   await page.locator('[data-testid="ns-create"]').click();
   await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  // 进入会话视图（不是只建了行）
+  await expect(page.locator('.conv-view')).toBeVisible();
   await page.locator('[data-testid="botorg-scope-bots"]').click();
   const sessions = await page.evaluate(() => window.__forgeMock!.getSessions());
   const botSession = sessions.find((s) => s.kind === 'bot');
@@ -305,6 +307,8 @@ test('P3A-E2E-003 群话题：选群 → 填标题/目标 → 创建 → 话题�
   await shot(page, '04-new-group-topic-1440.png');
   await page.locator('[data-testid="ns-create"]').click();
   await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  // 进入会话视图（不是只建了行）
+  await expect(page.locator('.conv-view')).toBeVisible();
   // 切走再切回：触发 Bot/群列表重取，新话题出现在群下
   await page.locator('[data-testid="botorg-scope-bots"]').click();
   await page.locator('[data-testid="botorg-scope-groups"]').click();
@@ -438,9 +442,16 @@ test('P3A-E2E-008 普通会话行徽标：项目树里的待处理 / 新消息�
   });
   const treeRowB = page.locator('.tree-session').filter({ hasText: '普通会话B' }).first();
   await expect(treeRowB.locator('[data-testid="tree-unread"]')).toBeVisible();
-  // 选中即清「新消息」（待处理跟请求生命周期，选中不清）
+  // 选中即清「新消息」
   await treeRowB.click();
   await expect(treeRowB.locator('[data-testid="tree-unread"]')).toHaveCount(0);
+  // 选中 A：当前会话行不挂待处理徽标（请求已显示在岛上），但请求本身不被清除
+  await treeRowA.click();
+  await expect(treeRowA.locator('[data-testid="tree-pending"]')).toHaveCount(0);
+  await expect(page.locator('.island-root .irow[data-kind="ask"]')).toBeVisible();
+  // 切回 B：A 的「待处理」重新出现 = 选中没有把请求清掉（生命周期跟请求走）
+  await treeRowB.click();
+  await expect(treeRowA.locator('[data-testid="tree-pending"]')).toBeVisible();
   await shot(page, '15-plain-badges-1440.png');
   health.assertHealthy();
 });

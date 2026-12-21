@@ -8,8 +8,8 @@
  */
 import { computed, ref, watch } from 'vue';
 import type { ProjectItem } from '../types';
-import type { BotOption, EngineOption, GroupOption } from '../botOrgApi.ts';
-import { createBotSession, createGroupTopic, createPlainSession } from '../botOrgApi.ts';
+import type { BotOption, EngineOption, GroupOption, BotOrgResult, CreatedSession } from '../botOrgApi';
+import { createBotSession, createGroupTopic, createPlainSession } from '../botOrgApi';
 import { useI18n } from '../i18n/index.ts';
 
 const { t } = useI18n();
@@ -66,26 +66,21 @@ watch(groupId, (id) => {
   participants.value = [...(props.groupMembers?.[id] ?? [])];
 });
 
-/** 把服务端错误翻成中文，不外漏裸错误码 */
-function friendlyError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  if (/1002/.test(message)) return t('app.botNotFound');
-  if (/1003/.test(message)) return t('app.createFailed');
-  if (/1005/.test(message)) return t('app.createFailed');
-  if (/1001/.test(message)) return t('app.createFailed');
-  if (/引擎/.test(message)) return t('app.engineUnavailable');
-  return t('app.createFailed');
-}
-
-async function finish(run: () => Promise<{ sessionId: string }>, kind: Tab): Promise<void> {
+/**
+ * 执行一次创建：统一信封版 API 失败时带 code + 中文 message，
+ * 直接展示 message（错误码映射在 botOrgApi 一处，不在这里维护第二套）。
+ */
+async function finish(run: () => Promise<BotOrgResult<CreatedSession>>, kind: Tab): Promise<void> {
   if (busy.value) return;
   busy.value = true;
   error.value = '';
   try {
     const created = await run();
-    emit('created', created.sessionId, kind);
-  } catch (err) {
-    error.value = friendlyError(err);
+    if (!created.ok) {
+      error.value = created.message;
+      return;
+    }
+    emit('created', created.data.sessionId, kind);
   } finally {
     busy.value = false;
   }

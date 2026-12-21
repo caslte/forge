@@ -9,7 +9,7 @@
  * 因此统一「goto → seed → reload → 再 seed」，保证 App 启动时拿得到会话列表。
  */
 import { test, expect, type Page } from '@playwright/test';
-import { attachHealthGuards, waitForMock } from './helpers/index';
+import { attachHealthGuards, waitForMock, expandAllProjects } from './helpers/index';
 
 declare global {
   interface Window {
@@ -113,8 +113,36 @@ async function openTopic(page: Page, topicId: string, archived = false): Promise
   await expect(page.locator('[data-test="topic-head"]')).toBeVisible();
 }
 
+/**
+ * 选中会话（按别名）。
+ *
+ * P3a 起项目树只收普通会话：Bot 会话在 Bot 视角、归档普通会话在「已归档」折叠组，
+ * 且切到 Bot 视角后项目树是 v-show 隐藏的。故按 项目树 → 归档组 → Bot 视角 查找，
+ * 需要时切回会话视角并展开项目。只改导航方式，不改用例断言。
+ */
 async function selectSession(page: Page, alias: string): Promise<void> {
-  await page.locator('.tree-session', { hasText: alias }).first().click();
+  const toSessions = async (): Promise<void> => {
+    await page.locator('[data-testid="botorg-scope-sessions"]').click();
+    await expandAllProjects(page);
+  };
+  const tree = page.locator('.tree-session', { hasText: alias }).first();
+  if ((await tree.count()) > 0) {
+    if (!(await tree.isVisible())) await toSessions();
+    await tree.click();
+    return;
+  }
+  await toSessions();
+  const archiveToggle = page.locator('[data-testid="plain-archive-toggle"]');
+  if ((await archiveToggle.count()) > 0) {
+    if ((await archiveToggle.getAttribute('aria-expanded')) !== 'true') await archiveToggle.click();
+    const archived = page.locator('.plain-archive-row', { hasText: alias }).first();
+    if ((await archived.count()) > 0) {
+      await archived.click();
+      return;
+    }
+  }
+  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  await page.locator('[data-testid^="botorg-session-"]', { hasText: alias }).first().click();
 }
 
 /** 右栏默认收起；需要右栏内容的用例显式打开 */

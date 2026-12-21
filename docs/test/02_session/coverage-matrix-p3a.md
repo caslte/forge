@@ -3,7 +3,7 @@
 > 模块：02 会话管理（FORGE-009 / P3a 增量：新建三线浮层 / 左侧栏三线导航 / 搜索 / 归档折叠 / 多会话并发未读）
 > 来源：P0 契约 `docs/plan/mvp-bot-org-p0-contract.md` §2.1、§2.4、§8.4；`docs/api/02_session.md`、`docs/api/14_bot_group_topic.md`、`docs/api/13_agent.md`；
 > 原型 `prototypes/bot-org-v2.html` 与 `_pm/forge/bot-org-prototype-shots/delivery-v2.md` 六段旅程 ①⑤⑥
-> 状态：已交付待复测（`dev-v0.3.0-wt6`，基于 `d0d8bed`；QA2 首轮判「不可签字」，本表含返工记录，见文末）
+> 状态：已交付待复测（`dev-v0.3.0-wt6`，基于 `5259810`；QA2 首轮判「不可签字」，本表含返工记录，见文末）
 > **为什么是增补文件**：同 `coverage-matrix-p2b.md`，旧矩阵是 PRD-02 既有 AC 口径的列式矩阵；本轮 UI 增量尚无 PRD 稳定 AC（P3 结束后统一补），单独承载避免搬动未改动 AC。
 > 层级映射：E2E = Playwright（`packages/forge-ui/e2e/botOrgP3a.spec.ts`，mock-backend）；unit = 既有 UI 单测回归 + 问卷共享入口新增单测（本卡无 UI 组件测试设施）
 
@@ -86,7 +86,7 @@
 | P3A-05 | 归档折叠 | 状态渲染 / 数据一致性 | Bot 会话、话题、普通会话 | P0 | 是 | — | — | P3A-E2E-005、P3A-E2E-007 | P3A-01 / P3A-04 | — | 计数各为 1（不重复）；展开见行与「已归档」 | 普通会话从项目树移入归档组 |
 | P3A-06 | 并发未读 | 状态渲染 / 数据一致性 | A 流式中切 B，A 请求、切回 A、工具返回 | P0 | 是 | — | — | P3A-E2E-006 | P3A-02 | BC-P3A-05 | A 后台完成可见；A 行徽标；B 岛无 A 请求；**切回 A 岛回放请求 + 请求卡可见**；工具返回后徽标与岛行消失 | 未读 v1 只存内存 |
 | P3A-07 | 1024 布局 | 布局完整性 | 浮层 / 三线侧栏 / 搜索 / 归档 | P0 | 是 | — | — | P3A-E2E-007 | P3A-03 / P3A-04 / P3A-05 | BC-P3A-03 | `scrollWidth ≤ clientWidth` 四次；16 张截图 | 1440 截图在 001–005 / 008 |
-| P3A-08 | 普通会话行徽标 | 状态渲染 | 项目树里普通会话的待处理 / 新消息 | P0 | 是 | — | — | P3A-E2E-008 | P3A-06 | — | 待处理徽标可见；后台 streaming → 新消息徽标；选中清「新消息」（不清「待处理」） | 与 Bot / 话题行同一套徽标 |
+| P3A-08 | 普通会话行徽标 | 状态渲染 | 项目树里普通会话的待处理 / 新消息 | P0 | 是 | — | — | P3A-E2E-008 | P3A-06 | — | 待处理徽标可见；后台 streaming → 新消息徽标；选中清「新消息」；当前会话行不挂「待处理」（请求在岛上显示），切走后徽标仍在 | 与 Bot / 话题行同一套徽标 |
 
 ---
 
@@ -113,7 +113,7 @@
 |---|---|
 | 功能点设计覆盖 | 8/8 = 100% |
 | 风险维度设计覆盖（前端层适用项） | 7/7 = 100% |
-| 必测场景覆盖 | 10/10 = 100%（基线表 10 行，含 P3A-08） |
+| 必测场景覆盖 | 9/9 = 100% 设计覆盖；其中**自动化 8/9**（无群空态只有组件分支 + 人工核对，P1） |
 | P0 覆盖 | 100%（P3A-01~08 全 P0） |
 | P1 覆盖 | 无群空态**未自动化**（P3b 建群入口未合入，只有组件分支 + 人工核对）→ 该行不计入自动化覆盖 |
 | 连带验证覆盖 | 100%（8 个功能点均挂关联验证 ID） |
@@ -121,15 +121,19 @@
 
 ## 回归项
 
-| 层 | 判据 | 本轮实测 |
+| 层 | 判据 | 本轮实测（rebase 到 `5259810` 后） |
 |---|---|---|
-| `@forge/ui` 单测 | 665 不回归 + 新增 4 条（问卷共享入口） | **669 pass / 0 fail** |
+| `@forge/ui` 单测 | 主干 672 不回归 + 新增 4 条（问卷共享入口） | **676 pass / 0 fail** |
 | P3a e2e | 8 条全过 | **8 passed**（端口 51734） |
-| 完整 e2e | 不回归（基线 290 passed / 2 failed / 2 skipped） | **291 passed / 2 failed / 2 skipped**（rebase 前全量）；rebase 后 `P3a + sessionTime` **11 passed**（`SESSION-TIME-001` 已随 FORGE-012 转绿）。剩余两条非本分支引入：`codeExplorer E-CE-29`（单独重跑即过，偶发） |
-| `@forge/core` | 不回归 | **770 tests / 769 pass / 1 fail**：唯一失败 `U-MR-017`（P2c 用例硬编码 `added: 2026-12-21`，跨零点后必红；**主干同样失败**，已另立 FORGE-013） |
-| `@forge/extensions` | 不回归 | 150/150 |
-| `@forge/desktop` | 不回归 | 529 tests（526 pass + 3 skip） |
-| 全仓 typecheck | 4 包 0 | 4 包 0 |
+| P3b e2e | 10 条不回归 | **10 passed**（同端口；`selectSession` 助手按新导航适配：项目树 → 归档组 → Bot 视角，断言未改） |
+| sessionTime + freeSession | 11 条不回归 | **11 passed**（sessionTime 3 + freeSession 8） |
+| ISLAND-E2E-008 | 1024 几何不回归 | **1 passed** |
+| `@forge/core` | 主干 783 不回归 | **783/783** |
+| `@forge/extensions` | 150 不回归 | **150/150** |
+| `@forge/desktop` | 533（530 + 3 skip）不回归 | **533 tests（530 pass + 3 skip）** |
+| 全仓 typecheck | 4 包 0 | **4 包 0** |
+| 完整 e2e | 305 条不回归 | **302 passed / 1 failed / 2 skipped**（9.6m）；唯一失败 `codeExplorer E-CE-29`（已知偶发，单独重跑即过，非本卡引入） |
+| `git diff --check` | 0 | **0** |
 
 ## 未覆盖项与原因
 
@@ -151,3 +155,20 @@
 | P1-3 后台 ask 请求切回会话后丢失 | 问卷状态仓加共享入口，App 层按 sessionId 存请求对象，切回自动回放到岛 | `askQuestionStore.ts`、`App.vue`、E2E-006 |
 | P1-4 E2E 断言不成立（缺 `timeoutMs`、选择器不存在、标题与断言不符） | 改合法载荷（`options` 必须是 `{label, description}`）、改真实选择器、补「切回可见请求」与「工具返回后消失」断言、001/002/003 断言真正进入会话 | `botOrgP3a.spec.ts` |
 | P2 参与者显示 botId / Bot 角色不可见 / 类型失真 / 样式令牌 / 硬编码中文 / 文档计数 | 逐条修 | `NewSessionDialog.vue`、`BotOrgSidebar.vue`、`botOrgApi.ts`、`app.ts`、本表 |
+
+---
+
+## 最终 rebase 与 6 条 P2（QA2 于 `e08c4c2` 条件签）
+
+rebase 到 `5259810`（含 P3b / P3c / FORGE-013）后，`botOrgApi.ts` 与 P3b 信封版统一（同一份错误码中文映射，无第二套信封）。
+
+| QA 意见 | 处理 | 落地位置 |
+|---|---|---|
+| ① 会话视角搜索命中已归档普通会话时不展开归档组 | 归档组渲染条件改为 `showArchivedPlain || sessionSearchActive` | `App.vue` |
+| ② 当前会话行也显示「待处理」徽标 | 徽标按 `currentSessionId` 过滤当前行（请求已直接显示在岛上） | `App.vue`（`pendingSessions`） |
+| ③ E2E-002/003 没断言进入会话 | 补 `.conv-view` 可见断言 | `botOrgP3a.spec.ts` |
+| ④ E2E-008 没断「选中不清待处理」 | 选中 A（当前行无徽标、岛显示请求）→ 切回 B，断言 A 的待处理徽标重新出现 | `botOrgP3a.spec.ts` |
+| ⑤ 必测 10/10 与表 9 行不一致、P1 未自动化仍写 100% | 改为「9/9 设计覆盖、自动化 8/9」；P1 写明未自动化 | 本文件「覆盖率统计」 |
+| ⑥ 矩阵头仍写基于 `d0d8bed`；「tool.completed 才释放」与语义不一致 | 头改 `5259810`；徽标语义统一为「不因选中而清，工具返回才释放；当前会话行不挂徽标」 | 本文件头、P3A-06 / P3A-08 行、`docs/prd/02_session_management.md` |
+
+**冲突适配（非改 P3b 逻辑）**：P3b e2e 的 `selectSession` 助手改为按新导航查找（项目树 → 已归档组 → Bot 视角），断言与用例意图未改；3 条失败用例（P3B-E2E-001/007/010）恢复 10/10。
