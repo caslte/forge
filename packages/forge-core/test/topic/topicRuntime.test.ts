@@ -713,3 +713,22 @@ test('U-P4-MSG-001 成员日志写入后发 topic.message（与 jsonl 同步）'
   assert.equal(payload.role, 'member');
   assert.ok(payload.seq >= 1);
 });
+
+test('U-P4-BOT-002 删 Bot 撞上 spawn 回执窗口：回执回来后用真 id 停，不成孤儿', async () => {
+  const env = makeEnv();
+  let release!: (v: { ok: true; agentId: string }) => void;
+  env.spawnImpl = () => new Promise((resolve) => { release = resolve; });
+  const pending = env.runtime.dispatch({
+    sessionId: env.sessionId,
+    topicId: env.topicId,
+    groupId: env.groupId,
+    botIds: [env.botIds[0]!],
+    text: 'x',
+  });
+  await new Promise((r) => setImmediate(r));
+  env.runtime.stopBotRuns(env.botIds[0]!);
+  release({ ok: true, agentId: 'ag-real' });
+  await pending;
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(env.stops, ['ag-real'], '占位期间被停，回执后必须停真成员');
+});

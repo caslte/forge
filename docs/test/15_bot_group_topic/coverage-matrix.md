@@ -215,3 +215,24 @@
 | P4-PRB-002 | 回灌走 sendCustomMessage(custom/display/details, triggerTurn:true)，无新 user 条目 | 回灌通道 | 探针 |
 
 反向验证（改坏→红→还原→绿）：MEN、CLAIM、DSP、RESTART、GATE 各 1 条实跑；LOG、INJ、BATCH 在开发过程中先红后修（seq 续号、截断预算、同 tick 双注入）。
+
+### P4a 返工后补充（`a357675` 之后的用例，以此表为准）
+
+上表是首轮清单；QA 两轮复测后新增/加强了以下用例，旧表未列的一律以本表为准。
+
+| 用例组 | 用例 | 覆盖点 | 类型 |
+|---|---|---|---|
+| U-P4-DSP-011 | 归档与在途 spawn 竞态：丢弃回执、用真 id 停、不补发 queued | 归档 | unit |
+| U-P4-DSP-012 | 重启后已归档话题 `dispatchForSession` → 1007 | 归档门禁 | unit |
+| U-P4-DSP-013 | 非参与者派活 → 1001 不 spawn | 派活校验 | unit |
+| U-P4-BATCH-007 | 摘要总长 ≤6000（含截断标注） | 摘要 | unit |
+| U-P4-BOT-001/002 | 删 Bot 只停它的 run、不置锁；回执窗口内删 Bot 仍停真 id | 生命周期 | unit |
+| U-P4-MSG-001 | 成员日志写入后发 `topic.message` | 事件 | unit |
+| U-P4-GATE-003~005 | 先 ingest 后 mark 不拖 done；`session/archiveSession` 触发钩子 | 门控/归档 | unit |
+| U-P4-INJ-007~010 | 真实记忆哨兵（私有记忆不入群话题）、顺序、每轮现算、只取最终一条 | 注入 | unit |
+| U-P4-RPC-001/002 | 1010 信封 `data.conflicts`（含 requestedBy）；getMessages 1001/1002、归档可回看 | RPC | unit |
+| P4-INT-007~009 | 回灌空闲时 await 返回即完成、triggerTurn:false 不登记、已在 streaming 走 steer 不补发 | 回灌时序 | 集成（adapter） |
+| P4-CORE-001~004 | 穿过 `createForgeCore`：事件四路径；onMessage 去重；两批串行；session 归档停成员/stopped/认领/runtime | 装配 | 集成（真装配） |
+| U-MB 扩展 | `extraSystemBlocks`：真实记忆哨兵、已有记忆头仍拼、每轮现算 | 注入 | unit（extensions） |
+
+反向验证：MEN / CLAIM / DSP / RESTART / GATE 各 1 组实跑「红→绿」；LOG / INJ / BATCH / MSG / P4-INT-007 / DSP-012 在开发与 QA 复测中先红后修。

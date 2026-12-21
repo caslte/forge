@@ -395,12 +395,6 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
   private completionHandler: TurnCompletionHandler | undefined;
   /** 主轮完成回调（wu-06 done 门控）：prompt 解析后调用，转发到 subagentService.notifyMainTurnEnd */
   private mainTurnEndHandler: ((sessionId: string) => void) | undefined;
-  /**
-   * 由 `sendCustomMessage(triggerTurn:true)` 起的轮次（P4a 回灌）：这些轮次不经过
-   * `prompt` 的完成路径，收尾要在 `agent_end` 时补发主轮完成，否则会话状态永远
-   * 停在 streaming（QA P1-5）。
-   */
-  private readonly customTurnPending = new Set<string>();
 
   private readonly factory: PiAgentSessionFactory<MinimalPiSession>;
   private readonly resolveModel: (model: string) => Promise<unknown>;
@@ -1162,10 +1156,7 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
     }
     const candidates = agents
       .filter((a) => a.type === type)
-      .filter((a) => {
-        const status = a.status ?? '';
-        return status !== 'completed' && status !== 'failed' && status !== 'stopped';
-      })
+      .filter((a) => !SUBAGENT_TERMINAL_STATUSES.has(a.status ?? ''))
       .filter((a) => (isAgentClaimed?.(a.id) ?? false) === false)
       // queued 记录没有 startedAt：用创建时间兜底（QA P2-7），否则超时后已排队的成员会被判失败成孤儿
       .filter((a) => (a.startedAt ?? a.createdAt ?? 0) >= sentAt - 1000)
@@ -1198,10 +1189,16 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
       ) => Promise<void>;
     };
     if (typeof session.sendCustomMessage !== 'function') return false;
+    // 真实 pi 语义（QA P1-1，agent-session.js _startRun）：
+    // - 空闲时 triggerTurn 会 await 整轮，agent_end 在 promise resolve **之前**发出，
+    //   所以「await 返回」= 这一轮已经跑完，完成信号要在这里补发，等之后的 agent_end 永远等不到；
+    // - 已在 streaming 时 pi 走 steer，不产生新轮，**不能**补发 mainTurnEnd。
+    const wasStreaming = session.isStreaming === true;
     try {
       await session.sendCustomMessage(payload, { triggerTurn: opts?.triggerTurn ?? true });
-      // triggerTurn 起的轮次不经过 prompt 完成路径：登记后在 agent_end 补发主轮完成
-      if (opts?.triggerTurn ?? true) this.customTurnPending.add(sessionId);
+      if ((opts?.triggerTurn ?? true) && !wasStreaming) {
+        this.mainTurnEndHandler?.(sessionId);
+      }
       return true;
     } catch (err) {
       console.warn(`[piConversationAdapter] sendCustomMessage 失败: ${sessionId}`, err);
@@ -1629,12 +1626,6 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
     }
 
     // 兜底：agent/turn 级错误（超时/网络拒绝等）也需透传
-    if (event.type === 'agent_end') {
-      // 回灌起的轮次收尾（不经过 prompt 完成路径）：补发主轮完成 → done 门控。
-      if (this.customTurnPending.delete(sessionId)) {
-        this.mainTurnEndHandler?.(sessionId);
-      }
-    }
     if (
       (event.type === 'agent_end' || event.type === 'turn_end') &&
       typeof (event as { errorMessage?: unknown }).errorMessage === 'string' &&
@@ -1949,6 +1940,15 @@ function extractGoalUiRequestPayload(raw: unknown): PiGoalUiRequestPayload | nul
     timeoutMs: raw.timeoutMs,
   };
 }
+
+/** 子代理终态（pi-subagents `AgentRecord.status`：completed/steered/aborted/stopped/error） */
+const SUBAGENT_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
+  'completed',
+  'steered',
+  'aborted',
+  'stopped',
+  'error',
+]);
 
 /** 从原始事件里取 agentId（活动事件用；取不到返回 null） */
 function extractAgentId(raw: unknown): string | null {

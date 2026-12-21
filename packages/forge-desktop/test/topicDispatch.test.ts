@@ -60,6 +60,7 @@ interface Harness {
   activities: Array<{ sessionId: string; agentId: string }>;
   mainTurnEnds: string[];
   emitTo: (sid: string, event: unknown) => void;
+  setStreaming: (value: boolean) => void;
 }
 
 function makeHarness(): Harness {
@@ -70,6 +71,7 @@ function makeHarness(): Harness {
   const state = { subscribes: 0 };
   const sessionListeners = new Map<string, (event: unknown) => void>();
   const mainTurnEnds: string[] = [];
+  const streaming = { value: false };
 
   const factory = async (options: { sessionId?: string }) => {
     factoryCalls.push({ sessionId: options.sessionId, options: options as unknown as Record<string, unknown> });
@@ -85,7 +87,9 @@ function makeHarness(): Harness {
       prompt: async () => undefined,
       abort: async () => undefined,
       sendCustomMessage: async () => undefined,
-      isStreaming: false,
+      get isStreaming() {
+        return streaming.value;
+      },
     };
     return {
       session,
@@ -127,6 +131,9 @@ function makeHarness(): Harness {
     activities,
     mainTurnEnds,
     emitTo: (sid: string, event: unknown) => sessionListeners.get(sid)?.(event),
+    setStreaming: (value: boolean) => {
+      streaming.value = value;
+    },
   } as Harness;
 }
 
@@ -213,7 +220,7 @@ test('P4-INT-006 无 agentId 的活动事件忽略（不能瞎重置）', async 
   assert.equal(h.activities.length, 0);
 });
 
-test('P4-INT-007 回灌起的轮次也走主轮完成：agent_end 后 mainTurnEnd 一次', async () => {
+test('P4-INT-007 回灌轮（空闲）在 await 返回时即完成：mainTurnEnd 一次', async () => {
   const h = makeHarness();
   await h.adapter.sendMessage('s1', 'hi', { sessionId: 's1' });
   const ok = await h.adapter.sendCustomMessage(
@@ -222,11 +229,9 @@ test('P4-INT-007 回灌起的轮次也走主轮完成：agent_end 后 mainTurnEn
     { triggerTurn: true },
   );
   assert.equal(ok, true);
-  // sendMessage 本身那一轮已结束（基线 1）
-  assert.equal(h.mainTurnEnds.length, 1, '回灌前不额外结束');
-  h.emitTo('s1', { type: 'agent_end' });
+  // 真实 pi：agent_end 在 sendCustomMessage resolve 之前；await 返回即本轮结束
   assert.deepEqual(h.mainTurnEnds, ['s1', 's1'], '回灌轮收尾必须补发主轮完成');
-  // 再收一次不重复
+  // 迟到的 agent_end 不重复
   h.emitTo('s1', { type: 'agent_end' });
   assert.deepEqual(h.mainTurnEnds, ['s1', 's1']);
 });
@@ -239,6 +244,18 @@ test('P4-INT-008 triggerTurn:false 不登记轮次', async () => {
     { customType: 'forge-note', content: '只记录', display: true },
     { triggerTurn: false },
   );
-  h.emitTo('s1', { type: 'agent_end' });
   assert.deepEqual(h.mainTurnEnds, ['s1'], '只有 sendMessage 那一轮，回灌不登记');
+});
+
+test('P4-INT-009 调用时已在 streaming：pi 走 steer 不产生新轮，不补发 mainTurnEnd', async () => {
+  const h = makeHarness();
+  await h.adapter.sendMessage('s1', 'hi', { sessionId: 's1' });
+  h.setStreaming(true);
+  const ok = await h.adapter.sendCustomMessage(
+    's1',
+    { customType: 'forge-topic-summary', content: '汇总', display: true },
+    { triggerTurn: true },
+  );
+  assert.equal(ok, true);
+  assert.deepEqual(h.mainTurnEnds, ['s1'], 'steer 不产生新轮，不得补发完成');
 });

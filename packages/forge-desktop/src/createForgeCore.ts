@@ -754,13 +754,12 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       if (session !== undefined && typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
         return { ok: false as const, code: 1007 as const, message: '该话题已归档，只读' };
       }
-      // 写 user 日志
-      await topicLog.append(topicId, { role: 'user', text: content, sourceSessionId: sid });
-      eventBus.emit('topic.message', {
-        topicId,
-        sessionId: sid,
-        ...(topicLog.read(topicId).entries.at(-1) ?? {}),
-      });
+      // 写 user 日志：用 append 的返回值发事件，**不回读**（read 默认只取前 100 条，
+      // 长话题里回读会拿到旧条目，QA P1-2）。
+      const logged = await topicLog.append(topicId, { role: 'user', text: content, sourceSessionId: sid });
+      if (logged.ok) {
+        eventBus.emit('topic.message', { topicId, sessionId: sid, ...logged.entry });
+      }
       // 用户消息一进话题就记「待起轮」：即使没有 @，管理员轮次没起之前也不许摘要抢先
       // （QA P2-9）。
       topicRuntime.noteUserMessage(sid);
@@ -925,16 +924,18 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       await conversationAdapter.stopSubagent(sessionId, agentId);
     },
     injectAdmin: async (sessionId: string, req) => {
+      // 真实 pi 的时序（QA P1-1）：sendCustomMessage 在空闲时会 await 整轮，
+      // 所以必须在调用**之前**置 streaming（之后置会把已结束的轮次永远按在 streaming）。
+      // 失败则回滚到原状态。
+      const prev = conversationService.getStatus(sessionId);
+      conversationService.setStatus(sessionId, 'streaming');
       const injected = await conversationAdapter.sendCustomMessage(
         sessionId,
         { customType: req.customType, content: req.content, display: req.display, details: req.details },
         { triggerTurn: true },
       );
-      if (injected) {
-        // 回灌起的轮次也必须进状态机（QA P1-5）：置 streaming。
-        // done 门控的重置由 onStatusChange('streaming') 统一做（同普通发送），
-        // 轮次结束由 adapter 的 agent_end 走 onMainTurnEnd → done。
-        conversationService.setStatus(sessionId, 'streaming');
+      if (!injected) {
+        conversationService.setStatus(sessionId, prev === 'streaming' ? 'streaming' : 'done');
       }
       return injected;
     },
