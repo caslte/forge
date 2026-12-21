@@ -16,7 +16,6 @@
 | 12 | 内置代码浏览器 | test/12_code_explorer/coverage-matrix.md | 已确认（含扩展 CE-S11）| unit.md（diff 解析/树聚合/布局降级/取数编排/头像派生）+ api.md（CE-S11 三 RPC，**真 git 仓库 fixture**）+ e2e.md（三视图/提交详情/两级取数时序/空态）| 12 |
 | 13 | 引擎管理（引擎清单 / 能力表 / 会话路由 / 常驻记忆注入） | test/13_agent/coverage-matrix.md | 待 QA 复测（P1b 已与 P1a 合并后接线：生产装配 + 改用 P1a 解析）| 内嵌矩阵（unit U-AG-001~022 / U-MB-001~022 + API A-AG-001~003，共 47 行）；无 e2e（引擎下拉与右栏记忆属 P3）| —（契约 §8.1/§3.6，PRD 待 P3 补） |
 | 14 | 首次使用指引蒙层 | test/14_onboarding/coverage-matrix.md | 已确认（2026-10-09 随代码交付）| e2e.md（逐步骤量洞/卡片 rect、锚点可见性探针、红探针记录、实拍脚本）；unit 内嵌矩阵（`resolveStartupFlags` 5 例）| 14 |
-<<<<<<< HEAD
 | 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 存储 + P1b 注入 + **P2c 写工具与自动复盘已实现并完成返工**（FORGE-008，2026-12-21）+ **P3c pi-memory 清理 / 旧记忆只读入口 / 自动复盘开关**（FORGE-011，2026-12-21）| 矩阵内嵌 unit/API/UI 共 **111 行**（P1a 26 + P2c 52 + 返工 16 + P3c 17），列含必测 / 关联验证 ID / 边界契约 ID；第 0 步关系网含写工具三路径 / 复盘 / 游标 / 模型调用 / 重试 / 旧记忆只读 / 开关，BC-01~08；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块**；P3c 增补见下方变更说明（旧记忆只读 / 开关 / 子代理模板） | 无（P3 建 Bot/群 UI 时补 AC） |
 | 15 | Bot / 群 / 话题（存储、API 与 UI） | test/15_bot_group_topic/coverage-matrix.md | P2a 后端已实现并复测（FORGE-006）；P3b UI 已实现（FORGE-010，2026-12-21，e2e 通过）| 矩阵内嵌 unit/API/E2E（后端 20 行 = AC-BG-001~018 + 013a/013b，后端 15 维全适用；UI 段 10 行 = AC-BG-019~026 + 错误码映射 + 空数据防护，前端 6 维全适用）；unit U-BOT/U-GRP/U-TOP + API U-RPC-BGT 共 34 条 + UI unit U-BO-001~007 + E2E P3B-E2E-001~010 | 15 |
 
