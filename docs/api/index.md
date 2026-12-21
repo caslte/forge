@@ -29,6 +29,10 @@ forge-core 暴露 **方法（Method）+ 事件（Event）** 两类接口，**不
 | 1004 | provider 未配置 |
 | 1005 | 信任未通过 |
 | 1006 | 模型连通性测试失败（网络/超时/鉴权/模型不可用；message 不含密钥，见 api/05_model.md §10） |
+| 1007 | 会话已归档（只读，写操作被拒；UI 显示「该会话已归档，只读」） |
+| 1008 | 超出字数上限（记忆条目 >300 字 / 作用域超出上限，见 api/12_memory.md） |
+| 1009 | 文件已被外部修改（记忆文件 mtime 与调用方读到的不一致，需重读） |
+| 1010 | 文件认领冲突（`data.conflicts: [{ path, botId }]`，见契约 §2.1 认领表） |
 | 4090 | skill 同名冲突待用户确认（data.conflictPath；正常分支，UI 弹确认后带 overwrite=true 重调） |
 | 6001 | git 切换失败（data.stderr 附 git 原始错误） |
 | 6002 | 组件更新失败（data.output 附更新器输出尾部） |
@@ -54,6 +58,7 @@ forge-core 暴露 **方法（Method）+ 事件（Event）** 两类接口，**不
 | 08 | UI 国际化 | —（纯前端，无 RPC 接口） | 已实现 | 08 |
 | 09 | Skill 管理 | api/09_skill.md | 已确认 | 09 |
 | 11 | Git 提交与推送 | api/11_git_commit_push.md | 已确认 | 11 |
+| 12 | 记忆（user / Bot / 群三作用域） | api/12_memory.md | 已实现（FORGE-004 P1a：存储与 RPC 骨架；工具与自动复盘见 P2/P2b） | 多 Bot 群聊 MVP |
 
 ### goal 通道（模块 03 内的 pi-goal 宿主适配）
 

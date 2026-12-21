@@ -1,0 +1,265 @@
+/**
+ * 记忆存储单测（契约 §1.3 / §3.6.3 / §3.6.4）。
+ *
+ * 覆盖：三作用域路径、读写往返、mtime 冲突 1009、超上限 1008、满额溢流到 earlier.md、
+ * pinned 不被移出、pinned 不可删、recall 过滤与上限、路径穿越防护、per-scope 串行写队列。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MemoryStore, type MemoryScope } from '../../src/memory/memoryStore.ts';
+import { parseMemoryFile } from '../../src/memory/memoryFormat.ts';
+
+/** 临时 userData 目录 */
+function makeRoot(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'forge-memory-store-'));
+}
+
+/** 清理临时目录 */
+function cleanup(dir: string): void {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** 生成指定长度的正文 */
+function textOf(length: number): string {
+  return '记'.repeat(length);
+}
+
+const USER: MemoryScope = { kind: 'user' };
+const BOT: MemoryScope = { kind: 'bot', botId: 'bot-1' };
+const GROUP: MemoryScope = { kind: 'group', groupId: 'group-1' };
+
+test('U-MEM-101 三作用域路径：user / bot / group 各自独立文件', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const user = store.resolve(USER);
+    const bot = store.resolve(BOT);
+    const group = store.resolve(GROUP);
+    assert.ok(user.ok && bot.ok && group.ok);
+    assert.equal(user.data.filePath, path.join(root, 'agent', 'memory', 'MEMORY.md'));
+    assert.equal(bot.data.filePath, path.join(root, 'memory', 'bots', 'bot-1', 'MEMORY.md'));
+    assert.equal(group.data.filePath, path.join(root, 'memory', 'groups', 'group-1', 'MEMORY.md'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-102 读不存在的文件返回空内容与 mtime=null', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const read = await store.read(USER);
+    assert.ok(read.ok);
+    assert.equal(read.data.text, '');
+    assert.deepEqual(read.data.entries, []);
+    assert.equal(read.data.mtimeMs, null);
+    assert.equal(read.data.chars, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-103 写后读：条目落盘、mtime 回传、正文可再解析', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const write = await store.write(USER, '- 用户偏好中文回复 [id: a1b2c3d4; source: user; added: 2026-12-21]\n');
+    assert.ok(write.ok);
+    assert.equal(write.data.entries.length, 1);
+    assert.ok(typeof write.data.mtimeMs === 'number');
+    const read = await store.read(USER);
+    assert.ok(read.ok);
+    assert.match(read.data.text, /用户偏好中文回复/);
+    assert.equal(read.data.entries[0]?.id, 'a1b2c3d4');
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-104 mtime 冲突：外部改动后按旧 mtime 保存返回 1009', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const first = await store.write(USER, '- 第一条 [id: 11111111; source: user]\n');
+    assert.ok(first.ok);
+    const stale = first.data.mtimeMs;
+    // 外部改动（模拟另一进程/编辑器写入）
+    fs.writeFileSync(path.join(root, 'agent', 'memory', 'MEMORY.md'), '- 外部改动 [id: 22222222]\n', 'utf8');
+    fs.utimesSync(path.join(root, 'agent', 'memory', 'MEMORY.md'), new Date(), new Date(Date.now() + 5000));
+    const conflict = await store.write(USER, '- 第二条 [id: 33333333; source: user]\n', {
+      expectedMtimeMs: stale,
+    });
+    assert.equal(conflict.ok, false);
+    assert.equal(!conflict.ok && conflict.code, 1009);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-105 全量写超上限返回 1008（user 32000）', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const lines: string[] = [];
+    for (let i = 0; i < 120; i += 1) {
+      lines.push(`- ${textOf(290)} [id: ${i.toString(16).padStart(8, '0')}; source: user]`);
+    }
+    const tooLong = await store.write(USER, `${lines.join('\n')}\n`);
+    assert.equal(tooLong.ok, false);
+    assert.equal(!tooLong.ok && tooLong.code, 1008);
+    assert.match(!tooLong.ok ? tooLong.message : '', /32000/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-106 单条超 300 字写入返回 1008', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const tooLong = await store.write(BOT, `- ${textOf(301)} [id: abcdef01; source: user]\n`);
+    assert.equal(tooLong.ok, false);
+    assert.equal(!tooLong.ok && tooLong.code, 1008);
+    assert.match(!tooLong.ok ? tooLong.message : '', /300/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-107 append 满额：最旧非 pinned 移到 earlier.md，pinned 保留', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const pinned = await store.append(BOT, {
+      text: '钉扎：永远保留的规则',
+      source: 'user',
+      pinned: 'user',
+    });
+    assert.ok(pinned.ok);
+    // bot 上限 8000：单条约 320 字 → 追加 30 条必然触发溢流
+    for (let i = 0; i < 30; i += 1) {
+      const appended = await store.append(BOT, { text: `${textOf(280)}#${i}`, source: 'user' });
+      assert.ok(appended.ok);
+    }
+    const read = await store.read(BOT);
+    assert.ok(read.ok);
+    assert.ok(read.data.chars <= 8000, `chars=${read.data.chars} 应不超过 8000`);
+    assert.ok(read.data.entries.some((entry) => entry.pinned === 'user'), 'pinned 条目必须保留');
+    const earlierPath = path.join(root, 'memory', 'bots', 'bot-1', 'earlier.md');
+    assert.ok(fs.existsSync(earlierPath), 'earlier.md 应已生成');
+    assert.ok(parseMemoryFile(fs.readFileSync(earlierPath, 'utf8')).length > 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-108 pinned 条目不可被 forget 删除', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const pinned = await store.append(GROUP, {
+      text: '群规：先定接口',
+      source: 'user',
+      pinned: 'user',
+    });
+    assert.ok(pinned.ok);
+    const removed = await store.remove(GROUP, { substring: '群规' });
+    assert.equal(removed.ok, false);
+    assert.equal(!removed.ok && removed.code, 1002);
+    const read = await store.read(GROUP);
+    assert.ok(read.ok);
+    assert.equal(read.data.entries.length, 1);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-109 forget 按 id 删除普通条目', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const first = await store.append(GROUP, { text: '临时记忆 A', source: 'user' });
+    assert.ok(first.ok);
+    const target = first.data.entries[0];
+    assert.ok(target);
+    const removed = await store.remove(GROUP, { id: target.id });
+    assert.ok(removed.ok);
+    assert.equal(removed.data.entries.length, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-110 recall：子串匹配、跳过过期、最多 20 条、新的在前', async () => {
+  const root = makeRoot();
+  try {
+    const memory = new MemoryStore(root);
+    for (let i = 0; i < 25; i += 1) {
+      const appended = await memory.append(GROUP, { text: `接口约定 #${i}`, source: 'user' });
+      assert.ok(appended.ok);
+    }
+    await memory.append(GROUP, { text: '接口约定 已过期', source: 'user', until: '2020-01-01' });
+    const recalled = await memory.recall(GROUP, '接口约定');
+    assert.ok(recalled.ok);
+    assert.equal(recalled.data.total, 25);
+    assert.equal(recalled.data.entries.length, 20);
+    assert.match(recalled.data.entries[0]?.text ?? '', /#24/);
+    assert.ok(!recalled.data.entries.some((entry) => entry.text.includes('已过期')));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-111 路径穿越：非法 botId / groupId 被拒（1001）', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    for (const botId of ['../evil', '..\\evil', 'a/b', '']) {
+      const resolved = store.resolve({ kind: 'bot', botId });
+      assert.equal(resolved.ok, false, `botId=${JSON.stringify(botId)} 应被拒`);
+      assert.equal(!resolved.ok && resolved.code, 1001);
+    }
+    const group = store.resolve({ kind: 'group', groupId: '../../x' });
+    assert.equal(group.ok, false);
+    assert.equal(!group.ok && group.code, 1001);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-112 per-scope 串行队列：20 个并发 append 不丢条', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) => store.append(USER, { text: `并发记忆 ${i}`, source: 'user' })),
+    );
+    const read = await store.read(USER);
+    assert.ok(read.ok);
+    assert.equal(read.data.entries.length, 20);
+    const texts = read.data.entries.map((entry) => entry.text).sort();
+    assert.equal(new Set(texts).size, 20);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-113 写入只落作用域文件，不碰其它作用域', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    await store.append(BOT, { text: 'Bot 私有', source: 'user' });
+    await store.append(GROUP, { text: '群共享', source: 'user' });
+    const user = await store.read(USER);
+    const bot = await store.read(BOT);
+    assert.ok(user.ok && bot.ok);
+    assert.equal(user.data.entries.length, 0);
+    assert.equal(bot.data.entries.length, 1);
+    assert.ok(!bot.data.text.includes('群共享'));
+  } finally {
+    cleanup(root);
+  }
+});

@@ -46,6 +46,7 @@ import {
 import { PiSessionAdapter } from './pi/piSessionAdapter.ts';
 import {
   ensureFreeWorkspaceDir,
+  resolveFreeWorkspaceDir,
   resolvePiAgentDir,
   resolveSessionCwd,
   tryResolveForgeSessionFile,
@@ -249,11 +250,21 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   const resolveSessionFile = (sessionId: string): string | undefined => {
     const session = store.getSession(sessionId);
     if (session === undefined) return undefined;
-    const cwds =
-      session.projectPath === null
-        ? [resolveSessionCwd(null, agentDir)]
-        : [session.projectPath, resolveSessionCwd(null, agentDir)];
-    for (const cwd of cwds) {
+    // 三级解析：workDir（Bot 单聊/群话题）→ projectPath → free-workspace；
+    // 归属变更只改元数据不迁移文件，故各候选都试一遍（去重后按优先级）。
+    const candidates = [
+      ...new Set(
+        [
+          resolveSessionCwd(session, agentDir),
+          session.projectPath ?? '',
+          session.workDir ?? '',
+          resolveFreeWorkspaceDir(agentDir),
+        ]
+          .map((cwd) => cwd.trim())
+          .filter((cwd) => cwd !== ''),
+      ),
+    ];
+    for (const cwd of candidates) {
       const file = tryResolveForgeSessionFile(sessionId, cwd, agentDir);
       if (file === null) continue; // 历史脏数据：ID 推不出路径，视为无磁盘历史
       try {
@@ -468,8 +479,9 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       // userData/free-workspace 专用目录并确保存在（转录目录名因此恒定，可恢复可删除）
       let cwd: string | undefined;
       if (session) {
-        cwd = resolveSessionCwd(session.projectPath, agentDir);
-        if (session.projectPath === null) {
+        // 三级解析（契约 §1.1）：workDir（Bot 单聊 / 群话题）→ projectPath → free-workspace
+        cwd = resolveSessionCwd(session, agentDir);
+        if (cwd === resolveFreeWorkspaceDir(agentDir)) {
           ensureFreeWorkspaceDir(agentDir);
         }
       }
@@ -785,7 +797,7 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
           ? Math.min(Math.floor(maxBytesRaw), SUBAGENT_OUTPUT_TAIL_BYTES)
           : SUBAGENT_OUTPUT_TAIL_BYTES;
       const file = resolveSubagentOutputFile(
-        resolveSessionCwd(session.projectPath, agentDir),
+        resolveSessionCwd(session, agentDir),
         sessionId,
         agentId,
       );

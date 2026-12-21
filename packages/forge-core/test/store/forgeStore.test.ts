@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ForgeStore, ForgeStoreError, normalizeProjectPath } from '../../src/store/forgeStore.ts';
+import { ForgeStore, ForgeStoreError, CURRENT_SCHEMA_VERSION, normalizeProjectPath } from '../../src/store/forgeStore.ts';
 import type { ProjectRecord, SessionRecord } from '../../src/types/forge-store.ts';
 
 /** 创建独立临时目录（测试根目录） */
@@ -59,7 +59,7 @@ function makeSessionRecord(
   };
 }
 
-test('首次运行：播种默认值并创建文件（defaultModel=null, thinkingLevel=off, schemaVersion=1）', () => {
+test('首次运行：播种默认值并创建文件（defaultModel=null, thinkingLevel=off, schemaVersion=当前版本）', () => {
   const tmp = makeTempDir();
   try {
     const storePath = path.join(tmp, 'forge-store.json');
@@ -67,11 +67,11 @@ test('首次运行：播种默认值并创建文件（defaultModel=null, thinkin
     assert.equal(store.getSetting('defaultModel'), null);
     // 全局默认思考级别默认关闭：thinking 内容默认不产生/不展示
     assert.equal(store.getSetting('thinkingLevel'), 'off');
-    assert.equal(store.getSetting('schemaVersion'), 1);
+    assert.equal(store.getSetting('schemaVersion'), CURRENT_SCHEMA_VERSION);
     assert.deepEqual(store.listProjects(), []);
     assert.ok(fs.existsSync(storePath), '首次运行应创建存储文件');
     const onDisk = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-    assert.equal(onDisk.schemaVersion, 1);
+    assert.equal(onDisk.schemaVersion, CURRENT_SCHEMA_VERSION);
     assert.deepEqual(onDisk.projects, []);
     assert.deepEqual(onDisk.sessions, []);
   } finally {
@@ -359,13 +359,18 @@ test('原子写：成功后无 .tmp 残留，文件为合法 JSON', () => {
   }
 });
 
-test('schemaVersion：未知新版本（>1）抛 SCHEMA_VERSION_TOO_NEW', () => {
+test('schemaVersion：未知新版本（>当前）抛 SCHEMA_VERSION_TOO_NEW', () => {
   const tmp = makeTempDir();
   try {
     const storePath = path.join(tmp, 'forge-store.json');
     fs.writeFileSync(
       storePath,
-      JSON.stringify({ schemaVersion: 2, projects: [], sessions: [], settings: [] }),
+      JSON.stringify({
+        schemaVersion: CURRENT_SCHEMA_VERSION + 1,
+        projects: [],
+        sessions: [],
+        settings: [],
+      }),
     );
     assert.throws(
       () => new ForgeStore(storePath),
@@ -399,7 +404,7 @@ test('schemaVersion：文件缺少版本字段时重新播种', () => {
     const storePath = path.join(tmp, 'forge-store.json');
     fs.writeFileSync(storePath, JSON.stringify({ projects: [{ path: 'legacy' }] }));
     const store = new ForgeStore(storePath);
-    assert.equal(store.getSetting('schemaVersion'), 1);
+    assert.equal(store.getSetting('schemaVersion'), CURRENT_SCHEMA_VERSION);
     assert.equal(store.getSetting('defaultModel'), null);
     assert.deepEqual(store.listProjects(), []);
   } finally {

@@ -19,6 +19,7 @@ forge 是 Electron 桌面应用，**不引入传统关系数据库**。本 schem
   - models.json（provider 配置）——forge 作为可视化编辑器读写该文件，密钥借 `!command`/`$ENV_VAR`，不明文。
   - OS keychain（API key 实际存放）——forge 经 `!forge-secret` 读写。
 - **存储演进**：单 JSON 文件 `forge-store.json`，含 `schemaVersion` 字段支持后续迁移拆分（PRD 01 §3.5 兼容性要求）。
+- **v2（FORGE-004 / 2026-12-21）**：`schemaVersion` 1 → 2，新增会话字段 `kind/botId/topicId/workDir/engine/archivedAt` 与 4 张新表 `bot/group/groupMember/topic`（多 Bot 群聊 MVP 的存储底座，契约 `docs/plan/mvp-bot-org-p0-contract.md` §1）。**记忆不进 store**：三作用域记忆是 Markdown 文件（见文末「与其他模块的边界」），文件为唯一权威，不建 `groupMemories` 表。迁移规则：读 v1 文件 → 先备份 `<file>.bak-pre-v2-<ts>` → 回填默认值并补空表 → 原子落盘；任一步失败用备份还原并抛 `MIGRATION_FAILED`（契约 §8.9）。
 
 ---
 
@@ -64,12 +65,18 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 | modelOverride | string | 是 | null | 会话级模型覆盖，存**模型配置别名锚点**（模块 05 PRD05 MP-S02；空则用全局默认）。存的是 pi models.json 的 provider key，不是模型 ID |
 | thinkingLevel | string | 是 | null | 会话级思考级别覆盖（模块 05 MP-S05；枚举同 pi：off/minimal/low/medium/high/xhigh/max；空则用全局默认） |
 | doneReadAt | string(ISO8601) | 是 | null | 最近一次查看完成结果时间（会话树绿点已读落盘，跨窗口/重启一致；新一轮完成时由服务层清回 null；旧数据无此字段视为未读） |
+| kind | enum | 否 | 'single' | 会话种类：single 普通会话 / bot Bot 单聊 / group-topic 群话题（v2；旧数据迁移回填 single） |
+| botId | string | 是 | null | Bot 单聊所属 Bot（kind='bot' 必填） |
+| topicId | string | 是 | null | 群话题所属话题（kind='group-topic' 必填）；正查用 `topic.sessionId`，本字段为反查冗余 |
+| workDir | string | 是 | null | 会话 cwd 覆盖：Bot 单聊取 `bot.workDir`、群话题取 `group.workDir`；空则回退 projectPath，再回退 free-workspace（三级解析） |
+| engine | string | 否 | 'pi' | 会话引擎（创建时定死；v1 只有 pi） |
+| archivedAt | string(ISO8601) | 是 | null | 归档时间；非空 = 只读（写操作返回 1007） |
 
 - 主键：`sessionId`
 - 索引：`projectPath`、`lastActiveAt`
 - 关联：`projectPath` 指向 `project.path`；pi session 由其自身存储承载
 - seed 数据：无
-- 状态：已确认
+- 状态：已确认（v2 字段 2026-12-21 随 FORGE-004 追加）
 
 ### 设计说明
 
@@ -79,6 +86,8 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 - 窗口为展示层（会话输出与窗口解耦），不按窗口持久化；窗口崩溃后从会话与 forge-core 输出流重建（PRD02 §3.5）。
 - `thinkingLevel` 语义（PRD05 MP-S05）：会话有已存值则用已存值（运行时按模型能力 clamp），无已存值则继承 `settings.thinkingLevel` 全局默认；切换思考级别时**同时写本字段并同步全局默认**，已存在会话各自保持本字段，互不影响。
 - `doneReadAt` 语义：替代原 UI 内存态已读集合（doneReadSessions，每个窗口独立、刷新即丢，导致点过的会话重新亮绿点）。绿点规则：status=done 且 doneReadAt 为空 → 显示；点击/查看/画布聚焦经 `session/markSessionRead` 落盘；新一轮完成（状态非 done→done 转入）时清回 null，重新提示。
+- **kind 与项目级联**（v2）：`kind != 'single'` 的会话 `projectPath` 恒为 null，天然不进 `removeProject` / `clearProjectSessions` 的级联（两处都走 `listSessions(projectPath)` 过滤）。store 在 `listSessions(projectPath)` 加兜底断言：指定项目下出现非 single 会话即抛 `CASCADE_KIND_VIOLATION`，防止后续改过滤逻辑时误删 Bot 单聊/群话题。
+- **workDir 三级解析**（v2，契约 §1.1/§8.2）：`workDir` → `projectPath` → `<userData>/free-workspace`。群话题/Bot 单聊的 `projectPath` 恒为 null，只认 projectPath 会让它们跑在 free-workspace、读不到群目录文件。`workDir` 指向的目录不存在时建会话返回 1001（不静默回退）。
 
 ---
 
@@ -95,7 +104,7 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 - seed 数据（首次创建时写入）：
   - `key='defaultModel'`，`value=null`（全局默认（主会话）模型配置别名，未配置为 null；含义见下方「模型值类型」）
   - `key='thinkingLevel'`，`value='off'`（全局默认思考级别，新会话继承；**默认关闭**——thinking 内容默认不产生/不展示，用户可显式调高）
-  - `key='schemaVersion'`，`value=1`
+  - `key='schemaVersion'`，`value=2`（v2；v1 文件读取时自动迁移并备份）
 - 状态：已确认
 
 ### 设计说明
@@ -108,11 +117,107 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 
 ---
 
-## 存储级约束（跨表）
+## 表：bot（Bot 定义，v2）
+
+多 Bot 群聊 MVP 的 Bot 实体（契约 §1.2）。Bot 单聊会话经 `session.botId` 关联。
+
+| 字段名 | 类型 | 可空 | 默认值 | 用途 |
+|--------|------|------|--------|------|
+| botId | string | 否 | - | Bot 唯一键，主键 |
+| name | string | 否 | - | 显示名（群内唯一即可，全局不强制） |
+| role | string | 否 | - | 角色标签（如「资深开发」） |
+| color | string | 否 | - | 头像/标签配色键 |
+| engine | string | 否 | 'pi' | 引擎；群管理员必须为 `pi` |
+| model | string | 是 | null | Bot 默认模型别名；空则用全局默认 |
+| thinking | string | 是 | null | Bot 默认思考级别；空则用全局默认 |
+| instructions | string | 否 | '' | 角色提示词（宿主注入 systemPrompt，上限 ≤4000 字） |
+| workDir | string | 是 | null | Bot 默认工作目录：留空 = Bot 单聊跑 `<userData>/free-workspace`（不读项目 AGENTS.md）；填了 = 在该项目目录工作并读其 AGENTS.md。群话题以群 `workDir` 优先 |
+| createdAt | string(ISO8601) | 否 | - | 创建时间 |
+| updatedAt | string(ISO8601) | 否 | - | 最近更新时间 |
+
+- 主键：`botId`
+- 关联：`groupMember.botId`、`group.adminBotId`、`session.botId`
+- 状态：已确认（2026-12-21，FORGE-004）
+
+### 设计说明
+
+- **不存 `memoryPath`**：Bot 私有记忆路径由 `botId` 推导（`<userData>/memory/bots/<botId>/MEMORY.md`），避免两处不一致。
+- 删 Bot 的级联（契约 §2.1）：是群管理员 → 拒绝（1002 + 请先移交管理员）；是成员 → 解除关系；该 Bot 会话置 `archivedAt` 只读；私有记忆文件保留不删；群历史消息保留并显示「已删除成员」。
+
+---
+
+## 表：group（群，v2）
+
+| 字段名 | 类型 | 可空 | 默认值 | 用途 |
+|--------|------|------|--------|------|
+| groupId | string | 否 | - | 群唯一键，主键 |
+| name | string | 否 | - | 群名（≤60） |
+| notice | string | 否 | '' | 群公告纯文本（≤2000，不算记忆） |
+| adminBotId | string | 否 | - | 管理员 Bot（群话题会话由它的引擎持有，必须 `engine='pi'`） |
+| workDir | string | 否 | - | 群工作目录：群话题与成员 spawn 的 cwd（必填非空，建群校验） |
+| createdAt | string(ISO8601) | 否 | - | 创建时间 |
+
+- 主键：`groupId`
+- 关联：`groupMember.groupId`、`topic.groupId`
+- 状态：已确认（2026-12-21，FORGE-004）
+
+### 设计说明
+
+- **群记忆不建表**：唯一权威是文件 `<userData>/memory/groups/<groupId>/MEMORY.md`（按群不按话题），一律经 `memoryStore` 写；话题归档结论存 `topic.conclusion`（话题元数据，不是记忆）。
+- 群公告走 `group/updateGroup` 写 `notice`，不混进记忆条目。
+
+---
+
+## 表：groupMember（群成员关系，v2）
+
+| 字段名 | 类型 | 可空 | 默认值 | 用途 |
+|--------|------|------|--------|------|
+| groupId | string | 否 | - | 群 ID（联合主键之一） |
+| botId | string | 否 | - | Bot ID（联合主键之一） |
+| joinedAt | string(ISO8601) | 否 | - | 加入时间 |
+
+- 主键：`groupId + botId`
+- 约束：单群成员 ≤12（服务层校验，返回 1005）
+- 状态：已确认（2026-12-21，FORGE-004）
+
+---
+
+## 表：topic（群话题，v2）
+
+一个话题 = 一个会话（由群管理员引擎持有），成员是会话内子代理（契约 D1）。
+
+| 字段名 | 类型 | 可空 | 默认值 | 用途 |
+|--------|------|------|--------|------|
+| topicId | string | 否 | - | 话题唯一键，主键 |
+| groupId | string | 否 | - | 所属群 |
+| sessionId | string | 否 | - | 话题会话 ID（**唯一**，建话题时写入；`archiveTopic` 直接取，不反查全表） |
+| title | string | 否 | - | 话题标题 |
+| objective | string | 否 | '' | 话题目标 |
+| participants | string[] | 否 | [] | 参与成员 botId 列表 |
+| claims | object[] | 否 | [] | 文件认领表：`{ path, botId, claimedAt }[]`；同一文件同一时刻只给一个成员 |
+| state | enum | 否 | 'open' | open / archived |
+| createdAt | string(ISO8601) | 否 | - | 创建时间 |
+| archivedAt | string(ISO8601) | 是 | null | 归档时间 |
+| conclusion | string | 是 | null | 归档结论（管理员起草 + 用户确认后写入） |
+
+- 主键：`topicId`；唯一键：`sessionId`
+- 索引：`state`、`groupId`
+- 关联：`session.topicId` 为反查冗余；`sessionId` 指向 `session.sessionId`
+- 状态：已确认（2026-12-21，FORGE-004）
+
+### 设计说明
+
+- **认领表语义**（契约 §2.1）：派活时不传 `claims` = 不认领也不检查；传了则先冲突检查（任一 path 已被其它 botId 认领 → 1010 + `conflicts`，本次不派活、不改表），无冲突才合并（同 bot 重复忽略、同 bot 更新 `claimedAt`）再 spawn。成员子代理进入任一终态（completed/failed/stopped）即释放其认领；归档后 `claims` 只读。路径比对先 `path.normalize` 再比（Windows 不区分大小写）。
+- 归档：`state='archived'` + `session.archivedAt` 同时写；写操作返回 1007（UI 显示「该会话已归档，只读」）。
+- 下一个话题 = 新会话，不背旧史。
+
+---
 
 - forge 不得将 pi 拥有的数据（session 消息、models.json、密钥明文）写入本文件。
 - `session.projectPath` 指向的项目被移除时，会话元数据**保留**（用户重新添加同路径项目可恢复会话可见性，PRD01 §3.3 PM-S03）。
 - 写入策略：单文件原子写（临时文件 + rename），避免崩溃损坏；`schemaVersion` 用于向后迁移。
+- **v1→v2 迁移**：读到 `schemaVersion=1` 先备份 `<file>.bak-pre-v2-<ts>`（内容为迁移前原文），再回填默认字段/补空表并原子落盘；迁移或落盘失败时用备份覆盖还原并抛 `MIGRATION_FAILED`（备份保留供手工恢复）。迁移保留未知键（整对象展开，不重建白名单）。
+- **记忆文件不在本 store**：三作用域 `MEMORY.md` 与 `earlier.md` 是 Markdown 文件，文件为唯一权威；本文件不存记忆条目、不建群记忆表。
 - **并发选型**：forge-core 是唯一写入者（所有 IPC 经 forge-core 串行化写入，无并发写者），故单文件 JSON + 原子写足够安全；若将来引入多写者或高频写，再升级 SQLite（better-sqlite3）。会议室评审曾建议 SQLite 防多窗口并发腐烂，但决策 4（传输无关接口 + forge-core 单一写入中心）已从架构上消除并发写者。
 
 ---
@@ -135,3 +240,7 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 | 目标偏好（automaticTurns/noProgressTurns） | pi-goal | `<agentDir>/pi-goal.json` | 经 `goal/getSettings`/`goal/saveSettings` 读-改-写，保留未知键 |
 | 完成报告模板偏好（completionSummary.template） | pi-goal | `<agentDir>/pi-goal.json` | forge 启动时仅显式注入 agentDir、且用户未自定义时写中文模板路径，保留未知键、损坏 JSON 不动；不新增 store 切片 |
 | 目标跟踪步骤（TodoSnapshot） | rpiv-todo | 会话转录 `rpiv-todo-state` entry | 只读（经 `conversation/getTodoSnapshot`，last-write-wins，不入 forge-store） |
+| 用户记忆（普通会话） | forge | `<userData>/agent/memory/MEMORY.md` | 读写（右栏 / `remember` / 自动复盘；原地沿用旧文件） |
+| Bot 私有记忆 | forge | `<userData>/memory/bots/<botId>/MEMORY.md` | 读写（路径由 botId 推导，store 不存 memoryPath） |
+| 群共享记忆 | forge | `<userData>/memory/groups/<groupId>/MEMORY.md` | 读写（按群不按话题，归档沉淀也写这里） |
+| 记忆溢流留档 | forge | 上述三目录下 `earlier.md` | 满额时把最旧非 pinned 条目移出；不删用户数据 |

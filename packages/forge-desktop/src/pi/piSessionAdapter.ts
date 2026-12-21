@@ -93,7 +93,9 @@ export class PiSessionAdapter implements ForgePiSessionAdapter {
    * @throws 目标存在但删除失败（句柄占用/权限）时抛错，由调用方保留 store 记录
    */
   async deleteSession(sessionId: string, projectPath: string | null): Promise<void> {
-    const cwd = resolveSessionCwd(projectPath, this.agentDir);
+    // 删除路径只拿得到 projectPath（端口签名未带 workDir）：Bot 单聊 / 群话题会话
+    // 的磁盘清理在 P2a 随 CRUD 一起把 workDir 传进来（契约 §8.2 三级解析）。
+    const cwd = resolveSessionCwd({ projectPath }, this.agentDir);
     const sessionFile = tryResolveForgeSessionFile(sessionId, cwd, this.agentDir);
     if (sessionFile === null) {
       // 历史脏数据：ID 含非法字符推不出路径。不阻断删除，但留下可追溯的告警

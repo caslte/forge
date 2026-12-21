@@ -51,11 +51,34 @@ export function ensureFreeWorkspaceDir(agentDir?: string): string {
 }
 
 /**
- * 会话归属 → pi 引擎 cwd 的单点映射。
- * @param projectPath 会话归属（store 记录原值；null/空白 = 自由会话）
- * @returns 项目目录原值；自由会话返回 free-workspace 专用目录
+ * 会话 cwd 解析输入（契约 §1.1 / §8.2 三级解析）。
+ * 直接传 `SessionRecord` 即可（字段兼容）。
  */
-export function resolveSessionCwd(projectPath: string | null | undefined, agentDir?: string): string {
+export interface SessionCwdSource {
+  /** 会话 cwd 覆盖：Bot 单聊 = bots.workDir、群话题 = groups.workDir */
+  workDir?: string | null;
+  /** 会话归属项目；null/空白 = 自由会话 */
+  projectPath?: string | null;
+}
+
+/**
+ * 会话归属 → pi 引擎 cwd 的单点映射（三级：workDir → projectPath → free-workspace）。
+ *
+ * 群话题/Bot 单聊的 `projectPath` 恒为 null，cwd 只能来自 `workDir`；只认 projectPath
+ * 会让群话题跑在 free-workspace 读不到群目录文件（契约 B1）。
+ * @param session 会话 cwd 来源（可为 null，等价于两个字段都为空）
+ * @param agentDir pi agent 目录（决定 free-workspace 位置）
+ * @returns workDir 原值；否则 projectPath 原值；都为空返回 free-workspace 专用目录
+ */
+export function resolveSessionCwd(
+  session: SessionCwdSource | null | undefined,
+  agentDir?: string,
+): string {
+  const workDir = session?.workDir;
+  if (typeof workDir === 'string' && workDir.trim() !== '') {
+    return workDir;
+  }
+  const projectPath = session?.projectPath;
   if (typeof projectPath === 'string' && projectPath.trim() !== '') {
     return projectPath;
   }

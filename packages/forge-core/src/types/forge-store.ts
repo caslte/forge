@@ -27,6 +27,14 @@ export interface ProjectRecord {
 }
 
 /**
+ * 会话种类（FORGE-004 / 契约 §1.1）。
+ * - `single`：普通会话（绑定项目或自由会话）
+ * - `bot`：Bot 单聊（`botId` 必填）
+ * - `group-topic`：群话题（`topicId` 必填，会话由群管理员引擎持有）
+ */
+export type SessionKind = 'single' | 'bot' | 'group-topic';
+
+/**
  * 会话元数据（对应 schema.md session 表，只存元信息不存消息内容）。
  * @param sessionId pi session ID（对应 pi session 目录名），主键
  * @param projectPath 所属项目绝对路径；null = 自由会话（不绑定项目，创建时未选择
@@ -54,6 +62,96 @@ export interface SessionRecord {
   modelOverride: string | null;
   thinkingLevel: string | null;
   doneReadAt?: string | null;
+  /**
+   * 会话种类（契约 §1.1）。缺省视为 `single`：旧 v1 数据由 store 迁移回填，
+   * 新建会话由服务层显式写入。`kind !== 'single'` 的会话不得进入项目级联。
+   */
+  kind?: SessionKind;
+  /** Bot 单聊所属 Bot（`kind='bot'` 必填），其他种类为 null */
+  botId?: string | null;
+  /** 群话题所属话题（`kind='group-topic'` 必填），其他种类为 null */
+  topicId?: string | null;
+  /**
+   * 会话 cwd 覆盖（契约 §1.1 / §8.2）：Bot 单聊取 `bots.workDir`、群话题取
+   * `groups.workDir`；非空即直接用该目录，空则回退 `projectPath`，再回退
+   * free-workspace（三级解析见 forge-desktop `piSessionPaths.resolveSessionCwd`）。
+   */
+  workDir?: string | null;
+  /** 会话引擎（创建时定死；缺省 `pi`） */
+  engine?: string;
+  /** 归档时间（ISO8601）；非空 = 只读（契约 §8.5） */
+  archivedAt?: string | null;
+}
+
+/** 文件认领条目（`topics.claims` 元素，契约 §1.2 / §2.1） */
+export interface TopicClaim {
+  /** 话题内相对/绝对文件路径（比对前统一 normalize + 小写） */
+  path: string;
+  /** 认领者 Bot */
+  botId: string;
+  /** 认领时间（ISO8601） */
+  claimedAt: string;
+}
+
+/**
+ * Bot 记录（对应 schema.md bot 表，契约 §1.2）。
+ * 私有记忆路径由 `botId` 推导，**不存** `memoryPath`。
+ */
+export interface BotRecord {
+  botId: string;
+  name: string;
+  role: string;
+  color: string;
+  engine: string;
+  model: string | null;
+  thinking: string | null;
+  instructions: string;
+  /** Bot 默认工作目录；null = Bot 单聊用 free-workspace（不读项目 AGENTS.md） */
+  workDir?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 群记录（契约 §1.2） */
+export interface GroupRecord {
+  groupId: string;
+  name: string;
+  /** 群公告纯文本（≤2000，不算记忆） */
+  notice: string;
+  /** 管理员 Bot（群话题会话由它的引擎持有；必须 engine='pi'） */
+  adminBotId: string;
+  /** 群工作目录：群话题与成员 spawn 的 cwd（必填非空） */
+  workDir: string;
+  createdAt: string;
+}
+
+/** 群成员关系（`groupId+botId` 联合主键，契约 §1.2） */
+export interface GroupMemberRecord {
+  groupId: string;
+  botId: string;
+  joinedAt: string;
+}
+
+/**
+ * 群话题记录（契约 §1.2）。
+ * `sessionId` 建话题时写入且唯一：话题会话即该会话，`topicId→sessionId` 直取；
+ * `SessionRecord.topicId` 保留作反查冗余。
+ */
+export interface TopicRecord {
+  topicId: string;
+  groupId: string;
+  sessionId: string;
+  title: string;
+  objective: string;
+  /** 参与成员 botId 列表 */
+  participants: string[];
+  /** 文件认领表，默认 []；随话题归档保留、删话题时一并删 */
+  claims: TopicClaim[];
+  state: 'open' | 'archived';
+  createdAt: string;
+  archivedAt: string | null;
+  /** 归档结论（话题元数据，不是记忆） */
+  conclusion: string | null;
 }
 
 /** settings 表当前键集合（schema.md 设计说明） */
@@ -71,14 +169,22 @@ export interface SettingsRecord {
 
 /**
  * forge-store.json 整体结构（单文件原子写，含 schemaVersion 支持迁移）。
- * @param schemaVersion 存储结构版本（当前为 1）
+ * @param schemaVersion 存储结构版本（当前为 2；v1 文件读取时自动迁移并备份）
  * @param projects 项目元数据列表
  * @param sessions 会话元数据列表
  * @param settings 全局偏好列表
+ * @param bots Bot 列表（v2 新增；旧文件缺省视为空）
+ * @param groups 群列表（v2 新增；旧文件缺省视为空）
+ * @param groupMembers 群成员关系（v2 新增；旧文件缺省视为空）
+ * @param topics 群话题（v2 新增；旧文件缺省视为空）
  */
 export interface ForgeStoreData {
   schemaVersion: number;
   projects: ProjectRecord[];
   sessions: SessionRecord[];
   settings: SettingsRecord[];
+  bots?: BotRecord[];
+  groups?: GroupRecord[];
+  groupMembers?: GroupMemberRecord[];
+  topics?: TopicRecord[];
 }
