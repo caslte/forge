@@ -434,3 +434,40 @@ test('U-SM-028 archive/unarchive 返回 changed：仅实际切换为 true', asyn
     cleanup(f.tmp);
   }
 });
+
+test('U-SM-029 unarchiveSession：群话题 1007（终态），普通/Bot 会话仍可取消归档', async () => {
+  const f = makeFixture();
+  try {
+    // 群话题：先建再归档，取消归档被拒
+    const topicSession = await f.service.createSession(null, { kind: 'group-topic', topicId: 'top-1' });
+    assert.ok(topicSession.ok);
+    const topicSessionId = topicSession.data.session.sessionId;
+    await f.service.archiveSession(topicSessionId);
+    const topicUnarchive = f.service.unarchiveSession(topicSessionId);
+    assert.equal(topicUnarchive.ok, false);
+    assert.equal(topicUnarchive.ok === false && topicUnarchive.code, 1007);
+    assert.equal(
+      topicUnarchive.ok === false && topicUnarchive.message,
+      '群话题归档后不可取消归档',
+    );
+    assert.equal(f.store.getSession(topicSessionId)?.archivedAt !== null, true, '仍保持归档');
+
+    // 普通会话：可取消归档
+    const plain = await f.service.createSession(f.projectDir);
+    assert.ok(plain.ok);
+    const plainId = plain.data.session.sessionId;
+    await f.service.archiveSession(plainId);
+    const plainRestored = f.service.unarchiveSession(plainId);
+    assert.ok(plainRestored.ok && plainRestored.data.changed === true);
+
+    // Bot 会话：可取消归档
+    const botSession = await f.service.createSession(null, { kind: 'bot', botId: 'bot-1' });
+    assert.ok(botSession.ok);
+    const botId = botSession.data.session.sessionId;
+    await f.service.archiveSession(botId);
+    const botRestored = f.service.unarchiveSession(botId);
+    assert.ok(botRestored.ok && botRestored.data.changed === true);
+  } finally {
+    cleanup(f.tmp);
+  }
+});

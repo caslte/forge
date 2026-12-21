@@ -6,12 +6,32 @@ import path from 'node:path';
 
 import {
   createPiAgentSessionFactory,
+  filterForgeExtensions,
   resolveProjectTrustedForPi,
   warmPiResourceLoader,
   type PiSessionHandle,
 } from '../../src/pi/createPiAgentSessionFactory.ts';
 import { ProjectTrustStore } from '@earendil-works/pi-coding-agent';
 import { PiConversationAdapter } from '../../src/pi/piConversationAdapter.ts';
+
+test('U-FX-001 filterForgeExtensions：剔除 pi-memory 与 rpiv-ask-user-question，其余保留', () => {
+  const extensions = [
+    { path: 'C:/agent/npm/node_modules/pi-memory/index.ts' },
+    { path: 'C:/agent/npm/node_modules/@juicesharp/rpiv-ask-user-question/index.ts' },
+    { path: 'C:/agent/npm/node_modules/@tintinweb/pi-subagents/dist/index.js' },
+    { path: 'C:/agent/npm/node_modules/rpiv-todo/index.ts' },
+    { path: 'C:/agent/npm/node_modules/pi-web-access/index.ts' },
+  ];
+  const kept = filterForgeExtensions(extensions).map((e) => e.path);
+  assert.deepEqual(kept, [
+    'C:/agent/npm/node_modules/@tintinweb/pi-subagents/dist/index.js',
+    'C:/agent/npm/node_modules/rpiv-todo/index.ts',
+    'C:/agent/npm/node_modules/pi-web-access/index.ts',
+  ]);
+  // 空清单与全被剔的清单不抛
+  assert.deepEqual(filterForgeExtensions([]), []);
+  assert.deepEqual(filterForgeExtensions([extensions[0]!, extensions[1]!]), []);
+});
 
 test('按 forge 会话 ID 创建并恢复持久化 pi 会话', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-pi-factory-'));

@@ -16,7 +16,7 @@
 | 12 | 内置代码浏览器 | test/12_code_explorer/coverage-matrix.md | 已确认（含扩展 CE-S11）| unit.md（diff 解析/树聚合/布局降级/取数编排/头像派生）+ api.md（CE-S11 三 RPC，**真 git 仓库 fixture**）+ e2e.md（三视图/提交详情/两级取数时序/空态）| 12 |
 | 13 | 引擎管理（引擎清单 / 能力表 / 会话路由 / 常驻记忆注入） | test/13_agent/coverage-matrix.md | 待 QA 复测（P1b 已与 P1a 合并后接线：生产装配 + 改用 P1a 解析）| 内嵌矩阵（unit U-AG-001~022 / U-MB-001~022 + API A-AG-001~003，共 47 行）；无 e2e（引擎下拉与右栏记忆属 P3）| —（契约 §8.1/§3.6，PRD 待 P3 补） |
 | 14 | 首次使用指引蒙层 | test/14_onboarding/coverage-matrix.md | 已确认（2026-10-09 随代码交付）| e2e.md（逐步骤量洞/卡片 rect、锚点可见性探针、红探针记录、实拍脚本）；unit 内嵌矩阵（`resolveStartupFlags` 5 例）| 14 |
-| 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 存储 + P1b 注入 + **P2c 写工具与自动复盘已实现并完成返工**（FORGE-008，2026-12-21）+ **P3c pi-memory 清理 / 旧记忆只读入口 / 自动复盘开关**（FORGE-011，2026-12-21）| 矩阵内嵌 unit/API 共 **94 行**（P1a 26 + P2c 52 + 返工 16），列含必测 / 关联验证 ID / 边界契约 ID；第 0 步关系网含写工具三路径 / 复盘 / 游标 / 模型调用 / 重试，BC-01~07；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块**；P3c 增补见下方变更说明（旧记忆只读 / 开关 / 子代理模板） | 无（P3 建 Bot/群 UI 时补 AC） |
+| 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 存储 + P1b 注入 + **P2c 写工具与自动复盘已实现并完成返工**（FORGE-008，2026-12-21）+ **P3c pi-memory 清理 / 旧记忆只读入口 / 自动复盘开关**（FORGE-011，2026-12-21）| 矩阵内嵌 unit/API/UI 共 **111 行**（P1a 26 + P2c 52 + 返工 16 + P3c 17），列含必测 / 关联验证 ID / 边界契约 ID；第 0 步关系网含写工具三路径 / 复盘 / 游标 / 模型调用 / 重试 / 旧记忆只读 / 开关，BC-01~08；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块**；P3c 增补见下方变更说明（旧记忆只读 / 开关 / 子代理模板） | 无（P3 建 Bot/群 UI 时补 AC） |
 | 15 | Bot / 群 / 话题（存储与 API 层） | test/15_bot_group_topic/coverage-matrix.md | P2a 已实现并自测（FORGE-006，2026-12-21；QA 返工 1011/多行结论后复核；无 UI，E2E 待 P3）| 矩阵内嵌 unit/API（20 行覆盖基线 = AC-BG-001~018 + 013a/013b，后端 15 维全适用）；unit U-BOT/U-GRP/U-TOP + API U-RPC-BGT 共 34 条 | 15 |
 
 ## 跨模块集成（forge-core）
@@ -105,7 +105,7 @@
 
 - **①改了哪些用例**：`12_memory/coverage-matrix.md` 增补 P3c 覆盖行（旧记忆只读列表/读取/越界/大文件、自动复盘开关即时生效、子代理 agent 模板两项闸、group-topic 1007/1003、归档事件仅切换时发）；新增 `legacyMemory.test.ts`（U-LM-001~005）、`memberAgentFile.test.ts`（U-MA-001~003）、`memoryService.test.ts` 的 U-MEM-209/210、`memoryReview.test.ts` 的 U-MR-028、`sessionKind.test.ts` 的 U-SM-026~028、`sessionKindHandler.test.ts` 的 A-SM-014。
 - **②为什么改**：P3c 新增四个 RPC（旧记忆只读两入口 + 设置读写两入口）与开关即时生效语义；pi-memory 退出后成员子代理与普通会话都不该再拿到 `memory_*` 工具；group-topic 建会话补两条只读/冲突门禁；归档事件改为仅状态切换时发，避免重复事件。旧记忆入口属于安全边界（路径穿越、白名单、大文件），必须单测锁死。
-- **③哪些是回归项**：`memoryBridge` 注入与写工具（U-MB）、`memoryStore` 溢流（U-MEM-101~121）、自动复盘（U-MR-001~028）、会话归档只读门禁（U-SM-021~025 / A-SM-012/013）、推荐清单与启动更新（`startupUpdate.test.ts`、`shellProbe.test.ts`）、`piRuntime` 的 `applyForgeAgentEnv`。**实跑（本分支）**：forge-core **782/782**、forge-extensions **150/150**、forge-desktop **532 tests / 529 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
+- **③哪些是回归项**：`memoryBridge` 注入与写工具（U-MB）、`memoryStore` 溢流（U-MEM-101~121）、自动复盘（U-MR-001~028）、会话归档只读门禁（U-SM-021~025 / A-SM-012/013）、推荐清单与启动更新（`startupUpdate.test.ts`、`shellProbe.test.ts`）、`piRuntime` 的 `applyForgeAgentEnv`。**实跑（本分支，rebase 到 7dbbc4a 后）**：forge-core **783/783**、forge-extensions **150/150**、forge-desktop **533 tests / 530 pass / 0 fail / 3 skipped**、forge-ui **665/665**；四包 `npm run typecheck` 全过。
 
 
 

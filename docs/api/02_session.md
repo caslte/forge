@@ -343,7 +343,7 @@ TD-SM-06：thinking、被压缩折叠的早期上下文、工具原始入参全�
 一律返回 **1007**（「该会话已归档，只读」）；只读接口（`queryHistory` / `getContextUsage` /
 `goal/status` / `conversation/getTodoSnapshot` / `getSlashCommands` / `getSessionStatus`）照常放行。
 
-归档后运行时已释放，发送路径不会再把会话拉起（写门禁兜底）。幂等：重复归档不改写 `archivedAt`。
+归档后运行时已释放，发送路径不会再把会话拉起（写门禁兜底）。幂等：重复归档不改写 `archivedAt`，响应 `changed: false` 且不重复发事件（`session.archived` 只在真正切换时发一次）。
 
 请求参数：
 
@@ -351,15 +351,19 @@ TD-SM-06：thinking、被压缩折叠的早期上下文、工具原始入参全�
 |--------|------|------|------|
 | sessionId | string | 是 | 会话 ID |
 
-响应：`{ "session": { ...会话记录，archivedAt 为 ISO 时间... } }`
+响应：`{ "session": { ...会话记录，archivedAt 为 ISO 时间... }, "changed": true|false }`
 
 错误：空 `sessionId` 1001；会话不存在 1002。
 
 ### session/unarchiveSession
 
-**说明**：取消归档，清 `archivedAt`，恢复可写。幂等（未归档会话原样返回成功）。
+**说明**：取消归档，清 `archivedAt`，恢复可写。幂等（未归档会话原样返回成功，`changed: false`）。
 
-请求参数同 `session/archiveSession`；响应 `{ "session": { ... } }`（`archivedAt` 为 `null`）。
+**群话题归档是终态**（契约 §8.5）：`kind='group-topic'` 的会话一律返回 **1007**「群话题归档后不可取消归档」，不区分是否已归档；普通会话与 Bot 单聊仍可取消归档。
+
+请求参数同 `session/archiveSession`；响应 `{ "session": { ... }, "changed": true|false }`（取消归档后 `archivedAt` 为 `null`）。
+
+错误：空 `sessionId` 1001；会话不存在 1002；群话题 1007。
 
 ---
 

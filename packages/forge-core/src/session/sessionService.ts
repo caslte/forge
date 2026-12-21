@@ -362,10 +362,11 @@ export class SessionService {
   }
 
   /**
-   * 取消归档（契约 §2.1）：清 `archivedAt`，会话恢复可写。
+   * 取消归档（契约 §2.1 / §8.5）：清 `archivedAt`，会话恢复可写。
    * 幂等：未归档会话原样返回成功（`changed: false`，RPC 不发事件）。
+   * 群话题归档为终态：`kind='group-topic'` 一律 1007「群话题归档后不可取消归档」。
    * @param sessionId 会话 ID
-   * @returns 成功返回恢复后的会话；空 ID 1001；会话不存在 1002
+   * @returns 成功返回恢复后的会话；空 ID 1001；会话不存在 1002；群话题 1007
    */
   unarchiveSession(
     sessionId: string,
@@ -376,6 +377,10 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     if (session === undefined) {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
+    }
+    // 群话题归档是终态（契约 §8.5，PM 2026-12-21 裁定）：只读窗口不提供取消归档
+    if (session.kind === 'group-topic') {
+      return { ok: false, code: 1007, message: '群话题归档后不可取消归档' };
     }
     if (session.archivedAt === null || session.archivedAt === undefined) {
       return { ok: true, data: { session, changed: false } };

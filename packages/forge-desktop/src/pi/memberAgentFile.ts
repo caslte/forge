@@ -20,11 +20,14 @@ export const MEMBER_AGENT_EXCLUDED_EXTENSIONS: readonly string[] = ['pi-memory']
 /**
  * 成员禁止使用的工具（契约 §3.6.4 :189）。
  *
- * `goal_*` 是模式串（pi 的目标工具族），其余为精确名。
+ * 全部为**精确名**：pi-subagents 的 disallowed_tools 不做通配展开
+ * （`custom-agents.ts` 字面量收集，`agent-runner` 用 `Set.has(name)` 精确匹配），
+ * 所以 pi-goal 的三个工具必须逐项写全（`GOAL_TOOL_NAMES`：goal_complete / goal_blocked / goal_wait）。
  */
 export const MEMBER_AGENT_DISALLOWED_TOOLS: readonly string[] = [
   'goal_complete',
-  'goal_*',
+  'goal_blocked',
+  'goal_wait',
   'ask_user_question',
   'todo',
   'memory_write',

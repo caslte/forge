@@ -120,6 +120,19 @@ function createDefaultSubagentEventBus(): SubagentEventBus {
 export const DEFAULT_STOP_RPC_TIMEOUT_MS = 10_000;
 
 /**
+ * 扩展清单过滤（主会话 loader 的 `extensionsOverride`，纯函数便于单测）。
+ *
+ * - `rpiv-ask-user-question`：forge 有自建同名工具，屏蔽插件本体防「先注册者胜」的薛定谔状态（契约 §5）。
+ * - `pi-memory`：已退出（契约 §3.6.6）。老用户 settings.json 里残留的旧包仍会被 loader 加载，
+ *   不过滤就是双份记忆注入 + 暴露旧 `memory_*` 工具。所有会话一律过滤，不写用户 settings.json。
+ */
+export function filterForgeExtensions<T extends { path: string }>(extensions: readonly T[]): T[] {
+  return extensions.filter(
+    (ext) => !ext.path.includes('rpiv-ask-user-question') && !ext.path.includes('pi-memory'),
+  );
+}
+
+/**
  * pi 信任存储口径的项目信任判定（CV-TRUST-01 的缺省实现）。
  * 决策来源 = pi ProjectTrustStore（agentDir 下 trust.json）——与 TrustAskDialog /
  * project/setTrust 写入的是同一份权威存储，UI 决策即会话/预热资源加载的门。
@@ -323,14 +336,7 @@ export function createPiAgentSessionFactory(
       // 系统 pi CLI 是另一个宿主，照常加载插件，左右分栏不受影响。
       extensionsOverride: (base) => ({
         ...base,
-        extensions: base.extensions.filter(
-          (ext) =>
-            !ext.path.includes('rpiv-ask-user-question') &&
-            // P3c（契约 §3.6.6）：全局过滤 pi-memory —— 老用户 settings.json 里残留的
-            // 旧包仍会被 loader 加载，不过滤就是双份注入 + 暴露旧 memory_* 工具。
-            // 按路径判断，所有会话一律过滤；不写用户 settings.json。
-            !ext.path.includes('pi-memory'),
-        ),
+        extensions: filterForgeExtensions(base.extensions),
       }),
     });
     await resourceLoader.reload();

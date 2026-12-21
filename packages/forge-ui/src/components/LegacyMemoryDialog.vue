@@ -26,8 +26,10 @@ const selected = ref<string | null>(null);
 const content = ref<string>('');
 const loading = ref(false);
 const error = ref<string | null>(null);
+/** 请求序号：快速连点文件时只让最后一次响应回写（防旧响应覆盖新选择） */
+let readSeq = 0;
 
-/** 加载列表；首次打开时选中第一条 */
+/** 加载列表；首次打开（或原选中项已不在列表）时选中第一条 */
 async function loadList(): Promise<void> {
   loading.value = true;
   error.value = null;
@@ -39,20 +41,42 @@ async function loadList(): Promise<void> {
       return;
     }
     items.value = res.data?.items ?? [];
+    // 重开时原选中项可能已被删除：不在列表就重选
+    if (selected.value !== null && !items.value.some((i) => i.path === selected.value)) {
+      selected.value = null;
+      content.value = '';
+    }
     if (items.value.length > 0 && selected.value === null) {
       await open(items.value[0]!.path);
     }
+  } catch (err) {
+    // 桥接层抛错（窗口关闭 / IPC 异常）：给提示，不留未捕获异常
+    error.value = err instanceof Error ? err.message : String(err);
   } finally {
     loading.value = false;
   }
 }
 
-/** 读一个文件（只读） */
+/** 读一个文件（只读）；只让最后一次请求回写 */
 async function open(path: string): Promise<void> {
+  const seq = ++readSeq;
   selected.value = path;
-  const res = await invokeRaw<{ text: string }>('memory/readLegacy', { path });
-  content.value = res.code === 0 ? (res.data?.text ?? '') : '';
-  if (res.code !== 0) error.value = res.message;
+  error.value = null;
+  try {
+    const res = await invokeRaw<{ text: string }>('memory/readLegacy', { path });
+    if (seq !== readSeq) return;
+    if (res.code === 0) {
+      content.value = res.data?.text ?? '';
+      error.value = null;
+    } else {
+      content.value = '';
+      error.value = res.message;
+    }
+  } catch (err) {
+    if (seq !== readSeq) return;
+    content.value = '';
+    error.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 /** 字节数 → 可读大小 */
@@ -153,19 +177,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
 .lm-close {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--muted-foreground);
   cursor: pointer;
   font-size: 14px;
 }
 .lm-note {
   margin: 0;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .lm-empty {
   padding: 24px 0;
   text-align: center;
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 .lm-body {
@@ -207,7 +231,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
 }
 .lm-item-meta {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .lm-content {
   flex: 1;

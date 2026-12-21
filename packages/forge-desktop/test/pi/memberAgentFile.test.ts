@@ -30,7 +30,10 @@ test('U-MA-002 模板固定带 exclude_extensions: pi-memory 与 disallowed_tool
   assert.match(md, /name: bot-b1/);
   assert.match(md, /exclude_extensions: pi-memory/);
   assert.match(md, /disallowed_tools: .*memory_write/);
-  assert.match(md, /disallowed_tools: .*goal_\*/);
+  assert.match(md, /disallowed_tools: .*goal_complete/);
+  assert.match(md, /disallowed_tools: .*goal_blocked/);
+  assert.match(md, /disallowed_tools: .*goal_wait/);
+  assert.doesNotMatch(md, /goal_\*/, '不允许通配串：pi-subagents 不展开');
   assert.match(md, /disallowed_tools: .*ask_user_question/);
   assert.match(md, /tools: read,ext:forge-memory\/remember/);
   assert.match(md, /你是成员，只做派给你的任务。/);
