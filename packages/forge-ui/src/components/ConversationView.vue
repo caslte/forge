@@ -64,6 +64,11 @@ const props = defineProps<{
    * 服务端 1007 是最终门禁；这里只做 UI 提示与拦截，不替代服务端。
    */
   readOnly?: boolean;
+  /**
+   * 是否提供「取消归档」入口（P3b）：普通会话与 Bot 单聊为 true；
+   * 群话题归档是终态（契约 §8.5），由上层传 false，不渲染该按钮。
+   */
+  unarchiveEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -74,6 +79,8 @@ const emit = defineEmits<{
   (e: 'pick-project', path: string | null): void;
   (e: 'open-project-picker'): void;
   (e: 'remove-project', path: string): void;
+  /** 用户点「取消归档」：交上层调 session/unarchiveSession */
+  (e: 'unarchive'): void;
 }>();
 
 /**
@@ -1355,7 +1362,14 @@ onMounted(() => {
 
 <template>
   <div ref="viewRef" class="conv-view" :class="{ 'col-standard': contentWidth === 'standard' }">
-    <div v-if="readOnly" class="readonly-banner" data-test="readonly-banner">该会话已归档，只读</div>
+    <div v-if="readOnly" class="readonly-banner" data-test="readonly-banner">
+      <span>{{ t('app.archivedReadonly') }}</span>
+      <button
+        v-if="unarchiveEnabled"
+        data-test="session-unarchive"
+        @click="emit('unarchive')"
+      >{{ t('app.unarchiveSession') }}</button>
+    </div>
     <!-- 左缘时间线 + 消息区：横向并排（CV-S06）；无 user 消息时整体不渲染（AC-CV-017）。
          v6.37 起不再有「结果视图」互斥态：子 agent 是消息流里的行，消息区始终在场 -->
     <div class="conv-main-row" :class="{ 'has-rail': hasTimeline }">
@@ -1636,12 +1650,20 @@ onMounted(() => {
 <style scoped>
 .readonly-banner {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   padding: 6px 14px;
   font-size: 11.5px;
   color: var(--muted-foreground);
   background: var(--muted);
   border-bottom: 1px solid var(--border);
   text-align: center;
+}
+.readonly-banner button {
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+  border-radius: var(--radius-sm); padding: 2px 10px; font-size: 11px; cursor: pointer;
 }
 .conv-view {
   flex: 1;

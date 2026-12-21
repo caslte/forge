@@ -130,8 +130,13 @@ const botOrgOpen = ref(false);
 const sidebarBots = ref<BotRecord[]>([]);
 /** 普通会话右栏开合（localStorage 持久，与 BotOrgShell 独立） */
 const RIGHT_SIDEBAR_KEY = 'forge:rightSidebar:open';
-const rightSidebarOpen = ref(true);
-try { rightSidebarOpen.value = localStorage.getItem(RIGHT_SIDEBAR_KEY) !== '0'; } catch { /* ignore */ }
+// 默认收起：右栏是辅助面板，默认不占会话宽度（1024 窄窗下开着的右栏会挤压灵动岛可用宽）。
+// 用户打开后按 localStorage 记忆。
+const rightSidebarOpen = ref(false);
+try {
+  const stored = localStorage.getItem(RIGHT_SIDEBAR_KEY);
+  if (stored !== null) rightSidebarOpen.value = stored === '1';
+} catch { /* ignore */ }
 function toggleRightSidebar(): void {
   rightSidebarOpen.value = !rightSidebarOpen.value;
   try { localStorage.setItem(RIGHT_SIDEBAR_KEY, rightSidebarOpen.value ? '1' : '0'); } catch { /* ignore */ }
@@ -1526,7 +1531,9 @@ onUnmounted(() => {
               <span>{{ t('app.closeAll') }}</span>
             </button>
           </template>
-          <!-- FORGE-010 / P3b：Bot/群/话题入口 -->
+          <span class="app-toolbar-space"></span>
+          <!-- FORGE-010 / P3b：Bot/群/话题入口。放在顶栏右侧簇（终端开关之前）：
+               灵动岛按会话区水平居中，左簇越宽越容易顶到岛体（ISLAND-E2E-008 断言岛不压顶栏按钮）。 -->
           <button
             class="app-toolbar-btn"
             :class="{ 'is-active': botOrgOpen }"
@@ -1535,17 +1542,6 @@ onUnmounted(() => {
           >
             <span>{{ t('app.botOrgEntry') }}</span>
           </button>
-          <button
-            v-if="!botOrgOpen"
-            class="app-toolbar-btn"
-            :class="{ 'is-active': rightSidebarOpen }"
-            data-test="right-sidebar-toggle"
-            :aria-pressed="rightSidebarOpen ? 'true' : 'false'"
-            @click="toggleRightSidebar"
-          >
-            <span>{{ t('app.rightSidebarToggle') }}</span>
-          </button>
-          <span class="app-toolbar-space"></span>
           <!-- 终端开关（模块 10 D5 定稿）：纯图标无边框，激活态品牌色底 -->
           <button
             class="app-toolbar-btn term-toggle"
@@ -1624,9 +1620,6 @@ onUnmounted(() => {
           <!-- 会话视图：有归属项目，或当前是自由对话（project=null，v0.3） -->
           <div v-else-if="showConversation" class="session-stage p3b-session-stage">
             <div class="p3b-conv-wrap">
-              <div v-if="sessionReadonly && rightSidebarKind !== 'group-topic'" class="p3b-arch-actions">
-                <button data-test="session-unarchive" @click="unarchiveCurrentSession">{{ t('app.unarchiveSession') }}</button>
-              </div>
               <ConversationView
                 ref="convRef"
                 :session-id="currentSessionId"
@@ -1637,6 +1630,8 @@ onUnmounted(() => {
                 :project-picker="projectPicker ?? undefined"
                 :auto-send-text="freeBootText"
                 :read-only="sessionReadonly"
+                :unarchive-enabled="sessionReadonly && rightSidebarKind !== 'group-topic'"
+                @unarchive="unarchiveCurrentSession"
                 @model-change="onModelChange"
                 @session-created="onSessionCreated"
                 @pick-project="onPickProject"
@@ -1653,7 +1648,17 @@ onUnmounted(() => {
               :project-name="currentProject ? (currentProject.alias ?? basename(currentProject.path)) : ''"
               :engine-label="currentSession?.engine ?? 'pi'"
               @open-bot-settings="botOrgOpen = true"
+              @collapse="toggleRightSidebar"
             />
+            <!-- 右栏收起后的重开入口：绝对定位浮在会话区右上角，不占布局高度
+                 （占位会把消息区顶下移，破坏灵动岛「上移量=顶栏高」的不变量） -->
+            <button
+              v-else
+              class="p3b-side-reopen"
+              data-test="right-sidebar-toggle"
+              :aria-pressed="rightSidebarOpen ? 'true' : 'false'"
+              @click="toggleRightSidebar"
+            >{{ t('app.rightSidebarToggle') }}</button>
           </div>
           <!-- 零项目落地 hero（v3.77 + v0.3）：水印 + 居中输入框。发送即创建自由会话
                （不再强制先打开项目）；「打开项目…」入口保留在归属选择器菜单里 -->
@@ -1717,11 +1722,13 @@ onUnmounted(() => {
 
 <style scoped>
 /* FORGE-010 / P3b：会话视图两列（会话 + 可收起右栏）+ 归档只读条 */
-.p3b-session-stage { display: flex; flex-direction: row; }
-.p3b-conv-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.p3b-arch-actions { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--border); flex: none; }
-.p3b-badge { font-size: 11px; color: var(--muted-foreground); }
-.p3b-arch-actions button { border: 1px solid var(--border); background: var(--card); color: var(--foreground); border-radius: var(--radius-sm); padding: 3px 10px; font-size: 11px; cursor: pointer; }
+.session-stage.p3b-session-stage { display: flex; flex-direction: row; position: relative; }
+.p3b-conv-wrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.p3b-side-reopen {
+  position: absolute; top: 8px; right: 12px; z-index: 20;
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+  border-radius: var(--radius-sm); padding: 3px 10px; font-size: 11px; cursor: pointer;
+}
 
 /* v3.85.2 启动接管 veil（见 script 的 bootVeilLeaving 注释）。门闩期间它就是启动页本体
    （fixed 全屏自带底色，行为与原 100vh 布局等值）；放行后 opacity 淡出 200ms，把

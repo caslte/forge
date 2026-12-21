@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { errorMessage, asList, asObject } from '../src/botOrgApi.ts';
+import { errorMessage, asList } from '../src/botOrgApi.ts';
 
 test('U-BO-001 1003 重名 → 中文提示，不回显裸码', () => {
   const msg = errorMessage(1003);
@@ -44,12 +44,9 @@ test('U-BO-006 未知码 → 兜底文案，不暴露数字', () => {
   assert.ok(msg.length > 0);
 });
 
-test('U-BO-007 空数据防护：data 为 null/undefined 时列表按空列表、对象按 null 处理', () => {
+test('U-BO-007 空数据防护：data 为 null/undefined 时列表按空列表处理', () => {
   // 后端方法存在但返回 data:null（浏览器 mock 未 seed 的默认分支）不得让整页崩掉
   assert.deepEqual(asList(null), []);
   assert.deepEqual(asList(undefined), []);
   assert.deepEqual(asList([1, 2]), [1, 2]);
-  assert.equal(asObject(null), null);
-  assert.equal(asObject(undefined), null);
-  assert.deepEqual(asObject({ a: 1 }), { a: 1 });
 });

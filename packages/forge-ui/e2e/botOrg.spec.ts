@@ -117,6 +117,13 @@ async function selectSession(page: Page, alias: string): Promise<void> {
   await page.locator('.tree-session', { hasText: alias }).first().click();
 }
 
+/** 右栏默认收起；需要右栏内容的用例显式打开 */
+async function openRightSidebar(page: Page): Promise<void> {
+  const side = page.locator('[data-test="right-sidebar"]');
+  if ((await side.count()) === 0) await page.locator('[data-test="right-sidebar-toggle"]').click();
+  await expect(side).toBeVisible();
+}
+
 test('P3B-E2E-001 Bot 改引擎：提示「对之后新建的会话生效，已有会话不变」，已有会话引擎徽标不变', async ({ page }) => {
   const guards = attachHealthGuards(page);
   const botSession = {
@@ -151,6 +158,7 @@ test('P3B-E2E-001 Bot 改引擎：提示「对之后新建的会话生效，已�
   // 已有会话引擎不变：会话仍是 pi，Bot 已是 codex
   await page.locator('[data-test="bot-org-close"]').click();
   await selectSession(page, '机器人历史一');
+  await openRightSidebar(page);
   const side = page.locator('[data-test="right-sidebar"]');
   await expect(side).toHaveAttribute('data-kind', 'bot');
   await expect(side.locator('[data-test="side-bot-engine"]')).toHaveText('codex');
@@ -378,6 +386,7 @@ test('P3B-E2E-009 Bot 单聊可达：新建单聊创建 kind=bot 会话并显示
   expect(call?.kind).toBe('bot');
   expect(call?.botId).toBe(BOT_A.botId);
   await expect(page.locator('[data-test="bot-org-shell"]')).toHaveCount(0);
+  await openRightSidebar(page);
   const side = page.locator('[data-test="right-sidebar"]');
   await expect(side).toHaveAttribute('data-kind', 'bot');
   await expect(side.locator('[data-test="side-instructions"]')).toHaveText(BOT_A.instructions);
@@ -414,9 +423,25 @@ test('P3B-E2E-010 截图：三种右栏 / 归档只读 / 1440 与 1024（含字�
   await page.locator(`[data-test="topic-row-${TOPIC.topicId}"]`).click();
   await page.screenshot({ path: `${out}/1440-topic-sidebar.png` });
 
+  // 1024 窄窗（打开的话题页）：字标不得压住话题头（等过渡落位后再量）
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect
+    .poll(async () => {
+      const head = await page.locator('[data-test="topic-head"]').boundingBox();
+      const hero = await page.locator('.conv-hero').boundingBox();
+      if (!head || !hero) return -999;
+      return Math.round(hero.y - (head.y + head.height));
+    }, { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(0);
+  await page.screenshot({ path: `${out}/1024-topic-sidebar.png` });
+  await page.locator('[data-test="side-toggle"]').click();
+  await page.screenshot({ path: `${out}/1024-topic-sidebar-collapsed.png` });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // Bot 单聊右栏
   await page.locator('[data-test="bot-org-close"]').click();
   await selectSession(page, 'Bot 单聊截图');
+  await openRightSidebar(page);
   await expect(page.locator('[data-test="right-sidebar"]')).toHaveAttribute('data-kind', 'bot');
   await page.screenshot({ path: `${out}/1440-bot-chat-sidebar.png` });
 
@@ -435,19 +460,5 @@ test('P3B-E2E-010 截图：三种右栏 / 归档只读 / 1440 与 1024（含字�
   await openTopic(page, TOPIC.topicId, true);
   await expect(page.locator('[data-test="topic-unarchive"]')).toHaveCount(0);
   await page.screenshot({ path: `${out}/1440-topic-archived.png` });
-
-  // 1024 窄窗：字标不得压住话题头（等过渡落位后再量，不能用切尺寸瞬间的中间态）
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await expect
-    .poll(async () => {
-      const head = await page.locator('[data-test="topic-head"]').boundingBox();
-      const hero = await page.locator('.conv-hero').boundingBox();
-      if (!head || !hero) return -999;
-      return Math.round(hero.y - (head.y + head.height));
-    }, { timeout: 10_000 })
-    .toBeGreaterThanOrEqual(0);
-  await page.screenshot({ path: `${out}/1024-topic-sidebar.png` });
-  await page.locator('[data-test="side-toggle"]').click();
-  await page.screenshot({ path: `${out}/1024-topic-sidebar-collapsed.png` });
   guards.assertHealthy();
 });

@@ -225,6 +225,7 @@ onUnmounted(() => { unsubs.forEach((u) => u()); unsubs = []; });
           :topic="currentTopic"
           :members="currentGroupMembers"
           @open-bot-settings="selectedBotId = $event; showBots()"
+          @collapse="toggleSidebar"
         />
       </div>
     </template>

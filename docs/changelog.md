@@ -15,7 +15,8 @@
 - **i18n**：6 个新组件全部文案走 `useI18n`（新增 `i18n/domains/botOrg.ts`，zh 为键集基准、en 同步），不再硬编码中文。
 - **事件刷新闭环**：`BotOrgShell` 与 `GroupPage` 订阅 `bot.changed` / `group.changed` / `topic.created|archived` / `session.archived|unarchived`，事件到达即重拉群详情与话题列表，不靠本地改状态。
 - **RightSidebar 重读后 hintTone 复位**：重读成功后「重读」按钮与错误提示消失。
-- **空数据防护**：`botOrgApi` 列表型方法在后端返回 `data:null` 时按空列表处理（新增 `asList`/`asObject`），避免启动期取数崩整页。
+- **空数据防护**：`botOrgApi` 列表型方法在后端返回 `data:null` 时按空列表处理（新增 `asList`），避免启动期取数崩整页。
+- **布局回归修复**：会话区补 `min-height: 0` 约束（消息区恢复内部滚动，回看提示条/历史浮窗等既有交互不回归）；右栏默认收起、开合状态 localStorage 记忆，不默认挤压会话宽度；「Bot / 群」入口放顶栏右侧簇，1024 下灵动岛不压顶栏按钮。
 
 ### 改动
 

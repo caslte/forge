@@ -61,11 +61,6 @@ export function asList<T>(data: T[] | null | undefined): T[] {
   return data ?? [];
 }
 
-/** 对象型结果的空数据防护（同上，缺 data 时返回 null 交给调用方判空） */
-export function asObject<T extends object>(data: T | null | undefined): T | null {
-  return data ?? null;
-}
-
 // ── 记录形状（与 docs/api/14、api/12 对齐） ──────────────────────────────────
 
 export interface BotRecord {

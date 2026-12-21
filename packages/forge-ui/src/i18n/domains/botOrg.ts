@@ -10,6 +10,8 @@ export const zhBotOrg = {
   'botOrg.groups.empty': '还没有群，先建一个。',
 
   'botOrg.side.members': '成员',
+  'botOrg.side.title': '详情',
+  'botOrg.side.collapse': '收起右栏',
   'botOrg.side.admin': '管理员',
   'botOrg.side.standby': '待命',
   'botOrg.side.groupShared': '群共享',
@@ -133,6 +135,8 @@ export const enBotOrg: Record<string, string> = {
   'botOrg.groups.empty': 'No groups yet. Create one first.',
 
   'botOrg.side.members': 'Members',
+  'botOrg.side.title': 'Details',
+  'botOrg.side.collapse': 'Collapse sidebar',
   'botOrg.side.admin': 'Admin',
   'botOrg.side.standby': 'Standby',
   'botOrg.side.groupShared': 'Group shared',

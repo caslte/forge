@@ -43,7 +43,11 @@ const props = defineProps({
   engineLabel: { type: String, default: '' },
 });
 
-const emit = defineEmits<{ (e: 'open-bot-settings', botId: string): void }>();
+const emit = defineEmits<{
+  (e: 'open-bot-settings', botId: string): void;
+  /** 收起右栏：开合状态由父级维护（localStorage 持久） */
+  (e: 'collapse'): void;
+}>();
 
 const memoryText = ref('');
 const memoryMtime = ref<number | null>(null);
@@ -154,6 +158,10 @@ defineExpose({ reload: loadMemory });
 
 <template>
   <aside class="right-sidebar" data-test="right-sidebar" :data-kind="kind">
+    <div class="side-top">
+      <span class="side-title">{{ t('botOrg.side.title') }}</span>
+      <button class="side-collapse" data-test="side-collapse" :aria-label="t('botOrg.side.collapse')" @click="emit('collapse')">×</button>
+    </div>
     <!-- 群话题：成员 + 群共享 -->
     <template v-if="kind === 'group-topic'">
       <div class="side-sh">{{ t('botOrg.side.members') }}<span class="cnt">{{ members.length }}</span></div>
@@ -234,6 +242,12 @@ defineExpose({ reload: loadMemory });
   flex-direction: column;
   gap: 7px;
   font-size: 11.5px;
+}
+.side-top { display: flex; align-items: center; }
+.side-title { font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
+.side-collapse {
+  margin-left: auto; border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+  border-radius: var(--radius-sm); width: 20px; height: 20px; line-height: 1; cursor: pointer; font-size: 12px;
 }
 .side-sh {
   display: flex;
