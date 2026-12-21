@@ -1821,6 +1821,7 @@ watch(
       ref="textareaRef"
       v-model="text"
       class="compose-input"
+      data-test="instruction-input"
       :placeholder="placeholderText"
       :disabled="inputLocked"
       :rows="3"

@@ -3,30 +3,33 @@
  * 可收起右侧栏（FORGE-010 / P3b，契约 §2.4/§3.6.4）。
  *
  * 每个会话都有，三类形态：
- * - topic：全部成员（头像+名字+状态占位）+ 群共享（群记忆/公告/工作目录）
- * - bot：Bot 信息 + 私有记忆（查看/编辑）
- * - plain：项目/引擎/上下文摘要
+ * - group-topic：群成员（来自 group/getGroup，不是全量 Bot）+ 群共享（群记忆条数/公告/工作目录）
+ * - bot：Bot 信息 + 指令 + 私有记忆（查看/编辑）
+ * - plain：项目/引擎/上下文用量（conversation/getContextUsage 真实数据）
  *
  * 开合状态由父级传入并持久化（localStorage 在 App 层做）；切换 sessionId 时按当前
  * session 重新加载记忆，用请求序号防旧请求回写串数据（任务卡 §5）。
  * 不新增 v-html；归档只读会话禁用编辑（服务端 1007 兜底）。
  */
-import { ref, watch, onMounted, type PropType } from 'vue';
+import { ref, computed, watch, onMounted, type PropType } from 'vue';
+import { useI18n } from '../i18n/index.ts';
 import {
+  invoke,
   readMemory,
   writeMemory,
   getBotMemory,
   saveBotMemory,
   getGroupMemory,
   saveGroupMemory,
-  errorMessage,
   type BotRecord,
   type GroupRecord,
   type TopicRecord,
   type MemoryRead,
 } from '../botOrgApi';
 
-type SideKind = 'topic' | 'bot' | 'plain';
+type SideKind = 'group-topic' | 'bot' | 'plain';
+
+const { t } = useI18n();
 
 const props = defineProps({
   kind: { type: String as PropType<SideKind>, required: true },
@@ -51,17 +54,38 @@ const hint = ref('');
 const hintTone = ref<'normal' | 'error'>('normal');
 let seq = 0;
 
+/** 上下文用量（普通会话）：真实数据，不再写静态说明句 */
+interface ContextUsage {
+  tokens: number | null;
+  contextWindow: number;
+  percent: number | null;
+}
+const usage = ref<ContextUsage | null>(null);
+const usageLoaded = ref(false);
+
+/** 记忆按行计数（群话题右栏展示群记忆条数） */
+const memoryCount = computed(() => {
+  const text = memoryText.value.trim();
+  return text ? text.split('\n').filter((l) => l.trim()).length : 0;
+});
+const usagePercent = computed(() => {
+  if (usage.value?.percent == null) return null;
+  return Math.round(usage.value.percent * 10) / 10;
+});
+
 /** 按当前会话/作用域重新加载记忆（带请求序号防串数据） */
 async function loadMemory(): Promise<void> {
   const mine = ++seq;
   editing.value = false;
   hint.value = '';
+  // 重读成功后错误态必须复位，否则「重读」按钮一直挂着
+  hintTone.value = 'normal';
   memoryText.value = '';
   memoryMtime.value = null;
   let res;
   if (props.kind === 'bot' && props.bot) {
     res = await getBotMemory(props.bot.botId);
-  } else if (props.kind === 'topic' && props.group) {
+  } else if (props.kind === 'group-topic' && props.group) {
     res = await getGroupMemory(props.group.groupId);
   } else if (props.sessionId) {
     res = await readMemory(props.sessionId);
@@ -78,6 +102,15 @@ async function loadMemory(): Promise<void> {
   }
 }
 
+async function loadUsage(): Promise<void> {
+  usage.value = null;
+  usageLoaded.value = false;
+  if (props.kind !== 'plain' || !props.sessionId) return;
+  const res = await invoke<{ usage: ContextUsage | null }>('conversation/getContextUsage', { sessionId: props.sessionId });
+  if (res.ok) usage.value = res.data?.usage ?? null;
+  usageLoaded.value = true;
+}
+
 function startEdit(): void {
   if (props.readOnly) return;
   draft.value = memoryText.value;
@@ -92,7 +125,7 @@ async function save(): Promise<void> {
   let res;
   if (props.kind === 'bot' && props.bot) {
     res = await saveBotMemory(props.bot.botId, draft.value, memoryMtime.value);
-  } else if (props.kind === 'topic' && props.group) {
+  } else if (props.kind === 'group-topic' && props.group) {
     res = await saveGroupMemory(props.group.groupId, draft.value, memoryMtime.value);
   } else {
     res = await writeMemory(props.sessionId, draft.value, memoryMtime.value);
@@ -103,79 +136,88 @@ async function save(): Promise<void> {
     memoryMtime.value = res.data?.mtime ?? null;
     editing.value = false;
     hintTone.value = 'normal';
-    hint.value = '已保存';
+    hint.value = t('botOrg.side.saved');
   } else {
     hintTone.value = 'error';
-    hint.value = res.message;
-    if (res.code === 1009) hint.value = '文件已被改过，请重读后再保存';
+    hint.value = res.code === 1009 ? t('botOrg.side.mtimeConflict') : res.message;
   }
 }
 
-onMounted(() => void loadMemory());
+onMounted(() => { void loadMemory(); void loadUsage(); });
 watch(
   () => [props.kind, props.sessionId, props.bot?.botId, props.group?.groupId] as const,
-  () => void loadMemory(),
+  () => { void loadMemory(); void loadUsage(); },
 );
 
 defineExpose({ reload: loadMemory });
 </script>
 
 <template>
-  <aside class="right-sidebar" data-test="right-sidebar">
+  <aside class="right-sidebar" data-test="right-sidebar" :data-kind="kind">
     <!-- 群话题：成员 + 群共享 -->
-    <template v-if="kind === 'topic'">
-      <div class="side-sh">成员<span class="cnt">{{ members.length }}</span></div>
+    <template v-if="kind === 'group-topic'">
+      <div class="side-sh">{{ t('botOrg.side.members') }}<span class="cnt">{{ members.length }}</span></div>
       <div class="member-list" data-test="side-members">
         <div v-for="m in members" :key="m.botId" class="member-row">
           <span class="avatar" :style="m.color ? { background: m.color } : undefined">{{ m.name.slice(0, 1) }}</span>
           <span class="mname">{{ m.name }}</span>
           <span class="mstate" :class="{ admin: m.botId === group?.adminBotId }">
-            {{ m.botId === group?.adminBotId ? '管理员' : '待命' }}
+            {{ m.botId === group?.adminBotId ? t('botOrg.side.admin') : t('botOrg.side.standby') }}
           </span>
         </div>
       </div>
-      <div class="side-sh">群共享</div>
-      <div class="kv"><span>群记忆</span><b data-test="side-mem-count">查看 / 编辑（下方）</b></div>
-      <div class="kv"><span>工作目录</span><b :title="group?.workDir">{{ group?.workDir }}</b></div>
+      <div class="side-sh">{{ t('botOrg.side.groupShared') }}</div>
+      <div class="kv"><span>{{ t('botOrg.side.status') }}</span><b data-test="side-topic-state">{{ readOnly ? t('botOrg.topic.archived') : t('botOrg.topic.running') }}</b></div>
+      <div class="kv"><span>{{ t('botOrg.side.groupMemory') }}</span><b data-test="side-mem-count">{{ t('botOrg.side.memoryCount', { count: memoryCount }) }}</b></div>
+      <div class="kv"><span>{{ t('botOrg.side.workDir') }}</span><b :title="group?.workDir">{{ group?.workDir }}</b></div>
       <div class="notice">{{ group?.notice }}</div>
     </template>
 
-    <!-- Bot 单聊：Bot 信息 + 私有记忆 -->
+    <!-- Bot 单聊：Bot 信息 + 指令 + 私有记忆 -->
     <template v-else-if="kind === 'bot'">
       <div class="side-sh">Bot</div>
       <div class="member-row">
         <span class="avatar lg" :style="bot?.color ? { background: bot.color } : undefined">{{ bot?.name.slice(0, 1) }}</span>
         <span class="mname">{{ bot?.name }}</span>
       </div>
-      <div class="kv"><span>角色</span><b>{{ bot?.role }}</b></div>
-      <div class="kv"><span>引擎</span><b>{{ bot?.engine }}</b></div>
-      <div class="kv"><span>模型</span><b>{{ bot?.model || '跟随引擎默认' }}</b></div>
-      <button class="side-btn" @click="emit('open-bot-settings', bot!.botId)">Bot 设置</button>
+      <div class="kv"><span>{{ t('botOrg.side.role') }}</span><b>{{ bot?.role }}</b></div>
+      <div class="kv"><span>{{ t('botOrg.side.botEngine') }}</span><b data-test="side-bot-engine">{{ bot?.engine }}</b></div>
+      <div class="kv"><span>{{ t('botOrg.side.sessionEngine') }}</span><b data-test="side-session-engine">{{ engineLabel || 'pi' }}</b></div>
+      <div class="kv"><span>{{ t('botOrg.side.model') }}</span><b>{{ bot?.model || t('botOrg.side.followEngine') }}</b></div>
+      <div class="side-sh">{{ t('botOrg.side.instructions') }}</div>
+      <div class="notice" data-test="side-instructions">{{ bot?.instructions || t('botOrg.side.noInstructions') }}</div>
+      <button class="side-btn" @click="emit('open-bot-settings', bot!.botId)">{{ t('botOrg.side.botSettings') }}</button>
     </template>
 
-    <!-- 普通会话：项目 / 引擎 / 上下文摘要 -->
+    <!-- 普通会话：项目 / 引擎 / 上下文用量 -->
     <template v-else>
-      <div class="side-sh">会话</div>
-      <div class="kv"><span>项目</span><b>{{ projectName || '自由对话' }}</b></div>
-      <div class="kv"><span>引擎</span><b>{{ engineLabel || 'pi' }}</b></div>
-      <div class="side-sh">上下文</div>
-      <div class="notice">普通会话：引擎在创建时选定，之后不提供更换入口；上下文不带任何 Bot 的私有记忆。</div>
+      <div class="side-sh">{{ t('botOrg.side.session') }}</div>
+      <div class="kv"><span>{{ t('botOrg.side.project') }}</span><b>{{ projectName || t('botOrg.side.freeChat') }}</b></div>
+      <div class="kv"><span>{{ t('botOrg.side.engine') }}</span><b>{{ engineLabel || 'pi' }}</b></div>
+      <div class="side-sh">{{ t('botOrg.side.context') }}</div>
+      <template v-if="usage">
+        <div class="kv"><span>{{ t('botOrg.side.contextTokens') }}</span><b data-test="side-context-tokens">{{ usage.tokens ?? '—' }}</b></div>
+        <div class="kv"><span>{{ t('botOrg.side.contextWindow') }}</span><b>{{ usage.contextWindow }}</b></div>
+        <div class="kv"><span>{{ t('botOrg.side.contextPercent') }}</span><b>{{ usagePercent == null ? '—' : usagePercent + '%' }}</b></div>
+        <div class="usage-bar"><i :style="{ width: Math.min(100, usagePercent ?? 0) + '%' }"></i></div>
+      </template>
+      <div v-else-if="usageLoaded" class="notice" data-test="side-context-empty">{{ t('botOrg.side.contextUnavailable') }}</div>
     </template>
 
     <!-- 记忆查看/编辑（三类会话都有；群话题显示群记忆，Bot 显示私有记忆，普通显示 user 记忆） -->
-    <div class="side-sh">记忆<span class="cnt">{{ memoryText ? '已加载' : '空' }}</span></div>
-    <div v-if="!editing" class="memory-view" data-test="side-memory">{{ memoryText || '（空）' }}</div>
+    <div class="side-sh">{{ t('botOrg.side.memory') }}<span class="cnt">{{ memoryText ? t('botOrg.side.loaded') : t('botOrg.side.empty') }}</span></div>
+    <div v-if="!editing" class="memory-view" data-test="side-memory">{{ memoryText || t('botOrg.side.noMemory') }}</div>
     <template v-else>
       <textarea v-model="draft" class="memory-input" rows="6" data-test="side-memory-edit" :disabled="busy"></textarea>
     </template>
     <div v-if="hint" class="hint" :class="{ error: hintTone === 'error' }" data-test="side-hint">{{ hint }}</div>
     <div class="side-actions">
-      <button v-if="!editing" class="side-btn" :disabled="readOnly" data-test="side-memory-edit-btn" @click="startEdit">编辑</button>
+      <button v-if="!editing" class="side-btn" :disabled="readOnly" data-test="side-memory-edit-btn" @click="startEdit">{{ t('botOrg.side.edit') }}</button>
       <template v-else>
-        <button class="side-btn" :disabled="busy" @click="editing = false">取消</button>
-        <button class="side-btn primary" :disabled="busy" data-test="side-memory-save" @click="save">保存</button>
+        <button class="side-btn" :disabled="busy" @click="editing = false">{{ t('botOrg.side.cancel') }}</button>
+        <button class="side-btn primary" :disabled="busy" data-test="side-memory-save" @click="save">{{ t('botOrg.side.save') }}</button>
       </template>
-      <button v-if="hintTone === 'error'" class="side-btn" @click="loadMemory">重读</button>
+      <button v-if="hintTone === 'error'" class="side-btn" data-test="side-reload" @click="loadMemory">{{ t('botOrg.side.readAgain') }}</button>
     </div>
   </aside>
 </template>
@@ -222,6 +264,8 @@ defineExpose({ reload: loadMemory });
   background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius-md); padding: 6px 8px;
 }
+.usage-bar { height: 4px; border-radius: 999px; background: var(--muted); overflow: hidden; }
+.usage-bar i { display: block; height: 100%; background: var(--brand-accent); }
 .memory-view {
   white-space: pre-wrap; word-break: break-word; line-height: 1.55;
   background: var(--card); border: 1px solid var(--border);

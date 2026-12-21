@@ -53,6 +53,19 @@ export async function invoke<T = unknown>(
   return unwrap<T>(res);
 }
 
+/**
+ * 列表型结果的空数据防护：后端方法存在但返回 data:null（如浏览器 mock 未 seed 时的
+ * 默认分支）时不能崩，按空列表处理。避免启动期的后台取数把整页打挂。
+ */
+export function asList<T>(data: T[] | null | undefined): T[] {
+  return data ?? [];
+}
+
+/** 对象型结果的空数据防护（同上，缺 data 时返回 null 交给调用方判空） */
+export function asObject<T extends object>(data: T | null | undefined): T | null {
+  return data ?? null;
+}
+
 // ── 记录形状（与 docs/api/14、api/12 对齐） ──────────────────────────────────
 
 export interface BotRecord {
@@ -108,7 +121,9 @@ export interface MemoryRead {
 // ── Bot ──────────────────────────────────────────────────────────────────────
 
 export function listBots(): Promise<BotOrgResult<{ bots: BotRecord[] }>> {
-  return invoke('bot/listBots');
+  return invoke<{ bots?: BotRecord[] } | null>('bot/listBots').then((res) =>
+    res.ok ? { ok: true, data: { bots: asList(res.data?.bots) } } : res,
+  );
 }
 
 export function createBot(input: {
@@ -142,30 +157,48 @@ export function deleteBot(botId: string): Promise<BotOrgResult<unknown>> {
   return invoke('bot/deleteBot', { botId });
 }
 
-export function getBotMemory(botId: string): Promise<BotOrgResult<MemoryRead>> {
-  return invoke('bot/getMemory', { botId });
+export function getBotMemory(botId: string): Promise<BotOrgResult<MemoryRead | null>> {
+  return invoke<MemoryRead | null>('bot/getMemory', { botId });
 }
 
 export function saveBotMemory(
   botId: string,
   text: string,
   mtime?: number | null,
-): Promise<BotOrgResult<MemoryRead>> {
-  return invoke('bot/saveMemory', { botId, text, mtime });
+): Promise<BotOrgResult<MemoryRead | null>> {
+  return invoke<MemoryRead | null>('bot/saveMemory', { botId, text, mtime });
 }
 
 // ── 群 ──────────────────────────────────────────────────────────────────────
 
 export function listGroups(): Promise<BotOrgResult<{ groups: GroupRecord[] }>> {
-  return invoke('group/listGroups');
+  return invoke<{ groups?: GroupRecord[] } | null>('group/listGroups').then((res) =>
+    res.ok ? { ok: true, data: { groups: asList(res.data?.groups) } } : res,
+  );
 }
 
 export function getGroup(groupId: string): Promise<BotOrgResult<{
   group: GroupRecord;
   members: BotRecord[];
   memberRecords: GroupMemberRecord[];
-}>> {
-  return invoke('group/getGroup', { groupId });
+} | null>> {
+  return invoke<{
+    group?: GroupRecord;
+    members?: BotRecord[];
+    memberRecords?: GroupMemberRecord[];
+  } | null>('group/getGroup', { groupId }).then((res) => {
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || !d.group) return { ok: false, code: 1002, message: '群不存在' };
+    return {
+      ok: true,
+      data: {
+        group: d.group,
+        members: asList(d.members),
+        memberRecords: asList(d.memberRecords),
+      },
+    };
+  });
 }
 
 export function createGroup(input: {
@@ -193,16 +226,16 @@ export function deleteGroup(groupId: string): Promise<BotOrgResult<unknown>> {
   return invoke('group/deleteGroup', { groupId });
 }
 
-export function getGroupMemory(groupId: string): Promise<BotOrgResult<MemoryRead>> {
-  return invoke('group/getMemory', { groupId });
+export function getGroupMemory(groupId: string): Promise<BotOrgResult<MemoryRead | null>> {
+  return invoke<MemoryRead | null>('group/getMemory', { groupId });
 }
 
 export function saveGroupMemory(
   groupId: string,
   text: string,
   mtime?: number | null,
-): Promise<BotOrgResult<MemoryRead>> {
-  return invoke('group/saveMemory', { groupId, text, mtime });
+): Promise<BotOrgResult<MemoryRead | null>> {
+  return invoke<MemoryRead | null>('group/saveMemory', { groupId, text, mtime });
 }
 
 // ── 话题 ────────────────────────────────────────────────────────────────────
@@ -217,21 +250,23 @@ export function createTopic(input: {
 }
 
 export function listTopics(groupId: string): Promise<BotOrgResult<{ topics: TopicRecord[] }>> {
-  return invoke('topic/listTopics', { groupId });
+  return invoke<{ topics?: TopicRecord[] } | null>('topic/listTopics', { groupId }).then((res) =>
+    res.ok ? { ok: true, data: { topics: asList(res.data?.topics) } } : res,
+  );
 }
 
 // ── 会话记忆与归档 ──────────────────────────────────────────────────────────
 
-export function readMemory(sessionId: string): Promise<BotOrgResult<MemoryRead>> {
-  return invoke('memory/read', { sessionId });
+export function readMemory(sessionId: string): Promise<BotOrgResult<MemoryRead | null>> {
+  return invoke<MemoryRead | null>('memory/read', { sessionId });
 }
 
 export function writeMemory(
   sessionId: string,
   text: string,
   mtime?: number | null,
-): Promise<BotOrgResult<MemoryRead>> {
-  return invoke('memory/write', { sessionId, text, mtime });
+): Promise<BotOrgResult<MemoryRead | null>> {
+  return invoke<MemoryRead | null>('memory/write', { sessionId, text, mtime });
 }
 
 export function archiveSession(sessionId: string): Promise<BotOrgResult<unknown>> {
@@ -255,5 +290,7 @@ export interface AgentOption {
 }
 
 export function queryAgentList(): Promise<BotOrgResult<AgentOption[]>> {
-  return invoke('agent/queryAgentList');
+  return invoke<AgentOption[] | null>('agent/queryAgentList').then((res) =>
+    res.ok ? { ok: true, data: asList(res.data) } : res,
+  );
 }

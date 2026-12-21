@@ -17,6 +17,7 @@ import { enTerminal } from './domains/terminal.ts';
 import { enShortcuts } from './domains/shortcuts.ts';
 import { enCode } from './domains/code.en.ts';
 import { enOnboarding } from './domains/onboarding.ts';
+import { enBotOrg } from './domains/botOrg.ts';
 
 export const en: Partial<Record<MessageKey, string>> = {
   ...enCommon,
@@ -34,4 +35,5 @@ export const en: Partial<Record<MessageKey, string>> = {
   ...enShortcuts,
   ...enCode,
   ...enOnboarding,
+  ...enBotOrg,
 };

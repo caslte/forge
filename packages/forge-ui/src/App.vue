@@ -24,7 +24,7 @@ import SettingsPanel from './components/SettingsPanel.vue';
 import BotOrgShell from './components/BotOrgShell.vue';
 // P3b：普通会话右栏 + 归档只读
 import RightSidebar from './components/RightSidebar.vue';
-import { unarchiveSession, errorMessage as botOrgErrorMessage } from './botOrgApi';
+import { unarchiveSession, errorMessage as botOrgErrorMessage, listBots, type BotRecord } from './botOrgApi';
 import TrustAskDialog from './components/TrustAskDialog.vue';
 import ToastNotification from './components/ToastNotification.vue';
 import ExitConfirmDialog from './components/ExitConfirmDialog.vue';
@@ -126,6 +126,8 @@ const sidebarCollapsed = ref(false);
 
 // ── FORGE-010 / P3b：Bot/群/话题壳 + 普通会话右栏 + 归档只读 ────────────────
 const botOrgOpen = ref(false);
+/** Bot 单聊右栏用的 Bot 列表（bot/listBots，bot.changed 时刷新） */
+const sidebarBots = ref<BotRecord[]>([]);
 /** 普通会话右栏开合（localStorage 持久，与 BotOrgShell 独立） */
 const RIGHT_SIDEBAR_KEY = 'forge:rightSidebar:open';
 const rightSidebarOpen = ref(true);
@@ -144,6 +146,27 @@ async function unarchiveCurrentSession(): Promise<void> {
   } else {
     showToast(res.code === 1001 ? botOrgErrorMessage(res.code, res.message) : res.message, 'error');
   }
+}
+
+/**
+ * Bot 设置「新建单聊」：真正创建 kind='bot' 会话并进入（QA P1-2）。
+ * 建完重拉会话列表再选中，右栏 kind 由会话真实 kind 决定。
+ */
+async function openBotChat(botId: string): Promise<void> {
+  try {
+    const res = await call<{ session: { sessionId: string } }>('session/createSession', { kind: 'bot', botId });
+    botOrgOpen.value = false;
+    await loadSessions();
+    await onSelectSession(res.session.sessionId);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : String(e), 'error');
+  }
+}
+
+/** 右栏 Bot 形态的 Bot 列表来源 */
+async function loadSidebarBots(): Promise<void> {
+  const res = await listBots();
+  if (res.ok) sidebarBots.value = res.data.bots;
 }
 
 /* 侧栏宽度可拖拽调整：限制在 [220, 440]，记忆在 localStorage。
@@ -531,6 +554,33 @@ const currentSession = computed(() =>
 );
 /** 当前会话归档只读（P3b）：archivedAt 非空 → 输入禁用，服务端 1007 最终兜底 */
 const sessionReadonly = computed(() => currentSession.value?.archivedAt != null);
+/**
+ * 当前会话真实 kind → 右栏形态（QA P1-2：不能写死 plain）。
+ * Bot 单聊 = bot；群话题 = group-topic（归档终态，不提供取消归档）；其余 = plain。
+ */
+const rightSidebarKind = computed<'bot' | 'group-topic' | 'plain'>(() => {
+  const kind = currentSession.value?.kind;
+  return kind === 'bot' ? 'bot' : kind === 'group-topic' ? 'group-topic' : 'plain';
+});
+/** Bot 单聊右栏的 Bot 记录（按会话 botId 从 bot/listBots 匹配） */
+const currentSidebarBot = computed<BotRecord | null>(() => {
+  const botId = currentSession.value?.botId;
+  if (!botId) return null;
+  return sidebarBots.value.find((b) => b.botId === botId) ?? null;
+});
+/** 已归档会话 id 集（BotOrgShell 判定群话题只读：topic.state 或 session.archivedAt） */
+const archivedSessionIds = computed(() => sessions.value.filter((s) => s.archivedAt != null).map((s) => s.sessionId));
+
+/**
+ * Bot 单聊右栏的 Bot 信息按需补取：启动期取过一次，若当时没有 Bot 或取数失败，
+ * 切到 Bot 会话时再取一次，避免右栏长期空着。
+ */
+watch(
+  () => currentSession.value?.kind,
+  (kind) => {
+    if (kind === 'bot' && sidebarBots.value.length === 0) void loadSidebarBots();
+  },
+);
 
 /**
  * 当前激活视图是否属于「自由对话」（v0.3）：选中了自由会话，或处于自由归属的草稿态。
@@ -1120,6 +1170,7 @@ let unsubSessionStatus: (() => void) | null = null;
 let unsubProjectRemoved: (() => void) | null = null;
 let unsubProvidersChanged: (() => void) | null = null;
 let unsubNotifyFocus: (() => void) | null = null;
+let unsubBotChanged: (() => void) | null = null;
 
 // 会话切换时加载该会话生效模型锚点；无会话（含草稿态）时展示全局默认锚点
 watch(currentSessionId, (sid) => {
@@ -1164,6 +1215,7 @@ function startPostBootInit(): void {
   void loadSessions();
   void loadProjects();
   void loadModels();
+  void loadSidebarBots();
   // 版本更新说明：core 已就绪，检查并按需自动弹（升级首启 + 未展示过；幂等，失败静默）
   void ensureWhatsNewChecked();
 }
@@ -1205,6 +1257,10 @@ onMounted(() => {
     const p = payload as { sessionId?: unknown };
     if (typeof p?.sessionId === 'string' && p.sessionId !== '') void onSelectSession(p.sessionId);
   });
+  // Bot 增删改后右栏 Bot 形态的信息跟手刷新
+  unsubBotChanged = subscribe('bot.changed', () => {
+    void loadSidebarBots();
+  });
 
   // 启动门闩（v3.76）：先拉 bootState 兜底（热重载/事件早于订阅的场景），
   // 未就绪再等 boot.ready 推送。ready=true 的拉取直接放行，欢迎页一帧即过。
@@ -1239,6 +1295,7 @@ onUnmounted(() => {
   unsubProjectRemoved?.();
   unsubProvidersChanged?.();
   unsubNotifyFocus?.();
+  unsubBotChanged?.();
   viewSegRo?.disconnect();
   viewSegRo = null;
   window.removeEventListener('keydown', onGlobalHotkey);
@@ -1476,7 +1533,7 @@ onUnmounted(() => {
             data-test="bot-org-entry"
             @click="botOrgOpen = !botOrgOpen"
           >
-            <span>Bot / 群</span>
+            <span>{{ t('app.botOrgEntry') }}</span>
           </button>
           <button
             v-if="!botOrgOpen"
@@ -1486,7 +1543,7 @@ onUnmounted(() => {
             :aria-pressed="rightSidebarOpen ? 'true' : 'false'"
             @click="toggleRightSidebar"
           >
-            <span>侧栏</span>
+            <span>{{ t('app.rightSidebarToggle') }}</span>
           </button>
           <span class="app-toolbar-space"></span>
           <!-- 终端开关（模块 10 D5 定稿）：纯图标无边框，激活态品牌色底 -->
@@ -1516,10 +1573,10 @@ onUnmounted(() => {
           <!-- FORGE-010 / P3b：Bot/群/话题壳（自包含；与 P3a 侧栏/新建浮层区域隔离） -->
           <BotOrgShell
             v-if="botOrgOpen"
-            :archived-session-ids="[]"
+            :archived-session-ids="archivedSessionIds"
             @close="botOrgOpen = false"
             @toast="(msg: string) => showToast(msg, 'info')"
-            @open-chat="botOrgOpen = false"
+            @open-chat="openBotChat"
           />
           <!-- 多窗口画布模式 -->
           <div v-else-if="multiWindow" class="session-stage">
@@ -1567,9 +1624,8 @@ onUnmounted(() => {
           <!-- 会话视图：有归属项目，或当前是自由对话（project=null，v0.3） -->
           <div v-else-if="showConversation" class="session-stage p3b-session-stage">
             <div class="p3b-conv-wrap">
-              <div v-if="sessionReadonly" class="p3b-arch-actions">
-                <span class="p3b-badge" data-test="session-readonly-banner">该会话已归档，只读</span>
-                <button data-test="session-unarchive" @click="unarchiveCurrentSession">取消归档</button>
+              <div v-if="sessionReadonly && rightSidebarKind !== 'group-topic'" class="p3b-arch-actions">
+                <button data-test="session-unarchive" @click="unarchiveCurrentSession">{{ t('app.unarchiveSession') }}</button>
               </div>
               <ConversationView
                 ref="convRef"
@@ -1590,9 +1646,10 @@ onUnmounted(() => {
             </div>
             <RightSidebar
               v-if="rightSidebarOpen"
-              kind="plain"
+              :kind="rightSidebarKind"
               :session-id="currentSessionId ?? ''"
               :read-only="sessionReadonly"
+              :bot="currentSidebarBot"
               :project-name="currentProject ? (currentProject.alias ?? basename(currentProject.path)) : ''"
               :engine-label="currentSession?.engine ?? 'pi'"
               @open-bot-settings="botOrgOpen = true"

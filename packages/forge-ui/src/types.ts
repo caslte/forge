@@ -64,6 +64,12 @@ export interface SessionItem {
   archivedAt?: string | null;
   /** 创建时选定的引擎（P2b querySessionList 返回；P3b 右栏展示） */
   engine?: string | null;
+  /** 会话种类（P2b/P3b）：single 普通 / bot 单聊 / group-topic 群话题；右栏形态据此选择 */
+  kind?: 'single' | 'bot' | 'group-topic';
+  /** kind='bot' 时所属 Bot id */
+  botId?: string | null;
+  /** kind='group-topic' 时所属话题 id */
+  topicId?: string | null;
 }
 
 /** git/getBranchInfo 响应 data（PM-S05，docs/api/01_project.md §10） */

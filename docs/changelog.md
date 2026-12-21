@@ -1,6 +1,36 @@
-# 变更日志
+## v6.49（P3b 返工：右栏成员取群成员、Bot 单聊真建会话、群话题归档终态、E2E 断言对齐：三线 MVP 的 P3b 二轮）
 
-## v6.49（Bot/群/话题 UI：可收起右侧栏、Bot 设置、建群、群页、话题壳、归档只读：三线 MVP 的 P3b）
+> 来源：QA2 对 `788a546` 的「不可签字」结论（4 个 P1 + P2）+ PM 裁定（契约 §8.5 群话题归档为终态、合并顺序 P3b → P3a）。本段只记已实现的 UI 行为。
+
+### 修复
+
+- **群话题右栏成员**：改用 `group/getGroup` 的 `members`（群成员），不再是 `bot/listBots` 全量；群记忆条数按 `group/getMemory` 正文非空行数显示。
+- **Bot 单聊可达**：Bot 设置「新建单聊」真调 `session/createSession {kind:'bot', botId}` 并进入会话；`App.vue` 按**会话真实 kind**（`single`/`bot`/`group-topic`）给右栏选形态，不再写死 plain；Bot 形态补「指令」字段。
+- **群话题归档终态（PM 裁定，契约 §8.5）**：群话题页与右栏只显示「已归档 · 只读」，**不渲染取消归档、不本地翻 state**；只读判定以 `topic.state==='archived'` 或 `session.archivedAt` 为准，重开仍只读。普通会话与 Bot 单聊保留「取消归档」，成功后重拉会话列表验证恢复可写。
+- **只读徽标去重**：外层只留「取消归档」按钮，徽标由 `ConversationView` 一处呈现。
+- **1024 话题页字标压话题头**：`ConversationView` 的 hero 位移按可用高度钳制，保证字标顶边与视图顶至少 8px 净空。
+- **建群成功进群页**：创建成功后刷新群列表并直接进入新群页。
+- **群页补项**：成员显示角色；共享区加群记忆「查看 / 编辑」入口（读+写，带 mtime/1009）。
+- **普通会话右栏上下文摘要**改真实数据（`conversation/getContextUsage` 的 tokens / 窗口 / 占比 + 进度条），不再写静态说明句。
+- **i18n**：6 个新组件全部文案走 `useI18n`（新增 `i18n/domains/botOrg.ts`，zh 为键集基准、en 同步），不再硬编码中文。
+- **事件刷新闭环**：`BotOrgShell` 与 `GroupPage` 订阅 `bot.changed` / `group.changed` / `topic.created|archived` / `session.archived|unarchived`，事件到达即重拉群详情与话题列表，不靠本地改状态。
+- **RightSidebar 重读后 hintTone 复位**：重读成功后「重读」按钮与错误提示消失。
+- **空数据防护**：`botOrgApi` 列表型方法在后端返回 `data:null` 时按空列表处理（新增 `asList`/`asObject`），避免启动期取数崩整页。
+
+### 改动
+
+- `App.vue`：新增 `openBotChat`（真建 Bot 单聊）、`rightSidebarKind` / `currentSidebarBot` / `archivedSessionIds` 计算属性、`loadSidebarBots`（启动 + `bot.changed` + 切到 Bot 会话时按需补取）。
+- `types.ts`：`SessionItem` 补 `kind` / `botId` / `topicId` 可选字段。
+- `InstructionInput.vue`：输入框加 `data-test="instruction-input"`（供 e2e 断言只读禁用）。
+
+### 测试与文档
+
+- `e2e/botOrg.spec.ts` 由 7 条重写为 **10 条**（P3B-E2E-001~010），断言与标题对齐：真改引擎并验已有会话引擎不变、真勾 13 人断 1011 且不调 `createGroup`、群页→话题页验群成员与群记忆条数、归档占位不假归档、1009 重读后错误态复位、群话题归档终态（无取消归档、重开仍只读）、普通会话取消归档（实调 + 恢复可写 + 重开仍可写）、建群成功进群页、Bot 单聊可达（实调 `createSession`）、三类右栏 + 归档只读截图 + 1024 字标不压话题头。
+- `test/botOrgApi.test.ts` 新增 U-BO-007（空数据防护），UI 单测 665 → 672。
+- 覆盖矩阵 UI 段基线扩到 10 行（必测 9/9 → 10/10）、后端段 AC 行回填 E2E 列、消除「本模块无 UI」自相矛盾；`docs/test/index.md` 模块 15 行与变更说明同步；`docs/prd/15` AC-BG-019~026 按实现校准；`docs/api/14` §6 补 UI 消费口径。
+
+
+## v6.48（Bot/群/话题 UI：可收起右侧栏、Bot 设置、建群、群页、话题壳、归档只读：三线 MVP 的 P3b）
 
 > 来源：P0 契约 §1.2 / §2.1 / §2.4 / §3.5 / §3.6.4 / §8.5；PRD 15（AC-BG-019~026）。本段只记已实现的 UI 行为。
 

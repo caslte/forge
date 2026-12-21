@@ -6,7 +6,10 @@
  * 不得静默假归档；已归档话题显示只读态。
  */
 import type { PropType } from 'vue';
+import { useI18n } from '../i18n/index.ts';
 import type { TopicRecord } from '../botOrgApi';
+
+const { t } = useI18n();
 
 const props = defineProps({
   topic: { type: Object as PropType<TopicRecord>, required: true },
@@ -23,11 +26,11 @@ const archived = () => props.topic.state === 'archived';
 
 function onArchive(): void {
   if (archived()) {
-    emit('toast', '该话题已归档，只读');
+    emit('toast', t('botOrg.topic.alreadyArchived'));
     return;
   }
   // P5 才接归档确认流；本轮只给说明，不调用 topic/archiveTopic。
-  emit('toast', '归档确认流程将在 P5 接入，本轮不执行归档');
+  emit('toast', t('botOrg.topic.archivePlaceholder'));
 }
 </script>
 
@@ -35,8 +38,8 @@ function onArchive(): void {
   <div class="topic-header" data-test="topic-head">
     <div class="l1">
       <span class="nm" data-test="sess-title">{{ groupName }} / {{ topic.title }}</span>
-      <span v-if="archived()" class="badge archived" data-test="topic-state">已归档 · 只读</span>
-      <span v-else class="badge open" data-test="topic-state">进行中</span>
+      <span v-if="archived()" class="badge archived" data-test="topic-state">{{ t('botOrg.topic.archived') }}</span>
+      <span v-else class="badge open" data-test="topic-state">{{ t('botOrg.topic.running') }}</span>
       <span class="spacer"></span>
       <button
         class="side-toggle"
@@ -44,10 +47,10 @@ function onArchive(): void {
         :aria-pressed="sidebarOpen ? 'true' : 'false'"
         data-test="side-toggle"
         @click="emit('toggle-sidebar')"
-      >侧栏</button>
-      <button class="archive-btn" data-test="topic-archive" @click="onArchive">完成并归档</button>
+      >{{ t('botOrg.topic.sidebar') }}</button>
+      <button class="archive-btn" data-test="topic-archive" @click="onArchive">{{ t('botOrg.topic.archive') }}</button>
     </div>
-    <div class="obj">目标：<b>{{ topic.objective }}</b></div>
+    <div class="obj">{{ t('botOrg.topic.objective') }}<b>{{ topic.objective }}</b></div>
   </div>
 </template>
 

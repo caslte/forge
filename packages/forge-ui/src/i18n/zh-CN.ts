@@ -18,6 +18,7 @@ import { zhTerminal } from './domains/terminal.ts';
 import { zhShortcuts } from './domains/shortcuts.ts';
 import { zhCode } from './domains/code.ts';
 import { zhOnboarding } from './domains/onboarding.ts';
+import { zhBotOrg } from './domains/botOrg.ts';
 
 export const zhCN = {
   ...zhCommon,
@@ -35,6 +36,7 @@ export const zhCN = {
   ...zhShortcuts,
   ...zhCode,
   ...zhOnboarding,
+  ...zhBotOrg,
 } as const;
 
 export type MessageKey = keyof typeof zhCN;

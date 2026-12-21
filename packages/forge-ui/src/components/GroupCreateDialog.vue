@@ -5,7 +5,10 @@
  * 成员多选 ≤12（管理员自动计入；超限 1011 中文提示，不弹裸码）。
  */
 import { ref, computed, type PropType } from 'vue';
+import { useI18n } from '../i18n/index.ts';
 import { createGroup, errorMessage, type BotRecord, type GroupRecord } from '../botOrgApi';
+
+const { t } = useI18n();
 
 const props = defineProps({
   bots: { type: Array as PropType<BotRecord[]>, default: () => [] },
@@ -44,9 +47,9 @@ async function submit(): Promise<void> {
   if (busy.value) return;
   hint.value = '';
   hintTone.value = 'normal';
-  if (!name.value.trim()) { hintTone.value = 'error'; hint.value = '群名不能为空'; return; }
-  if (!workDir.value.trim()) { hintTone.value = 'error'; hint.value = '工作目录不能为空'; return; }
-  if (!adminBotId.value) { hintTone.value = 'error'; hint.value = '请选择管理员（须为 pi 引擎的 Bot）'; return; }
+  if (!name.value.trim()) { hintTone.value = 'error'; hint.value = t('botOrg.groupCreate.nameRequired'); return; }
+  if (!workDir.value.trim()) { hintTone.value = 'error'; hint.value = t('botOrg.groupCreate.workDirRequired'); return; }
+  if (!adminBotId.value) { hintTone.value = 'error'; hint.value = t('botOrg.groupCreate.adminRequired'); return; }
   if (overLimit.value) {
     hintTone.value = 'error';
     hint.value = errorMessage(1011);
@@ -74,37 +77,37 @@ async function submit(): Promise<void> {
   <div class="overlay" @click.self="emit('close')">
     <div class="dialog" role="dialog" aria-modal="true" data-test="group-create-dialog">
       <header class="dialog-header">
-        <h2>新建群</h2>
-        <button class="dialog-close" aria-label="关闭" @click="emit('close')">×</button>
+        <h2>{{ t('botOrg.groupCreate.title') }}</h2>
+        <button class="dialog-close" :aria-label="t('botOrg.close')" @click="emit('close')">×</button>
       </header>
-      <p class="sub">群是主体：公告、群记忆、工作目录跟着群走；每次任务开一个话题。</p>
+      <p class="sub">{{ t('botOrg.groupCreate.sub') }}</p>
 
-      <label class="field"><span>群名</span><input v-model="name" data-test="group-name" placeholder="例如 数据库升级群" /></label>
-      <label class="field"><span>公告（≤2000）</span><textarea v-model="notice" rows="3" data-test="group-notice"></textarea></label>
-      <label class="field"><span>工作目录（必填，须已存在）</span><input v-model="workDir" data-test="group-workdir" placeholder="例如 D:\\work\\project" /></label>
+      <label class="field"><span>{{ t('botOrg.groupCreate.name') }}</span><input v-model="name" data-test="group-name" :placeholder="t('botOrg.groupCreate.namePlaceholder')" /></label>
+      <label class="field"><span>{{ t('botOrg.groupCreate.notice') }}</span><textarea v-model="notice" rows="3" data-test="group-notice"></textarea></label>
+      <label class="field"><span>{{ t('botOrg.groupCreate.workDir') }}</span><input v-model="workDir" data-test="group-workdir" :placeholder="t('botOrg.groupCreate.workDirPlaceholder')" /></label>
       <label class="field">
-        <span>管理员（pi 引擎）</span>
+        <span>{{ t('botOrg.groupCreate.admin') }}</span>
         <select v-model="adminBotId" data-test="group-admin">
-          <option value="">请选择</option>
+          <option value="">{{ t('botOrg.groupCreate.adminPlaceholder') }}</option>
           <option v-for="b in piBots" :key="b.botId" :value="b.botId">{{ b.name }}</option>
         </select>
       </label>
 
       <div class="block">
-        <h5>成员<span class="sub">管理员自动计入</span></h5>
+        <h5>{{ t('botOrg.side.members') }}<span class="sub">{{ t('botOrg.groupCreate.membersSub') }}</span></h5>
         <div class="member-grid">
           <label v-for="b in bots" :key="b.botId" class="member-check">
             <input type="checkbox" :checked="selected.includes(b.botId)" :disabled="b.botId === adminBotId" @change="toggle(b.botId)" />
             <span>{{ b.name }}</span>
           </label>
         </div>
-        <div class="count" :class="{ over: overLimit }" data-test="group-member-count">已选 {{ total }} / 12{{ overLimit ? '（超出上限）' : '' }}</div>
+        <div class="count" :class="{ over: overLimit }" data-test="group-member-count">{{ t('botOrg.groupCreate.count', { count: total }) }}{{ overLimit ? t('botOrg.groupCreate.over') : '' }}</div>
       </div>
 
       <div v-if="hint" class="hint error" data-test="group-hint">{{ hint }}</div>
       <footer class="dialog-footer">
-        <button @click="emit('close')">取消</button>
-        <button class="primary" :disabled="busy" data-test="group-create-submit" @click="submit">创建群</button>
+        <button @click="emit('close')">{{ t('botOrg.side.cancel') }}</button>
+        <button class="primary" :disabled="busy" data-test="group-create-submit" @click="submit">{{ t('botOrg.groupCreate.submit') }}</button>
       </footer>
     </div>
   </div>

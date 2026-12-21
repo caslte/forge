@@ -129,7 +129,12 @@
 
 UI 契约要点：
 
-- 右侧栏与主区列表靠事件刷新：`bot.changed` / `group.changed` / `topic.created` / `topic.archived` / `session.archived` / `session.unarchived`（`ForgeEvent` 联合类型已登记，`FORGE_EVENTS` 去重后每事件转发一次）。
-- 记忆编辑带 `mtime`：保存返回 1009 时提示重读，重读后以新 `mtime` 再存。
-- 归档只读：`archivedAt` 非空 → 输入禁用 + 徽标「该会话已归档，只读」，取消归档走 `session/unarchiveSession`；服务端 1007 是最终门禁。
+- 右侧栏与主区列表靠事件刷新：`bot.changed` / `group.changed` / `topic.created` / `topic.archived` / `session.archived` / `session.unarchived`（`ForgeEvent` 联合类型已登记，`FORGE_EVENTS` 去重后每事件转发一次）。群页与话题页也订阅这些事件，事件到达即重拉群详情与话题列表（不靠本地改状态）。
+- **群话题右栏成员取 `group/getGroup` 的 `members`（群成员），不是 `bot/listBots` 全量**；群记忆条数按 `group/getMemory` 正文非空行数计。
+- **普通会话右栏的上下文摘要取 `conversation/getContextUsage` 真实数据**（tokens / 上下文窗口 / 占比），不再写静态说明句。
+- **Bot 单聊入口**：Bot 设置「新建单聊」→ `session/createSession {kind:'bot', botId}`，成功后进入该会话；右栏形态由**会话真实 kind**（`single`/`bot`/`group-topic`）决定，不写死。
+- 记忆编辑带 `mtime`：保存返回 1009 时提示重读，重读后以新 `mtime` 再存；重读成功后错误态复位。
+- 归档只读：`archivedAt` 非空 → 输入禁用 + 徽标「该会话已归档，只读」；服务端 1007 是最终门禁。
+- **群话题归档是终态（契约 §8.5）**：不提供「取消归档」，只读态以 `topic.state==='archived'` 或 `session.archivedAt` 判定，重开仍只读；`session/unarchiveSession` 对 `kind='group-topic'` 由后端返回 1007（前端不调用）。普通会话与 Bot 单聊保留「取消归档」→ `session/unarchiveSession`，成功后重拉会话列表恢复可写。
 - `topic/archiveTopic` 本轮不由 UI 调用（「完成并归档」为 P5 入口占位）。
+- **空数据防护**：列表型方法（`bot/listBots`、`group/listGroups`、`topic/listTopics`、`agent/queryAgentList`）在后端返回 `data:null` 时按空列表处理，UI 不因单次取数失败而崩页。

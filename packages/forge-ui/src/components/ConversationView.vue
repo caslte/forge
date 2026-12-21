@@ -1281,7 +1281,11 @@ function measureHeroLift(): boolean {
   }
   // 未位移时组中心 = wrap 顶 - hero 高 + (hero 高 + wrap 高)/2
   const groupCenter = wrapTop - heroH / 2 + wrapH / 2;
-  heroLift.value = Math.round(viewH / 2 - groupCenter);
+  const centered = Math.round(viewH / 2 - groupCenter);
+  // 小高度（话题头 + 右栏 / 1024 窄窗）时纯居中会把字标顶出可视区压住话题头：
+  // 至少保证 hero 顶边在视图内留 8px 净空（hero 顶 = wrapTop - heroH + lift）。
+  const minLift = Math.ceil(heroH - wrapTop + 8);
+  heroLift.value = Math.max(centered, minLift);
   return true;
 }
 
