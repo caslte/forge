@@ -13,7 +13,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 import { askUserQuestionExtension, canvasHintExtension, createForgeUiContext, createMemoryBridgeExtension, goalBridgeExtension, slashCommandReporterExtension, suggestNextStepsExtension } from '@forge/extensions';
-import type { MemoryScope } from '@forge/extensions';
+import type { MemoryBridgeReader, MemoryScope } from '@forge/extensions';
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 
 import type {
@@ -61,6 +61,13 @@ export interface CreatePiAgentSessionFactoryOptions {
    * 此时普通会话只有 pi-memory 一份注入）。
    */
   memoryScopeFor?: (sessionId: string) => MemoryScope | null | undefined;
+  /**
+   * 记忆读取端口（FORGE-005 / P1b）。生产 = P1a `MemoryStore`（`read(scope)`）。
+   *
+   * 与 `memoryScopeFor` 成对：只配一个不装扩展（半套配置等于不知道读哪里）。
+   * 解析与读盘都走 `@forge/core`，扩展层不再自带 Markdown 解析（P1b 返工口径）。
+   */
+  memoryRead?: MemoryBridgeReader;
 }
 
 /** 子 agent 扩展事件总线最小接口（forge-core / pi-subagents 都按此订阅） */
@@ -167,19 +174,20 @@ function createStopSubagent(
 /**
  * 为单个会话创建 memoryBridge 扩展（FORGE-005 / P1b，契约 §3.6.3）。
  *
- * 返回 `undefined` = 不装该扩展（宿主没配 `memoryScopeFor`）。扩展实例是
+ * 返回 `undefined` = 不装该扩展（宿主没配 `memoryScopeFor` / `memoryRead`）。扩展实例是
  * **每会话一份**：`extensionFactories` 在每次 `factory(request)` 里新建，故这里可以
  * 把该会话的 forge ID 闭包进去，不必依赖运行时反查。
  *
- * @param options 工厂选项（只读 `memoryScopeFor`）
+ * @param options 工厂选项（只读 `memoryScopeFor` / `memoryRead`）
  * @param forgeSessionId 本会话的 forge 会话 ID（`SessionRecord.sessionId`）
  */
 export function createSessionMemoryBridge(
-  options: Pick<CreatePiAgentSessionFactoryOptions, 'memoryScopeFor'>,
+  options: Pick<CreatePiAgentSessionFactoryOptions, 'memoryScopeFor' | 'memoryRead'>,
   forgeSessionId: string,
 ): InlineExtension | undefined {
   const resolver = options.memoryScopeFor;
-  if (resolver === undefined) return undefined;
+  const reader = options.memoryRead;
+  if (resolver === undefined || reader === undefined) return undefined;
   return createMemoryBridgeExtension({
     scopeFor: (piSessionId: string) => {
       // pi 侧会话 ID 是 `forge-<forgeSessionId>`（piSessionPaths.forgePiSessionId）；
@@ -190,6 +198,7 @@ export function createSessionMemoryBridge(
         : forgeSessionId;
       return resolver(forgeId) ?? null;
     },
+    read: reader,
   });
 }
 

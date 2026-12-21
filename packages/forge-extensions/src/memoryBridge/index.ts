@@ -9,6 +9,7 @@ export {
 export type {
   ApplyMemoryBridgeOptions,
   CreateMemoryBridgeExtensionOptions,
+  MemoryBridgeReader,
 } from './extension.ts';
 export {
   computeResidentChars,

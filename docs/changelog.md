@@ -51,10 +51,23 @@
 - 仍延后（PM 决定，待 P1a 合入后一次改到位）：`memoryScopeFor` 的生产接线、
   旧/新混合格式改用 P1a 的 `memoryFormat` 作为唯一解析来源。
 
+### 与 P1a 合并后接线（P1b 收口，`dev-v0.3.0-wt2` 第三次提交）
+
+- **记忆注入真正生效**：`createForgeCore` 新增 `createMemoryBridgeOptions()`
+  （`MemoryService.resolveScope` + `MemoryStore.read`），随 pi 会话工厂
+  `memoryScopeFor` / `memoryRead` 一起传入；此前只有扩展实现、生产路径不安装。
+- **删掉 memoryBridge 自带的 Markdown 解析**：解析与读盘统一走 P1a
+  `MemoryStore.read`（`memoryFormat`），旧/新混合格式不再出现「旧段吞新条目」；
+  作用域上限也改读 `MemoryStore` 返回的 `cap`（与 `MEMORY_LIMITS` 同源，不再写第二份常量）。
+- **注入文本口径**：新格式条目补回行首 `- `（P1a 正文口径不含前缀），旧格式段原样输出。
+- **记忆 RPC 注册进方法表**：P1a 的 `memory/*`、`bot|group getMemory/saveMemory`
+  并入 `createForgeCore` 方法表；记忆根目录 = `<userDataDir>`（缺省 `dirname(piAgentDir)`）。
+- 回归：混合格式（3 旧段 + 60 新条）与「真实旧文件副本 append 后注入」两条探针纳入单测。
+
 ### 验证
 
-`npm run typecheck` 0；`@forge/core` 623、`@forge/extensions` 123、
-`@forge/desktop` 505 pass + 3 skip、`@forge/ui` 665，全绿。
+`npm run typecheck` 0；`@forge/core` 671、`@forge/extensions` 131、
+`@forge/desktop` 515 pass + 3 skip、`@forge/ui` 665，全绿。
 
 
 ## v6.43（目标跟踪改顶部灵动岛：统一容器 + 等宽行，CV-S15 重写）

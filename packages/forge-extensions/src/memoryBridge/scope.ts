@@ -1,47 +1,35 @@
 /**
- * 记忆作用域（P1b，契约 §1.3 / §3.6.1）。
+ * 记忆作用域与注入预算（P1b，契约 §1.3 / §3.6.1 / §3.6.3）。
  *
- * 三个作用域各自一个文件，路径由宿主给出（本模块只认「文件」这一个输入，
- * 不拼路径）：`<userData>` 的位置在 desktop 层（`main.ts` 钉 `PI_CODING_AGENT_DIR`），
- * 扩展层不该知道它。
+ * **作用域类型与上限都不在本包定义**：唯一来源是 `@forge/core` 的 `MemoryScope` /
+ * `MemoryStore.read()`（它返回 `cap`）。本包只保留两件自己的事：
+ * - 注入预算公式 `residentChars = clamp(2% × 窗口, 4000, scopeCap)`（契约 §3.6.3）；
+ * - 会话 → 作用域的解析器类型（解析实现由宿主注入，见下）。
  *
- * 为什么 scope 由宿主解析而不是扩展自己读 store：扩展跑在 pi 的会话里，拿不到
- * forge 的 `SessionRecord`；而 scope 一旦能从模型输入推导，模型就能借 prompt 注入
- * 别的会话的记忆（跨会话越权）。故 `sessionId → scope` 只能由宿主提供。
+ * 为什么 scope 由宿主解析而不是扩展自己读 store：扩展跑在 pi 的会话里，拿不到 forge 的
+ * `SessionRecord`；而 scope 一旦能从模型输入推导，模型就能借 prompt 注入别的会话的记忆
+ * （跨会话越权）。故 `sessionId → scope` 只能由宿主（`createForgeCore`，经 P1a
+ * `MemoryService.resolveScope`）提供。
  */
+import { MEMORY_LIMITS, type MemoryScope, type MemoryScopeKind } from '@forge/core';
 
-/** 作用域种类 */
-export type MemoryScopeKind = 'user' | 'bot' | 'group';
-
-/**
- * 一个作用域（已解析到具体文件）。
- *
- * @param kind 作用域种类
- * @param file MEMORY.md 绝对路径
- * @param botId kind='bot' 时的 Bot（仅用于提示文案，不参与拼路径）
- * @param groupId kind='group' 时的群（同上）
- */
-export interface MemoryScope {
-  kind: MemoryScopeKind;
-  file: string;
-  botId?: string;
-  groupId?: string;
-}
+export type { MemoryScope, MemoryScopeKind } from '@forge/core';
 
 /**
  * 各作用域字数上限（契约 §3.6.1 表）。
  *
- * - user 32000：现有文件 28785 字必须原地容纳，不能为了对齐去裁剪用户既有记忆；
- * - bot 8000 / group 12000：对齐 DS Bot `MEMORY_LIMITS`。
+ * 直接引用 `@forge/core` 的 `MEMORY_LIMITS`，不在本包写第二份常量：
+ * user 32000 / bot 8000 / group 12000。实际注入时用的是 `MemoryStore.read()` 返回的
+ * `cap`（同源），本表只用于「读取失败时的兜底」与测试断言。
  */
 export const MEMORY_SCOPE_CAPS: Readonly<Record<MemoryScopeKind, number>> = {
-  user: 32_000,
-  bot: 8_000,
-  group: 12_000,
+  user: MEMORY_LIMITS.user,
+  bot: MEMORY_LIMITS.bot,
+  group: MEMORY_LIMITS.group,
 };
 
 /**
- * 注入块的最小字数下限（契约 §3.6.3）。
+ * 注入块的字数下限（契约 §3.6.3）。
  *
  * 对齐 pi-memory 现在实际注入的长期段上限 `CONTEXT_LONG_TERM_MAX_CHARS = 4000`，
  * 保证普通会话的记忆量不比今天少。

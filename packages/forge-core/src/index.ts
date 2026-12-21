@@ -260,5 +260,39 @@ export type { AgentRuntime, AgentRuntimeRegistry, AgentSessionKey } from './agen
 // 引擎 RPC 方法层（FORGE-005 / P1b）
 export { AgentApi, createAgentApi } from './rpc/agentMethods.ts';
 
+// 记忆层（FORGE-004 / P1a，契约 §3.6）：三作用域文件读写 + RPC
+export {
+  MEMORY_LIMITS,
+  createEntry,
+  deriveEntryId,
+  isExpired,
+  matchEntry,
+  parseMemoryFile,
+  serializeEntry,
+  serializeMemoryFile,
+  textChars,
+  today,
+  totalChars,
+} from './memory/memoryFormat.ts';
+export type { MemoryEntry, MemorySource } from './memory/memoryFormat.ts';
+export { MemoryStore, scopeKey } from './memory/memoryStore.ts';
+export type {
+  MemoryAppendInput,
+  MemoryReadData,
+  MemoryRemoveSelector,
+  MemoryResult,
+  MemoryScope,
+  MemoryScopeKind,
+  MemoryWriteData,
+  MemoryWriteOptions,
+} from './memory/memoryStore.ts';
+export { MemoryService } from './memory/memoryService.ts';
+export type {
+  MemoryScopeReadData,
+  MemoryScopeWriteData,
+  MemorySessionStore,
+} from './memory/memoryService.ts';
+export { MemoryApi, createMemoryApi } from './rpc/memoryMethods.ts';
+
 /** forge-core 当前版本号（骨架期固定为 0.1.0） */
 export const FORGE_CORE_VERSION = '0.1.0';

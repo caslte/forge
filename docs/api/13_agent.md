@@ -92,6 +92,26 @@ v1 **只接入 pi**。第三方 CLI 适配器（12–18 人日）单独立卡，
 - **记忆注入**（`memoryBridge`，`docs/plan/mvp-bot-org-p0-contract.md` §3.6.3）：
   `before_agent_start` 每轮按会话作用域注入 `MEMORY.md`；预算
   `clamp(2% × 上下文窗口, 4000, scopeCap)`；超预算保留最新 + pinned 并提示「另有 N 条」。
-  开关由宿主工厂 `memoryScopeFor` 决定，未注入 = 不装该扩展（默认关闭）。
 - **会话 cwd 三级解析**：`workDir → projectPath → free-workspace`（契约 §1.1 / §8.2，
   实现在 `piSessionPaths.resolveSessionCwd`，属 P1a 范围）。
+
+---
+
+## 5 记忆注入的生产接线（P1b，契约 §3.6.3 / §3.6.4）
+
+注入不是「装上扩展就完事」：扩展需要两样宿主信息，缺一不装（半套配置等于不知道读哪里）。
+
+| 宿主传入 | 来源 | 说明 |
+|---|---|---|
+| `memoryScopeFor(sessionId)` | `MemoryService.resolveScope`（P1a） | `single→user`、`bot→bot(botId)`、`group-topic→group(topicId→groupId)`；会话不存在/缺字段/话题丢失 → `null`（本轮不注入，不抛） |
+| `memoryRead` | `MemoryStore.read`（P1a） | 作用域 → `{ entries, mtimeMs, chars, cap }`；**解析唯一来源**是 P1a `memoryFormat`，扩展层不再自带 Markdown 解析 |
+
+- 装配入口：`createForgeCore` 内 `createMemoryBridgeOptions({ memoryService, memoryStore })`
+  → `createPiAgentSessionFactory({ …, memoryScopeFor, memoryRead })`；
+  记忆根目录 = `deps.userDataDir ?? dirname(piAgentDir)`（= `<userData>`），
+  路径解析全部由 P1a `MemoryStore.resolve` 决定，本层不拼路径。
+- pi 侧会话 ID 是 `forge-<forgeSessionId>`，工厂会剥前缀后再调 `memoryScopeFor`
+  （宿主只认 forge 会话 ID）。
+- 注入文本：新格式条目补回行首 `- `（P1a 正文口径不含前缀）；旧格式段原样输出。
+- 记忆 RPC（`memory/*`、`bot|group getMemory/saveMemory`）由 P1a `MemoryApi` 提供，
+  同样注册进 `createForgeCore` 的方法表；本模块只消费 `read`，不写记忆。

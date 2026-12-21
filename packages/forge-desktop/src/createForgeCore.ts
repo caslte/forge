@@ -32,6 +32,11 @@ import {
   // FORGE-005 / P1b：引擎端口与路由（契约 §8.1）
   createAgentApi,
   createRoutedAgentAdapter,
+  // FORGE-004 / P1a：记忆层（三作用域文件读写 + RPC）
+  createMemoryApi,
+  MemoryService,
+  MemoryStore,
+  type MemoryScope,
   type RpcResult,
   type ModelsFileAdapter,
   type KeychainAdapter,
@@ -116,6 +121,13 @@ export interface ForgeCoreDeps {
   /** pi agent 目录（生产由 main.ts 注入 <userData>/agent；缺省回退 ~/.pi/agent，
    * 测试指向空目录可隔离真实凭据） */
   piAgentDir?: string;
+  /**
+   * 记忆根目录（缺省 = `dirname(piAgentDir)` = `<userData>`）。
+   *
+   * 三作用域记忆文件按 `<root>/agent/memory/MEMORY.md`、`<root>/memory/bots|groups/…`
+   * 落盘（P1a `MemoryStore` 口径），与 `resolveFreeWorkspaceDir` 同一派生方式。
+   */
+  userDataDir?: string;
   /** 可注入 pi 会话工厂；缺省时使用真实 pi 会话工厂 */
   piAgentSessionFactory?: PiAgentSessionFactory<MinimalPiSession>;
   /** wu-06：done 门控超时窗口（默认 30 分钟）。测试用小窗口验证兜底释放。 */
@@ -158,6 +170,35 @@ export interface ForgeCoreDeps {
 }
 
 /**
+ * 生产装配用的 memoryBridge 选项（FORGE-005 / P1b）：把 P1a 的记忆服务与存储接到
+ * pi 会话工厂。
+ *
+ * 独立成函数是为了**可测**：集成用例用真实 `MemoryStore` + 真实 `MemoryService` +
+ * 真实 `SessionRecord` 走这条装配，验证「默认工厂路径下扩展确实装上并注入」——
+ * 而不是只在扩展层用假 ctx 自证。
+ *
+ * @param deps.memoryService 会话 → 作用域解析（P1a `MemoryService.resolveScope`）
+ * @param deps.memoryStore 作用域 → 条目读取（P1a `MemoryStore.read`）
+ */
+export function createMemoryBridgeOptions(deps: {
+  memoryService: Pick<MemoryService, 'resolveScope'>;
+  memoryStore: Pick<MemoryStore, 'read'>;
+}): {
+  memoryScopeFor: (sessionId: string) => MemoryScope | null;
+  memoryRead: Pick<MemoryStore, 'read'>;
+} {
+  return {
+    // 会话不存在 / 缺 botId / 话题丢失 → null（本轮不注入，不抛：记忆读不到不该
+    // 让会话起不来）
+    memoryScopeFor: (sessionId: string) => {
+      const resolved = deps.memoryService.resolveScope(sessionId);
+      return resolved.ok ? resolved.data.scope : null;
+    },
+    memoryRead: deps.memoryStore,
+  };
+}
+
+/**
  * 组装 forge-core 内核 + 适配器。
  * @param storePath forge-store.json 文件路径（主进程传 userData 目录下路径）
  * @param deps 可选注入依赖（测试传 mock；缺省走真实 pi models.json + env keychain 对接）
@@ -186,6 +227,12 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   // （生产 main.ts 必注入）：测试/未注入不得用 ~/.pi 兜底写盘。写盘失败内部吞掉。
   if (deps.piAgentDir !== undefined) ensureGoalSummaryTemplate(agentDir);
   const piModelsPath = deps.piModelsPath ?? path.join(agentDir, 'models.json');
+  // 记忆层（FORGE-004 / P1a）：三作用域文件读写 + RPC。
+  // 路径根 = <userData>（= agentDir 的父目录，与 resolveFreeWorkspaceDir 同一派生口径）。
+  const userDataDir = deps.userDataDir ?? path.dirname(agentDir);
+  const memoryStore = new MemoryStore(userDataDir);
+  const memoryService = new MemoryService({ store, memoryStore });
+  const memoryApi = createMemoryApi(memoryService);
   const projectService = new ProjectService(
     store,
     deps.trustStore ?? new PiTrustStoreAdapter(agentDir),
@@ -245,6 +292,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       // CV-TRUST-01：执行链信任门——pi 持久决策 ∨ trustOnce 会话内放行，
       // 由 ProjectService.isTrustedForExecution 统一口径（会话创建与预热共用）
       projectTrustedFor: (cwd) => projectService.isTrustedForExecution(cwd),
+      // FORGE-005 / P1b：常驻记忆注入（作用域与读取都走 P1a 的记忆层）
+      ...createMemoryBridgeOptions({ memoryService, memoryStore }),
     });
   // P2-D 重启恢复：由 forge sessionId 推导 pi 会话文件
   // （agentDir/sessions/<encodeURIComponent(cwd)>/forge-<id>.jsonl，见 piSessionPaths）
@@ -1010,6 +1059,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     ...releaseNotesMethods,
     // FORGE-005 / P1b：引擎清单（UI 引擎下拉的唯一数据源，v1 只列 pi）
     ...agentApi.methods,
+    // FORGE-004 / P1a：记忆 RPC（memory/* + bot|group getMemory/saveMemory）
+    ...memoryApi.methods,
     // 更新调试开关（main.ts 读 userData/updater-debug.json；enabled=true 时前端显示调试控制台）
     'app/getUpdateDebug': async () => ({
       code: 0,
