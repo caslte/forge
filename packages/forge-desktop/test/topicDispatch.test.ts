@@ -58,6 +58,8 @@ interface Harness {
   subscribes: number;
   ingests: Array<{ sessionId: string; agentId: string; status: string }>;
   activities: Array<{ sessionId: string; agentId: string }>;
+  mainTurnEnds: string[];
+  emitTo: (sid: string, event: unknown) => void;
 }
 
 function makeHarness(): Harness {
@@ -66,6 +68,8 @@ function makeHarness(): Harness {
   const ingests: Array<{ sessionId: string; agentId: string; status: string }> = [];
   const activities: Array<{ sessionId: string; agentId: string }> = [];
   const state = { subscribes: 0 };
+  const sessionListeners = new Map<string, (event: unknown) => void>();
+  const mainTurnEnds: string[] = [];
 
   const factory = async (options: { sessionId?: string }) => {
     factoryCalls.push({ sessionId: options.sessionId, options: options as unknown as Record<string, unknown> });
@@ -73,12 +77,14 @@ function makeHarness(): Harness {
     const bus = new FakeBus();
     buses.set(sid, bus);
     const session: MinimalPiSession = {
-      subscribe: () => {
+      subscribe: (listener: (event: unknown) => void) => {
         state.subscribes += 1;
+        sessionListeners.set(sid, listener);
         return () => undefined;
       },
       prompt: async () => undefined,
       abort: async () => undefined,
+      sendCustomMessage: async () => undefined,
       isStreaming: false,
     };
     return {
@@ -100,6 +106,7 @@ function makeHarness(): Harness {
       notifyMainTurnEnd: () => undefined,
       disposeSession: () => undefined,
     },
+    onMainTurnEnd: (sid: string) => mainTurnEnds.push(sid),
   });
   adapter.setEventHandlers({
     onDelta: () => undefined,
@@ -118,6 +125,8 @@ function makeHarness(): Harness {
     },
     ingests,
     activities,
+    mainTurnEnds,
+    emitTo: (sid: string, event: unknown) => sessionListeners.get(sid)?.(event),
   } as Harness;
 }
 
@@ -202,4 +211,34 @@ test('P4-INT-006 无 agentId 的活动事件忽略（不能瞎重置）', async 
   await h.adapter.sendMessage('s1', 'hi', { sessionId: 's1' });
   h.buses.get('s1')!.emit('subagents:usage', { tokens: 1 });
   assert.equal(h.activities.length, 0);
+});
+
+test('P4-INT-007 回灌起的轮次也走主轮完成：agent_end 后 mainTurnEnd 一次', async () => {
+  const h = makeHarness();
+  await h.adapter.sendMessage('s1', 'hi', { sessionId: 's1' });
+  const ok = await h.adapter.sendCustomMessage(
+    's1',
+    { customType: 'forge-topic-summary', content: '汇总', display: true },
+    { triggerTurn: true },
+  );
+  assert.equal(ok, true);
+  // sendMessage 本身那一轮已结束（基线 1）
+  assert.equal(h.mainTurnEnds.length, 1, '回灌前不额外结束');
+  h.emitTo('s1', { type: 'agent_end' });
+  assert.deepEqual(h.mainTurnEnds, ['s1', 's1'], '回灌轮收尾必须补发主轮完成');
+  // 再收一次不重复
+  h.emitTo('s1', { type: 'agent_end' });
+  assert.deepEqual(h.mainTurnEnds, ['s1', 's1']);
+});
+
+test('P4-INT-008 triggerTurn:false 不登记轮次', async () => {
+  const h = makeHarness();
+  await h.adapter.sendMessage('s1', 'hi', { sessionId: 's1' });
+  await h.adapter.sendCustomMessage(
+    's1',
+    { customType: 'forge-note', content: '只记录', display: true },
+    { triggerTurn: false },
+  );
+  h.emitTo('s1', { type: 'agent_end' });
+  assert.deepEqual(h.mainTurnEnds, ['s1'], '只有 sendMessage 那一轮，回灌不登记');
 });

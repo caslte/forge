@@ -372,6 +372,7 @@ export {
   buildMemberSummaryLine,
   buildWorkDirConventionBlock,
   extractPendingItems,
+  pickFinalAdminText,
   ADMIN_IDENTITY_MAX,
   GROUP_MEMORY_MAX,
   GROUP_NOTICE_MAX,

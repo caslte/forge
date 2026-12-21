@@ -70,7 +70,7 @@
 | `topic/listTopics` | `groupId` | `{ topics }` | 1001 / 1002 |
 | `topic/archiveTopic` | `topicId`, `conclusion?` | `{ topic, sessionId, memoryAppended }` | 1001 / 1002 / 1007 / 1008（记忆错误码原样透传） |
 | `topic/dispatch` | `sessionId`, `botIds[]`, `text`, `claims?` | `{ agentIds, claims }` | 1001 / 1002 / 1007 / 1010 |
-| `topic/getMessages` | `topicId`, `afterSeq?`, `limit?` | `{ entries, nextSeq, hasMore }` | 1001 |
+| `topic/getMessages` | `topicId`, `afterSeq?`, `limit?` | `{ entries, nextSeq, hasMore }` | 1001 / 1002 |
 
 `createTopic` 口径（**1 话题 = 1 会话**）：
 
@@ -109,7 +109,7 @@
 
 - 读 `topics/<topicId>.jsonl`（唯一显示源），按 seq 升序；`afterSeq` 是分页游标，`nextSeq` 为本页最后一条的 seq。
 - 已归档话题**只读可回看**，不返 1007。
-- 条目：`{ seq, ts, role: 'user'|'admin'|'member', text, botId?, agentId?, runId?, batchId?, injected?, sourceSessionId? }`。
+- 条目：`{ seq, ts, role: 'user'|'admin'|'member', text, botId?, agentId?, injected?, sourceSessionId? }`（runId/batchId 只进注入的 details，不写日志条目）。
 
 ## 4. 事件（契约 §2.4）
 
@@ -122,7 +122,7 @@
 | `topic.created` | `{ topic }` | 建话题成功 |
 | `topic.archived` | `{ topic }` | 归档成功（含 deleteGroup 级联） |
 | `session.archived` | `{ sessionId }` | 话题归档、deleteGroup 级联、deleteBot 级联 |
-| `topic.message` | `{ topicId, entry }` | 话题日志追加成功（user / admin / member / 汇总标记） |
+| `topic.message` | `{ topicId, sessionId, seq, role, botId?, agentId?, text, sourceSessionId?, injected? }` | 话题日志追加成功后立即发（user / admin / member / 汇总标记四条写入路径） |
 | `topic.memberStatus` | `{ topicId, botId, agentId, runId?, status }` | 成员入队 / 运行 / 终态（入队即发，`agentId` 此时为 null；`runId` 为运行实例主键） |
 
 P4a 起 `topic.message` / `topic.memberStatus` 已登记进 `FORGE_EVENTS`（`bridge.ts` 的 `ForgeEvent` 联合同步）。

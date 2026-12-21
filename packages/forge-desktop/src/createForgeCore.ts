@@ -52,6 +52,7 @@ import {
   buildAdminIdentityBlock,
   buildGroupNoticeBlock,
   buildWorkDirConventionBlock,
+  pickFinalAdminText,
   // FORGE-008 / P2c：自动复盘（空闲调度 + 游标；契约 §3.6.9）
   ReviewCursors,
   type MemoryScope,
@@ -356,6 +357,12 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         disarmMainTurnWatchdog(sessionId);
         subagentServiceRef?.disposeSession(sessionId);
         await conversationAdapter.removeSession(sessionId);
+      },
+      // P4a：群话题经 session/archiveSession 归档时也要先停成员、清队列、释放认领、
+      // 删 runtime（QA P1-6：四入口缺一不可）。
+      beforeArchive: (sessionId: string) => {
+        const topicId = store.getSession(sessionId)?.topicId ?? null;
+        if (topicId !== null && topicId !== '') topicRuntimeRef?.beforeArchive(topicId, sessionId);
       },
     },
   );
@@ -749,10 +756,20 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       }
       // 写 user 日志
       await topicLog.append(topicId, { role: 'user', text: content, sourceSessionId: sid });
-      // @ 解析：候选只列话题参与成员（participants 为空 = 无成员可派）
+      eventBus.emit('topic.message', {
+        topicId,
+        sessionId: sid,
+        ...(topicLog.read(topicId).entries.at(-1) ?? {}),
+      });
+      // 用户消息一进话题就记「待起轮」：即使没有 @，管理员轮次没起之前也不许摘要抢先
+      // （QA P2-9）。
+      topicRuntime.noteUserMessage(sid);
+      // @ 解析：候选只列话题参与成员，且必须仍是群成员（已移出群的 Bot 不派）
+      const groupMembers = new Set(store.listGroupMembers(topic.groupId).map((m) => m.botId));
       const candidates = topic.participants
         .map((botId) => store.getBot(botId))
         .filter((bot): bot is NonNullable<typeof bot> => bot !== null)
+        .filter((bot) => groupMembers.has(bot.botId))
         .map((bot) => ({ botId: bot.botId, name: bot.name }));
       const hits = parseMentions(content, candidates);
       if (hits.length === 0) return { ok: true as const };
@@ -762,7 +779,6 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       const botIds = hits.map((h) => h.botId).filter((botId) => botId !== adminBotId);
       if (botIds.length === 0) return { ok: true as const };
       // 派活：产品路径 fire-and-forget（不等 spawn 回执，不阻塞管理员首答）
-      topicRuntime.noteUserMessage(sid);
       void topicRuntime
         .dispatch({
           sessionId: sid,
@@ -832,26 +848,27 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   // 依赖 conversationAdapter / conversationService（都在上面就绪），因此放在这里。
   /** 管理员轮次的 assistant 文本缓冲（按轮聚合，只写最终回答一条） */
   const adminTurnTexts = new Map<string, string[]>();
-  /** 取出该会话这一轮最后一条非空 assistant 文本并清缓冲 */
+  /** 取出该会话这一轮最后一条非空 assistant 文本并清缓冲（去重规则在 core 里可单测） */
   const takeAdminTurnText = (sessionId: string): string | null => {
     const texts = adminTurnTexts.get(sessionId);
     adminTurnTexts.delete(sessionId);
-    if (texts === undefined || texts.length === 0) return null;
-    for (let i = texts.length - 1; i >= 0; i -= 1) {
-      const t = texts[i]!;
-      if (t.trim() !== '') return t;
-    }
-    return null;
+    return texts === undefined ? null : pickFinalAdminText(texts);
   };
   /** 管理员最终回答写进话题日志（role='admin'） */
   const writeAdminTurnToTopic = (sessionId: string, text: string): void => {
     const topicId = topicIdOfSession(sessionId);
     if (topicId === null) return;
-    void topicLog.append(topicId, {
-      role: 'admin',
-      text,
-      sourceSessionId: sessionId,
-    });
+    void topicLog
+      .append(topicId, {
+        role: 'admin',
+        text,
+        sourceSessionId: sessionId,
+      })
+      .then((res) => {
+        if (res.ok) {
+          eventBus.emit('topic.message', { topicId, sessionId, ...res.entry });
+        }
+      });
   };
 
   const topicRuntime = new TopicRuntime({
@@ -871,6 +888,16 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       });
       if (!ensured.ok) return { ok: false, message: `写成员 agent 文件失败: ${ensured.message}` };
       const leaseOptions = await resolveSendOptions(req.sessionId);
+      // bot.model 用同一份模型注册表预解析；解析失败才省略（QA P2-8 / PM 裁定 i）
+      let model: string | undefined;
+      if (bot.model !== null && bot.model !== undefined && bot.model !== '') {
+        try {
+          await resolvePiModel(bot.model, piModelsPath);
+          model = bot.model;
+        } catch {
+          model = undefined;
+        }
+      }
       const result = await conversationAdapter.spawnSubagent(
         req.sessionId,
         {
@@ -882,7 +909,7 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
             isBackground: true,
             cwd: req.cwd,
             inheritContext: false,
-            ...(req.model !== undefined ? { model: req.model } : {}),
+            ...(model !== undefined ? { model } : {}),
           },
         },
         leaseOptions,
@@ -898,11 +925,18 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       await conversationAdapter.stopSubagent(sessionId, agentId);
     },
     injectAdmin: async (sessionId: string, req) => {
-      return conversationAdapter.sendCustomMessage(
+      const injected = await conversationAdapter.sendCustomMessage(
         sessionId,
         { customType: req.customType, content: req.content, display: req.display, details: req.details },
         { triggerTurn: true },
       );
+      if (injected) {
+        // 回灌起的轮次也必须进状态机（QA P1-5）：置 streaming。
+        // done 门控的重置由 onStatusChange('streaming') 统一做（同普通发送），
+        // 轮次结束由 adapter 的 agent_end 走 onMainTurnEnd → done。
+        conversationService.setStatus(sessionId, 'streaming');
+      }
+      return injected;
     },
     emit: (event: string, payload: unknown) => {
       eventBus.emit(event, payload);

@@ -469,6 +469,11 @@ export class SubagentService {
     if (sessionId === '' || this.disposedSessions.has(sessionId)) {
       return;
     }
+    // P4a（QA P2-6）：成员标记不能等 spawn 回执后再 mark——回执窗口内的 running
+    // 事件会先到并计入 done 门控。按 agentType `bot-*` 在 ingest 时就归为成员。
+    if (typeof event.agentType === 'string' && event.agentType.startsWith('bot-')) {
+      this.markMemberAgent(sessionId, event.agentId);
+    }
     const merged = this.registry.ingest(sessionId, event);
     if (merged === null) {
       return;

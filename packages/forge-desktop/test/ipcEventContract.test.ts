@@ -33,7 +33,9 @@ test('forge-core 发出的全部事件通道均已登记 FORGE_EVENTS 转发白�
   assert.equal(fs.existsSync(coreSrc), true, `forge-core 源码目录不存在: ${coreSrc}`);
 
   const emitted = new Set<string>();
-  const re = /events\.emit\(\s*'([^']+)'/g;
+  // 机制断言（P4a，QA P2-11）：不只看 `events.emit` 字面量。运行时经端口发事件
+  // （`this.ports.emit('topic.message', …)`）时，只扫 events.emit 的旧正则完全守不住。
+  const re = /\bemit\(\s*'([^']+)'/g;
   for (const file of collectTsFiles(coreSrc)) {
     const src = fs.readFileSync(file, 'utf8');
     for (const m of src.matchAll(re)) emitted.add(m[1]!);

@@ -15,7 +15,7 @@ import {
   MEMBER_PROMPT_MAX,
   MEMBER_RULES,
   PENDING_ITEMS_MISSING,
-  SUMMARY_MAX_CHARS,
+  pickFinalAdminText,
 } from '../../src/topic/topicPrompt.ts';
 
 test('U-P4-INJ-001 管理员身份块：含群名/管理员/工作目录，且不含私有记忆哨兵', () => {
@@ -59,11 +59,14 @@ test('U-P4-INJ-003 截断顺序：超长时先截群记忆，规则行永不截'
   assert.doesNotMatch(prompt, /任务正文已截断/);
 });
 
-test('U-P4-INJ-004 未决项提取：整行匹配 + 取最后一行；正文引用句不误取', () => {
+test('U-P4-INJ-004 未决项提取：整行匹配 + 取最后一行；正文引用句与中间整行都不劫持', () => {
   assert.equal(extractPendingItems('干了活\n未决项：需确认权限'), '未决项：需确认权限');
   assert.equal(extractPendingItems('干了活\n未决项：无'), '未决项：无');
   // 引用句不是「整行以未决项：开头」→ 不误取
   assert.equal(extractPendingItems('文档里说「未决项：这一行」要写\n未决项：无'), '未决项：无');
+  // 中间一整行「未决项：…」也不劫持：只认末尾 20 行
+  const middle = ['开头', '未决项：中间旧口径', ...Array.from({ length: 25 }, (_, i) => `第${i}行`), '未决项：最终'].join('\n');
+  assert.equal(extractPendingItems(middle), '未决项：最终');
   assert.equal(extractPendingItems('没有这行'), PENDING_ITEMS_MISSING);
 });
 
@@ -79,10 +82,9 @@ test('U-P4-INJ-005 摘要单行：名字[状态] + 前 400 字 + 未决项', () 
   assert.ok(line.split('\n')[0]!.length <= '老白[完成] '.length + 401);
 });
 
-test('U-P4-INJ-006 摘要有总长上限', () => {
-  const lines = Array.from({ length: 20 }, (_, i) =>
-    buildMemberSummaryLine({ name: `成员${i}`, statusText: '完成', result: 'y'.repeat(400) }),
-  ).join('\n');
-  // 单行函数不负责总长；总长截断在 TopicRuntime.buildSummary（见 runtime 用例），这里守住单行上限
-  assert.ok(lines.length > SUMMARY_MAX_CHARS);
+test('U-P4-INJ-010 管理员一轮多条 assistant 只取最终一条（排队 user 不参与）', () => {
+  assert.equal(pickFinalAdminText(['工具中间文本', '最终回答']), '最终回答');
+  assert.equal(pickFinalAdminText(['只有一条']), '只有一条');
+  assert.equal(pickFinalAdminText(['中间', '  ']), '中间', '空文本跳过');
+  assert.equal(pickFinalAdminText([]), null);
 });

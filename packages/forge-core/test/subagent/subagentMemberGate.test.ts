@@ -46,3 +46,14 @@ test('U-P4-GATE-002 新一轮清孤儿不删在跑成员；成员仍在列表里
   assert.equal(list.ok, true);
   if (list.ok) assert.equal(list.data.length, 1, '成员仍在子代理列表');
 });
+
+test('U-P4-GATE-003 真实顺序：先 ingest（agentType=bot-*）后 mark，也不拖 done 门控', () => {
+  const { service, events } = makeService();
+  const sid = 'sess-1';
+  // 回执窗口：事件先到，mark 还没发生
+  service.ingest(sid, { agentId: 'ag-early', agentType: 'bot-bot-1', status: 'running' });
+  service.notifyMainTurnStart(sid);
+  service.notifyMainTurnEnd(sid);
+  const done = events.filter((e) => e.event === 'conversation.statusChanged');
+  assert.equal(done.length, 1, '仅凭 agentType 就必须排除 done 门控');
+});

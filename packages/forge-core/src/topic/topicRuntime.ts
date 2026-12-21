@@ -22,14 +22,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ForgeStore } from '../store/forgeStore.ts';
-import type { TopicClaim } from '../types/forge-store.ts';
-import type { TopicLogService } from './topicLog.ts';
+import type { TopicClaim, TopicRecord } from '../types/forge-store.ts';
+import type { TopicLogEntry, TopicLogService } from './topicLog.ts';
 import type { ClaimInput } from './topicClaims.ts';
 import { detectClaimConflicts, mergeClaims } from './topicClaims.ts';
 import {
   buildMemberPrompt,
-  buildMemberSummaryLine,
+  extractPendingItems,
   SUMMARY_MAX_CHARS,
+  SUMMARY_RESULT_CHARS,
 } from './topicPrompt.ts';
 
 /** 单话题并发上限（同时在跑的成员数） */
@@ -38,6 +39,22 @@ export const TOPIC_MAX_RUNNING = 3;
 export const MEMBER_IDLE_TIMEOUT_MS = 4 * 60 * 1000;
 /** 注入失败后的重试等待 */
 const INJECT_RETRY_MS = 5_000;
+/** spawn 回执未到时的占位 agentId 前缀（不是真 agent，不能拿去 stop） */
+const PENDING_AGENT_PREFIX = 'pending:';
+
+/**
+ * 话题是否已归档（只看 store，不依赖内存 state）：
+ * `topic.state === 'archived'` 或话题会话 `archivedAt` 非空。
+ */
+function isTopicArchived(
+  store: Pick<ForgeStore, 'getSession'>,
+  topic: TopicRecord,
+  sessionId: string,
+): boolean {
+  if (topic.state === 'archived') return true;
+  const session = store.getSession(sessionId);
+  return session !== undefined && typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '';
+}
 
 /** 成员运行状态（单调：queued → running → 终态） */
 export type MemberRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'stopped';
@@ -219,19 +236,55 @@ export class TopicRuntime {
         message: `会话不是群话题会话: ${params.sessionId}`,
       };
     }
+    // 重启后内存 state 是空的：归档判定必须查 store，不能只看 state.locked（QA P1-4）
+    if (isTopicArchived(this.ports.store, topic, params.sessionId)) {
+      return { ok: false, agentIds: [], claims: [], code: 1007, message: '该话题已归档，只读' };
+    }
     return this.dispatch({ ...params, topicId: topic.topicId, groupId: topic.groupId });
   }
 
   /** 派活（产品路径 fire-and-forget / RPC 路径 await 回执，同一实现） */
   async dispatch(params: DispatchParams): Promise<DispatchOutcome> {
     const state = this.stateOf(params.topicId, params.sessionId);
-    // 归档锁：归档中的话题不再派活
-    if (state.locked) {
+    // 归档锁：归档中的话题不再派活；store 里的 archived 状态也要查（重启后 state 是新的）
+    const topicRecord = this.ports.store.getTopic(params.topicId);
+    if (
+      state.locked ||
+      (topicRecord !== null && isTopicArchived(this.ports.store, topicRecord, params.sessionId))
+    ) {
       return { ok: false, agentIds: [], claims: [], code: 1007, message: '该话题已归档，只读' };
     }
     const botIds = dedupe(params.botIds);
     if (botIds.length === 0) {
       return { ok: false, agentIds: [], claims: [], code: 1001, message: '参数错误：botIds 不能为空' };
+    }
+    // 派活对象必须是本话题参与者、必须是群成员；管理员不派（QA P2-9）
+    if (topicRecord !== null) {
+      const group = this.ports.store.getGroup(topicRecord.groupId);
+      const memberIds = new Set(this.ports.store.listGroupMembers(topicRecord.groupId).map((m) => m.botId));
+      for (const botId of botIds) {
+        if (!topicRecord.participants.includes(botId)) {
+          return {
+            ok: false,
+            agentIds: [],
+            claims: [],
+            code: 1001,
+            message: `Bot 不在本话题参与者中: ${botId}`,
+          };
+        }
+        if (!memberIds.has(botId)) {
+          return {
+            ok: false,
+            agentIds: [],
+            claims: [],
+            code: 1001,
+            message: `Bot 不是群成员: ${botId}`,
+          };
+        }
+      }
+      if (group !== null && botIds.includes(group.adminBotId)) {
+        return { ok: false, agentIds: [], claims: [], code: 1001, message: '管理员由会话本身承担，不能再派' };
+      }
     }
 
     // 认领：冲突 → 1010（不派活不改表）
@@ -391,7 +444,8 @@ export class TopicRuntime {
     const active = [...state.runs.values()].filter((r) => !TERMINAL.has(r.status));
     for (const run of active) {
       this.clearTimer(run);
-      if (run.agentId !== null) {
+      // pending 占位不是真 agent：不拿它去 stop；在途回执回来后由 pump 用真 id 停（P1-2）
+      if (run.agentId !== null && !run.agentId.startsWith(PENDING_AGENT_PREFIX)) {
         void this.ports.stopMember(run.sessionId, run.agentId).catch((err: unknown) => {
           this.ports.warn(`[TopicRuntime] stop member failed on archive: ${run.runId}`, err);
         });
@@ -416,16 +470,22 @@ export class TopicRuntime {
       );
       for (const run of runs) {
         this.clearTimer(run);
-        if (run.agentId !== null) {
+        if (run.agentId !== null && !run.agentId.startsWith(PENDING_AGENT_PREFIX)) {
           void this.ports.stopMember(run.sessionId, run.agentId).catch((err: unknown) => {
             this.ports.warn(`[TopicRuntime] stop member failed on bot delete: ${run.runId}`, err);
           });
         }
         run.status = 'stopped';
         this.emitMemberStatus(run, 'stopped');
+        // 停止也算本轮成员终态（否则批次永远差一个，摘要不出）
+        const batch = state.batches.get(run.batchId);
+        if (batch !== undefined && !batch.finished.includes(run.runId)) {
+          batch.finished.push(run.runId);
+        }
       }
       this.releaseClaimsOfRuns(state, runs);
       void this.persist(state);
+      void this.flushPending(state);
     }
   }
 
@@ -492,7 +552,7 @@ export class TopicRuntime {
           result: '应用重启，任务中断',
         };
         state.runs.set(restored.runId, restored);
-        await this.ports.log.append(parsed.topicId, {
+        await this.appendLog(state, {
           role: 'member',
           botId: restored.botId,
           agentId: restored.agentId ?? undefined,
@@ -552,7 +612,7 @@ export class TopicRuntime {
     return state;
   }
 
-  /** 找 run：先按 agentId，再按 type 认领「尚无 agentId 的 queued run」 */
+  /** 找 run：先按 agentId，再按 type 认领「尚无真 agentId 的 queued run」 */
   private resolveRun(sessionId: string, event: MemberLifecycleEvent): MemberRun | null {
     for (const state of this.topics.values()) {
       if (state.sessionId !== sessionId) continue;
@@ -560,9 +620,14 @@ export class TopicRuntime {
       if (byAgent !== undefined) return byAgent;
       const botId = botIdOfType(event.agentType);
       if (botId === null) return null;
-      // started 早于 spawn 回执：认领本话题里该 Bot 尚无 agentId 的 queued run
+      // started 早于 spawn 回执：认领本话题里该 Bot 尚无真 agentId 的 queued run。
+      // `pending:<runId>` 占位也算「尚无真 id」——pump 在 await 前就写了占位，
+      // 不回看占位的话窗口内的事件会全丢（QA P1-3）。
       const pending = [...state.runs.values()].find(
-        (r) => r.botId === botId && r.agentId === null && r.status === 'queued',
+        (r) =>
+          r.botId === botId &&
+          (r.agentId === null || r.agentId.startsWith(PENDING_AGENT_PREFIX)) &&
+          r.status === 'queued',
       );
       if (pending === undefined) return null;
       pending.agentId = event.agentId;
@@ -584,11 +649,14 @@ export class TopicRuntime {
   /** 启动排队中的 run（并发闸 ≤3） */
   private async pump(state: TopicRuntimeState): Promise<string[]> {
     const spawned: string[] = [];
-    const inFlight = (): number =>
+    const dispatched = (): number =>
       [...state.runs.values()].filter((r) => r.agentId !== null && !TERMINAL.has(r.status)).length;
-    const waiting = [...state.runs.values()].filter((r) => r.agentId === null && r.status === 'queued');
-    for (const run of waiting) {
-      if (inFlight() >= TOPIC_MAX_RUNNING) break;
+    for (;;) {
+      // 归档中：每一步前都要查（beforeArchive 可能发生在 await 期间，QA P1-2）
+      if (state.locked) break;
+      if (dispatched() >= TOPIC_MAX_RUNNING) break;
+      const run = [...state.runs.values()].find((r) => r.agentId === null && r.status === 'queued');
+      if (run === undefined) break;
       const bot = this.ports.store.getBot(run.botId);
       if (bot === null) {
         // Bot 已删：直接判失败，不 spawn
@@ -601,6 +669,8 @@ export class TopicRuntime {
       const topic = this.ports.store.getTopic(run.topicId);
       const groupId = topic?.groupId ?? '';
       const prompt = await this.buildPrompt(groupId, run);
+      // buildPrompt 是 await：回来再查一次锁
+      if (state.locked) break;
       const request: MemberSpawnRequest = {
         topicId: run.topicId,
         sessionId: run.sessionId,
@@ -614,13 +684,36 @@ export class TopicRuntime {
         request.model = bot.model;
       }
       // 先占位（并发闸按「已派发」计），避免并发 pump 超出上限
-      run.agentId = `pending:${run.runId}`;
+      const placeholder = `${PENDING_AGENT_PREFIX}${run.runId}`;
+      run.agentId = placeholder;
       const result = await this.ports.spawnMember(request);
+      if (state.locked) {
+        // 归档已发生：丢弃回执；真 agent 立即停（占位 id 不能当 agentId 去 stop）
+        if (result.ok) {
+          run.agentId = result.agentId;
+          void this.ports.stopMember(run.sessionId, result.agentId).catch((err: unknown) => {
+            this.ports.warn(`[TopicRuntime] stop late member failed: ${run.runId}`, err);
+          });
+        } else {
+          run.agentId = null;
+        }
+        if (!TERMINAL.has(run.status)) {
+          run.status = 'stopped';
+          this.emitMemberStatus(run, 'stopped');
+        }
+        continue; // 回到循环顶部，locked → break
+      }
       if (result.ok) {
-        run.agentId = result.agentId;
-        spawned.push(result.agentId);
-        this.emitMemberStatus(run, 'queued');
-      } else {
+        // 回执窗口内可能已收到 started/completed（事件已写进真 agentId 或改了状态）：
+        // 不覆盖、不补发 queued（QA P1-3）。
+        if (run.agentId === placeholder) {
+          run.agentId = result.agentId;
+          if (run.status === 'queued') {
+            spawned.push(result.agentId);
+            this.emitMemberStatus(run, 'queued');
+          }
+        }
+      } else if (run.agentId === placeholder && run.status === 'queued') {
         run.agentId = null;
         run.status = 'failed';
         run.result = result.message;
@@ -643,6 +736,21 @@ export class TopicRuntime {
     });
   }
 
+  /**
+   * 写日志并发 `topic.message`（P4a，QA P1-1）：日志是唯一显示源，写入成功即通知前端。
+   * payload 与冻结设计一致：`{ topicId, sessionId, seq, role, botId?, agentId?, text, sourceSessionId?, injected? }`。
+   */
+  private async appendLog(state: TopicRuntimeState, entry: Omit<TopicLogEntry, 'seq' | 'ts'>): Promise<void> {
+    const res = await this.ports.log.append(state.topicId, entry);
+    if (res.ok) {
+      this.ports.emit('topic.message', {
+        topicId: state.topicId,
+        sessionId: state.sessionId,
+        ...res.entry,
+      });
+    }
+  }
+
   /** run 终态处理：写日志 → 释放认领 → 批次计数 → 补位 → 冲刷 */
   private async onRunTerminal(run: MemberRun): Promise<void> {
     const state = this.topics.get(run.topicId);
@@ -654,7 +762,7 @@ export class TopicRuntime {
         : run.status === 'stopped'
           ? '已停止'
           : run.result ?? '失败';
-    await this.ports.log.append(run.topicId, {
+    await this.appendLog(state, {
       role: 'member',
       botId: run.botId,
       agentId: run.agentId ?? undefined,
@@ -748,7 +856,7 @@ export class TopicRuntime {
       }
     }
     if (!injected) {
-      await this.ports.log.append(batch.topicId, {
+      await this.appendLog(state, {
         role: 'admin',
         text: '（系统汇总注入失败，本轮成员结果未回灌给管理员）',
         injected: true,
@@ -760,7 +868,7 @@ export class TopicRuntime {
     }
     // 只在成功后写日志行，且只写短标记（不抄摘要全文）
     const count = batch.runIds.length;
-    await this.ports.log.append(batch.topicId, {
+    await this.appendLog(state, {
       role: 'admin',
       text: `[系统汇总] 本轮 ${count} 名成员结果已回灌给管理员（摘要 ${summary.length} 字）`,
       injected: true,
@@ -770,23 +878,42 @@ export class TopicRuntime {
     await this.persist(state);
   }
 
-  /** 拼摘要（每成员：名字[状态] + 结果前 400 字 + 未决项；总长 ≤6000） */
+  /**
+   * 拼摘要（每成员：名字[状态] + 结果前 400 字 + 未决项；**总长 ≤6000**）。
+   *
+   * 超长时先截「结果段」（每行正文），未决项行尽量保留；仍超长才整段截断，
+   * 且截断标注**算在 6000 之内**（QA P2-3：先 slice 再拼标注会变成 6007）。
+   */
   private buildSummary(state: TopicRuntimeState, batch: TopicBatch): string {
-    const lines: string[] = [];
+    const rows: Array<{ name: string; statusText: string; result: string; pending: string }> = [];
     for (const runId of batch.runIds) {
       const run = state.runs.get(runId);
       if (run === undefined) continue;
       const bot = this.ports.store.getBot(run.botId);
-      const name = bot?.name ?? run.botId;
-      const statusText =
-        run.status === 'completed' ? '完成' : run.status === 'stopped' ? '已停止' : run.status === 'failed' ? '失败' : '未回应';
-      lines.push(buildMemberSummaryLine({ name, statusText, result: run.result ?? '' }));
+      const body = (run.result ?? '').trim();
+      rows.push({
+        name: bot?.name ?? run.botId,
+        statusText:
+          run.status === 'completed' ? '完成' : run.status === 'stopped' ? '已停止' : run.status === 'failed' ? '失败' : '未回应',
+        result:
+          body.length > SUMMARY_RESULT_CHARS ? `${body.slice(0, SUMMARY_RESULT_CHARS)}…` : body,
+        pending: extractPendingItems(body),
+      });
     }
-    let summary = lines.join('\n');
-    if (summary.length > SUMMARY_MAX_CHARS) {
-      summary = `${summary.slice(0, SUMMARY_MAX_CHARS)}\n（摘要已截断）`;
+    const render = (): string =>
+      rows.map((r) => `${r.name}[${r.statusText}] ${r.result === '' ? '（无输出）' : r.result}\n${r.pending}`).join('\n');
+    let summary = render();
+    if (summary.length <= SUMMARY_MAX_CHARS) return summary;
+    // ① 先逐行截结果段（保留名字、状态与未决项）
+    for (const row of rows) {
+      if (row.result.length === 0) continue;
+      row.result = row.result.length > 120 ? `${row.result.slice(0, 120)}…` : row.result;
+      summary = render();
+      if (summary.length <= SUMMARY_MAX_CHARS) return summary;
     }
-    return summary;
+    // ② 仍超长：整段截断，标注计入上限
+    const note = '\n（摘要已截断）';
+    return `${summary.slice(0, SUMMARY_MAX_CHARS - note.length)}${note}`;
   }
 
   /** 发 memberStatus 事件 */
@@ -838,6 +965,21 @@ export class TopicRuntime {
     const next = prev.then(async () => {
       const file = path.join(this.runtimeDir, `${state.topicId}.runtime.json`);
       if (options?.removeFile === true || state.persistDisabled) {
+        try {
+          fs.rmSync(file, { force: true });
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      // 全终态且批次都已汇总：runtime 文件没有恢复价值，删掉（任务卡 §4 口径）
+      const runs = [...state.runs.values()];
+      const batches = [...state.batches.values()];
+      if (
+        runs.length > 0 &&
+        runs.every((r) => TERMINAL.has(r.status)) &&
+        batches.every((b) => b.summarized)
+      ) {
         try {
           fs.rmSync(file, { force: true });
         } catch {

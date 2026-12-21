@@ -153,23 +153,40 @@ export function buildMemberPrompt(input: {
   return parts.join(SEP);
 }
 
+/** 未决项只在结果末尾这么多行内认（正文中间整行不劫持） */
+export const PENDING_SCAN_LINES = 20;
+
 /**
  * 提取成员结果里的未决项清单。
  *
- * 口径（契约 §6-4 + 2026-12-22 修订）：**整行**以「未决项：」开头才算，取**最后一行**
- * 匹配（成员可能中途提到过，最后一次才是最终口径）。正文里以该字样开头的**引用句**
- * 不会被误取——「整行开头 + 取最后一行」两条一起把误取风险压到最低。
- * 没匹配到 → 「未决项：未标注」。
+ * 口径（契约 §6-4 + 2026-12-22 修订）：**整行**以「未决项：」开头才算，只在结果
+ * **末尾 `PENDING_SCAN_LINES` 行**里取**最后一行**匹配（成员可能中途提到过，最后一次才是最终口径）。
+ * 正文中间一整行「未决项：…」不会被误取。没匹配到 → 「未决项：未标注」。
  *
  * @param result 成员结果正文
  */
 export function extractPendingItems(result: string): string {
   const lines = result.split(/\r\n|\r|\n/);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
+  const from = Math.max(0, lines.length - PENDING_SCAN_LINES);
+  for (let i = lines.length - 1; i >= from; i -= 1) {
     const line = lines[i]!.trim();
     if (line.startsWith(PENDING_ITEMS_PREFIX)) return line;
   }
   return PENDING_ITEMS_MISSING;
+}
+
+/**
+ * 管理员一轮里只取**最终一条**非空 assistant 文本（写话题日志用）。
+ *
+ * 一个轮次可能产生多条 assistant 消息（工具中间文本 + 最终回答），全写是重复噪音。
+ * 入参只应包含 assistant 文本（user/排队消息由调用方过滤，不参与）。
+ */
+export function pickFinalAdminText(texts: readonly string[]): string | null {
+  for (let i = texts.length - 1; i >= 0; i -= 1) {
+    const text = texts[i]!;
+    if (text.trim() !== '') return text;
+  }
+  return null;
 }
 
 /**

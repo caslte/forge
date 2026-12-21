@@ -86,7 +86,8 @@ export function parseMentions(text: string, candidates: MentionCandidate[]): Men
       const after = text.slice(i + 1);
       if (!after.startsWith(cand.name)) continue;
       const end = i + 1 + cand.name.length;
-      // 后边界：名字后一个字符不能是 ASCII 词字符（「阿岚组」不命中，「阿岚 看一下」命中）
+      // 后边界：名字后一个字符不能是 ASCII 词字符。注意汉字**不是**词字符：
+      // 「@阿岚组」会命中（组是汉字），「@阿岚2」不命中（2 是 ASCII 词字符）。
       const next = end < text.length ? text[end]! : '';
       if (next !== '' && isWordChar(next)) continue;
       // 已被更长的名字占用的区间不再命中

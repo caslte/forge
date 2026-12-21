@@ -11,6 +11,7 @@
 import { EventEmitter } from 'node:events';
 import type { CreateTopicInput, TopicService } from '../topic/topicService.ts';
 import type { TopicLogService } from '../topic/topicLog.ts';
+import { isValidTopicId } from '../topic/topicLog.ts';
 import type { DispatchParams, TopicRuntime } from '../topic/topicRuntime.ts';
 import type { ClaimInput } from '../topic/topicClaims.ts';
 import type { EventSink, RpcResult } from './projectMethods.ts';
@@ -180,7 +181,12 @@ export class TopicApi {
     };
     const outcome = await runtime.dispatchForSession(dispatchParams);
     if (!outcome.ok) {
-      return fail(outcome.code ?? 5000, outcome.message ?? '派活失败', outcome.conflicts ?? null);
+      // 1010 的信封是 `data.conflicts`（不是 data 直接等于数组）——与 docs/api/14 一致
+      const data =
+        outcome.conflicts !== undefined && outcome.conflicts.length > 0
+          ? { conflicts: outcome.conflicts }
+          : null;
+      return fail(outcome.code ?? 5000, outcome.message ?? '派活失败', data);
     }
     return ok({ agentIds: outcome.agentIds, claims: outcome.claims });
   }
@@ -195,6 +201,13 @@ export class TopicApi {
     const topicId = optionalString(params, 'topicId');
     if (topicId === undefined || topicId.trim() === '') {
       return fail(1001, '参数错误：topicId 必须为非空字符串');
+    }
+    // 非法 id（路径穿越等）→ 1001；话题不存在 → 1002（归档话题仍可回看）
+    if (!isValidTopicId(topicId)) {
+      return fail(1001, '参数错误：topicId 含非法字符');
+    }
+    if (this.service.get(topicId) === null) {
+      return fail(1002, `话题不存在: ${topicId}`);
     }
     if (this.log === undefined) {
       return fail(1002, '话题日志未装配');

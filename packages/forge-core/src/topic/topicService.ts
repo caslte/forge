@@ -289,55 +289,13 @@ export class TopicService {
    * @param input sessionId / botIds / text / claims
    * @returns 成功返回合并后的认领表；失败带 1001/1002/1007/1010
    */
-  prepareDispatch(input: DispatchInput): TopicResult<{ topic: TopicRecord; claims: TopicClaim[] }> {
-    const sessionId = this.normalizeId(input.sessionId);
-    if (sessionId === null) {
-      return { ok: false, code: 1001, message: '参数错误：sessionId 必须为非空字符串' };
-    }
-    const topic = this.store.getTopicBySession(sessionId);
-    if (topic === null) {
-      return { ok: false, code: 1002, message: `会话不是群话题会话: ${sessionId}` };
-    }
-    if (topic.state === 'archived') {
-      return { ok: false, code: 1007, message: '该话题已归档，只读' };
-    }
-    const session = this.store.getSession(sessionId);
-    if (session !== undefined && typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
-      return { ok: false, code: 1007, message: '该话题已归档，只读' };
-    }
-
-    const botIds = Array.isArray(input.botIds) ? input.botIds : [];
-    const claims = Array.isArray(input.claims) ? input.claims : [];
-    // 不传 claims = 不认领、也不做冲突检查（纯派活）
-    if (claims.length > 0) {
-      const conflicts = detectClaimConflicts(topic.claims, claims);
-      if (conflicts.length > 0) {
-        return {
-          ok: false,
-          code: 1010,
-          message: `文件认领冲突: ${conflicts.map((c) => `${c.path}（${c.botId}）`).join('、')}`,
-        };
-      }
-    }
-    const merged = claims.length > 0 ? mergeClaims(topic.claims, claims, this.now().toISOString()) : topic.claims;
-    if (claims.length > 0) {
-      this.store.saveTopic({ ...topic, claims: merged });
-    }
-    return { ok: true, data: { topic: { ...topic, claims: merged }, claims: merged } };
-  }
-
   /**
-   * 释放某 Bot 的文件认领（P4a：成员终态时调）。
+   * 取单个话题（只读；不存在返回 null）。
    *
-   * @param topicId 话题 id
-   * @param botId 释放的 Bot
+   * 供 `topic/getMessages` 判存在性（非法 id 1001 / 不存在 1002 / 已归档可回看）。
    */
-  releaseClaimsOfBot(topicId: string, botId: string): void {
-    const topic = this.store.getTopic(topicId);
-    if (topic === null) return;
-    const next = topic.claims.filter((c) => c.botId !== botId);
-    if (next.length === topic.claims.length) return;
-    this.store.saveTopic({ ...topic, claims: next });
+  get(topicId: string): TopicRecord | null {
+    return this.store.getTopic(topicId);
   }
 
   /** ID 归一（非空、≤64）；非法返回 null */

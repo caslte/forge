@@ -276,29 +276,29 @@ export async function applyMemoryBridge(
   const extra = options.extraBlocks ?? [];
   const before = extra.filter((b) => b.after !== 'memory' && b.text !== '').map((b) => b.text);
   const after = extra.filter((b) => b.after === 'memory' && b.text !== '').map((b) => b.text);
-  if (options.memoryScopeFor === undefined || options.read === undefined) {
-    // 没配记忆端口时也注入附加块（群话题的身份块不依赖记忆）
-    if (before.length === 0 && after.length === 0) return base;
-    return [base, ...before, ...after].filter((part) => part !== '').join('\n\n');
-  }
-  if (base.includes(MEMORY_BLOCK_HEADER)) return base;
 
-  let scope: MemoryScope | null | undefined;
-  try {
-    scope = options.memoryScopeFor(options.sessionId);
-  } catch (err) {
-    // 解析器抛错不该让会话起不来
-    console.warn(`[memoryBridge] 解析记忆作用域失败，本轮不注入: ${options.sessionId}`, err);
-    return base;
+  // 记忆块：端口齐全、且 base 里还没有记忆头时才注入。
+  // base 已有记忆头也要继续拼附加块（P2-12：不能提前 return 跳过 extra）。
+  let memoryPart = '';
+  if (
+    !base.includes(MEMORY_BLOCK_HEADER) &&
+    options.memoryScopeFor !== undefined &&
+    options.read !== undefined
+  ) {
+    let scope: MemoryScope | null | undefined;
+    try {
+      scope = options.memoryScopeFor(options.sessionId);
+    } catch (err) {
+      // 解析器抛错不该让会话起不来
+      console.warn(`[memoryBridge] 解析记忆作用域失败，本轮不注入: ${options.sessionId}`, err);
+      scope = null;
+    }
+    if (scope !== null && scope !== undefined) {
+      const store = options.store ?? new MemoryBridgeStore(options.read);
+      const body = await store.snapshot(options.sessionId, scope, options.contextWindow);
+      memoryPart = body === '' ? '' : buildBlock(scope.kind, body);
+    }
   }
-  if (scope === null || scope === undefined) {
-    if (before.length === 0 && after.length === 0) return base;
-    return [base, ...before, ...after].filter((part) => part !== '').join('\n\n');
-  }
-
-  const store = options.store ?? new MemoryBridgeStore(options.read);
-  const body = await store.snapshot(options.sessionId, scope, options.contextWindow);
-  const memoryPart = body === '' ? '' : buildBlock(scope.kind, body);
   return [base, ...before, memoryPart, ...after].filter((part) => part !== '').join('\n\n');
 }
 

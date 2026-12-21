@@ -276,6 +276,8 @@ export interface SubagentInfo {
   id: string;
   type?: string;
   status?: string;
+  /** 创建时间（queued 记录只有它，没有 startedAt） */
+  createdAt?: number;
   startedAt?: number;
   sessionFile?: string;
 }

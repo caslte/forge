@@ -259,7 +259,7 @@ test('U-P4-DSP-006 spawn 失败 → 该 run failed 并计入批次', async () =>
   assert.ok(entries.some((e) => e.role === 'member' && e.text.includes('派活失败')));
 });
 
-test('U-P4-DSP-007 started 早于 spawn 回执：type 命中补 agentId，不重复建档', async () => {
+test('U-P4-DSP-007 回执窗口内的 started/completed 不丢：不覆盖真 id、不补发 queued、批次照常汇总', async () => {
   const env = makeEnv();
   let release!: (v: { ok: true; agentId: string }) => void;
   env.spawnImpl = () => new Promise((resolve) => { release = resolve; });
@@ -271,14 +271,30 @@ test('U-P4-DSP-007 started 早于 spawn 回执：type 命中补 agentId，不重
     text: 'x',
   });
   await new Promise((r) => setImmediate(r));
+  // 回执未到，先来 started + completed
   env.runtime.onMemberEvent(env.sessionId, {
     agentId: 'ag-early',
     agentType: `bot-${env.botIds[0]!}`,
     status: 'running',
   });
+  env.runtime.onMemberEvent(env.sessionId, {
+    agentId: 'ag-early',
+    agentType: `bot-${env.botIds[0]!}`,
+    status: 'completed',
+    result: '早到结果\n未决项：无',
+  });
   release({ ok: true, agentId: 'ag-early' });
   await pending;
-  assert.equal(env.runtime.activeRunCount(env.topicId), 1);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(env.runtime.activeRunCount(env.topicId), 0, 'run 必须已终态，不能卡 queued');
+  assert.equal(env.injected.length, 1, 'completed 没丢 → 批次汇总');
+  // 回执后不得再补发 queued
+  const statuses = env.events
+    .filter((e) => e.event === 'topic.memberStatus')
+    .map((e) => (e.payload as { status: string }).status);
+  assert.equal(statuses.at(-1), 'completed');
+  assert.equal(statuses.filter((s) => s === 'queued').length, 1, '只有入队那一次 queued');
 });
 
 test('U-P4-BATCH-001 本轮成员全部终态 → 恰好一次汇总注入', async () => {
@@ -545,4 +561,155 @@ test('U-P4-RESTART-003 重启恢复：坏 runtime 文件与遗留 tmp 直接清�
   await env.runtime.recoverOnStartup();
   assert.equal(fs.existsSync(path.join(runtimeDir, `${env.topicId}.runtime.json`)), false);
   assert.equal(fs.existsSync(path.join(runtimeDir, 'x.runtime.json.tmp')), false);
+});
+
+test('U-P4-DSP-011 归档与在途 spawn 竞态：丢弃回执、用真 id 停、不补发 queued', async () => {
+  const env = makeEnv();
+  let release!: (v: { ok: true; agentId: string }) => void;
+  env.spawnImpl = () => new Promise((resolve) => { release = resolve; });
+  const pending = env.runtime.dispatch({
+    sessionId: env.sessionId,
+    topicId: env.topicId,
+    groupId: env.groupId,
+    botIds: [env.botIds[0]!],
+    text: 'x',
+  });
+  await new Promise((r) => setImmediate(r));
+  // spawn 在途时归档
+  env.runtime.beforeArchive(env.topicId);
+  release({ ok: true, agentId: 'ag-real' });
+  await pending;
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(env.stops, ['ag-real'], '停的是真 agent，不是 pending 占位');
+  const statuses = env.events
+    .filter((e) => e.event === 'topic.memberStatus')
+    .map((e) => (e.payload as { status: string }).status);
+  const firstStopped = statuses.indexOf('stopped');
+  assert.ok(firstStopped >= 0, '必须有 stopped');
+  assert.equal(statuses.slice(firstStopped).includes('queued'), false, '归档后不得再补发 queued');
+  assert.equal(env.runtime.activeRunCount(env.topicId), 0);
+});
+
+test('U-P4-DSP-012 重启后已归档话题仍可派活？不：dispatchForSession 查 store 返 1007', async () => {
+  const env = makeEnv();
+  env.runtime.beforeArchive(env.topicId);
+  // 归档落盘（真实路径由 TopicService.archive 完成，这里直接改 store 模拟）
+  const archivedTopic = env.store.getTopic(env.topicId)!;
+  env.store.saveTopic({ ...archivedTopic, state: 'archived', archivedAt: 'now' });
+  const archivedSession = env.store.getSession(env.sessionId)!;
+  env.store.saveSession({ ...archivedSession, archivedAt: 'now' });
+  // 模拟重启：全新的 runtime，内存 state 为空
+  const restarted = new TopicRuntime({
+    store: env.store,
+    log: env.log,
+    userDataDir: env.root,
+    spawnMember: async () => ({ ok: true, agentId: 'ag-x' }),
+    stopMember: async () => undefined,
+    injectAdmin: async () => true,
+    emit: () => undefined,
+    context: {
+      notice: () => '',
+      groupMemory: () => '',
+      adminIdentity: () => ({ name: '管理员', role: '' }),
+      cwd: () => env.root,
+    },
+    adminStatus: () => 'idle',
+    now: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => undefined,
+    warn: () => undefined,
+  });
+  const out = await restarted.dispatchForSession({ sessionId: env.sessionId, botIds: [env.botIds[0]!], text: 'x' });
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 1007);
+});
+
+test('U-P4-DSP-013 派活对象必须是话题参与者：非参与者 1001 不 spawn', async () => {
+  const env = makeEnv();
+  const outsider = env.botIds[0]!;
+  const topic = env.store.getTopic(env.topicId)!;
+  env.store.saveTopic({ ...topic, participants: [env.botIds[1]!] });
+  const out = await env.runtime.dispatch({
+    sessionId: env.sessionId,
+    topicId: env.topicId,
+    groupId: env.groupId,
+    botIds: [outsider],
+    text: 'x',
+  });
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 1001);
+  assert.equal(env.spawns.length, 0);
+});
+
+test('U-P4-BATCH-007 摘要总长 ≤6000（含截断标注）', async () => {
+  const env = makeEnv();
+  await env.runtime.dispatch({
+    sessionId: env.sessionId,
+    topicId: env.topicId,
+    groupId: env.groupId,
+    botIds: env.botIds,
+    text: 'x',
+  });
+  for (let i = 0; i < env.botIds.length; i += 1) {
+    env.runtime.onMemberEvent(env.sessionId, {
+      agentId: `ag-${i}`,
+      agentType: `bot-${env.botIds[i]!}`,
+      status: 'completed',
+      result: `${'y'.repeat(3000)}\n未决项：无`,
+    });
+  }
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(env.injected.length >= 1);
+  assert.ok(env.injected[0]!.content.length <= 6000, `实际 ${env.injected[0]!.content.length}`);
+});
+
+test('U-P4-BOT-001 删 Bot 只停该 Bot 的 run，不置归档锁、不动别人的批次', async () => {
+  const env = makeEnv();
+  await env.runtime.dispatch({
+    sessionId: env.sessionId,
+    topicId: env.topicId,
+    groupId: env.groupId,
+    botIds: [env.botIds[0]!, env.botIds[1]!],
+    text: 'x',
+  });
+  env.runtime.stopBotRuns(env.botIds[0]!);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(env.stops.length, 1, '只停一个');
+  assert.equal(env.runtime.isLocked(env.topicId), false, '不置归档锁');
+  // 另一个成员仍可继续并被汇总
+  env.runtime.onMemberEvent(env.sessionId, {
+    agentId: 'ag-1',
+    agentType: `bot-${env.botIds[1]!}`,
+    status: 'completed',
+    result: 'ok',
+  });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(env.injected.length >= 1, '其余批次照常汇总');
+});
+
+test('U-P4-MSG-001 成员日志写入后发 topic.message（与 jsonl 同步）', async () => {
+  const env = makeEnv();
+  await env.runtime.dispatch({
+    sessionId: env.sessionId,
+    topicId: env.topicId,
+    groupId: env.groupId,
+    botIds: [env.botIds[0]!],
+    text: 'x',
+  });
+  env.runtime.onMemberEvent(env.sessionId, {
+    agentId: 'ag-0',
+    agentType: `bot-${env.botIds[0]!}`,
+    status: 'completed',
+    result: 'ok',
+  });
+  await new Promise((r) => setImmediate(r));
+  const msgs = env.events.filter((e) => e.event === 'topic.message');
+  assert.ok(msgs.length >= 1, 'topic.message 必须发');
+  const payload = msgs[0]!.payload as { topicId: string; sessionId: string; role: string; seq: number };
+  assert.equal(payload.topicId, env.topicId);
+  assert.equal(payload.sessionId, env.sessionId);
+  assert.equal(payload.role, 'member');
+  assert.ok(payload.seq >= 1);
 });

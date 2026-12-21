@@ -22,6 +22,8 @@ export interface ClaimConflict {
   path: string;
   /** 已被谁认领 */
   botId: string;
+  /** 本次想认领的 Bot（docs/api/14 的 1010 信封口径） */
+  requestedBy: string;
 }
 
 /** 认领入参 */
@@ -62,7 +64,7 @@ export function detectClaimConflicts(
         const key = `${norm}::${claim.botId}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        conflicts.push({ path: norm, botId: claim.botId });
+        conflicts.push({ path: norm, botId: claim.botId, requestedBy: input.botId });
       }
     }
   }

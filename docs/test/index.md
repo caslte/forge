@@ -69,7 +69,7 @@
 
 > 对应 FORGE-016 / P4a（PRD 15 §6 群话题运行时 + PRD 03 AC-CV-085），矩阵见 `test/15_bot_group_topic/coverage-matrix.md` P4a 段。
 
-- **①改了哪些用例**：新增 core 单测 **48 条**：`U-P4-MEN-001~008`（@ 路由）、`U-P4-CLAIM-001~006`（认领）、`U-P4-LOG-001~005`（话题日志）、`U-P4-INJ-001~006`（注入/摘要）、`U-P4-DSP-001~010`（派活/计时）、`U-P4-BATCH-001~006`（批次汇总）、`U-P4-RESTART-001~003`（重启恢复）、`U-P4-GATE-001~002`（done 门控）；desktop 假总线集成 **6 条** `P4-INT-001~006`（两话题不串、requestId 唯一、spawn options、首条消息 @2 人 1 lease/1 订阅/事件不丢、活动事件透传、无 agentId 忽略）；探针 `P4-PRB-001`（真实 spawn 工具清单，**未验到**：本机无模型凭据，给 loader 级替代证据）、`P4-PRB-002`（回灌 custom 且起轮、无新 user 条目）。
+- **①改了哪些用例**：新增 core 单测 **57 条**：`U-P4-MEN-001~008`（@ 路由）、`U-P4-CLAIM-001~006`（认领）、`U-P4-LOG-001~005`（话题日志）、`U-P4-INJ-001~006`（注入/摘要）、`U-P4-DSP-001~010`（派活/计时）、`U-P4-BATCH-001~006`（批次汇总）、`U-P4-RESTART-001~003`（重启恢复）、`U-P4-GATE-001~002`（done 门控）；desktop 假总线集成 **8 条** `P4-INT-001~008`（两话题不串、requestId 唯一、spawn options、首条消息 @2 人 1 lease/1 订阅/事件不丢、活动事件透传、无 agentId 忽略）；探针 `P4-PRB-001`（真实 spawn 工具清单，**未验到**：本机无模型凭据，给 loader 级替代证据）、`P4-PRB-002`（回灌 custom 且起轮、无新 user 条目）。
 - **②为什么改**：P4a 首次把「群里 @ 派活、成员跑、结果回灌管理员」接进运行时；@ 解析、认领、日志续号、注入截断、并发闸、批次门闩、计时、归档与重启都是新行为，必须逐点钉住。LOG/INJ/BATCH 的用例在开发中真实先红后修（seq 续号、截断预算、同 tick 双注入）。
 - **③哪些是回归项**：core 既有 783 条、extensions 150、desktop 533、ui 665 全量回归；`conversationService` 普通会话/Bot 单聊发送路径（preprocess 只对 group-topic 生效）、`subagentService` 既有 done 门控（成员排除只对标记过的 agent 生效）、`memoryBridge` 注入（无附加块时行为不变）、`FORGE_EVENTS` 唯一性契约测试。反向验证：MEN/CLAIM/DSP/RESTART/GATE 每组改坏一处实跑变红、还原后全绿。
 

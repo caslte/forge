@@ -395,6 +395,12 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
   private completionHandler: TurnCompletionHandler | undefined;
   /** 主轮完成回调（wu-06 done 门控）：prompt 解析后调用，转发到 subagentService.notifyMainTurnEnd */
   private mainTurnEndHandler: ((sessionId: string) => void) | undefined;
+  /**
+   * 由 `sendCustomMessage(triggerTurn:true)` 起的轮次（P4a 回灌）：这些轮次不经过
+   * `prompt` 的完成路径，收尾要在 `agent_end` 时补发主轮完成，否则会话状态永远
+   * 停在 streaming（QA P1-5）。
+   */
+  private readonly customTurnPending = new Set<string>();
 
   private readonly factory: PiAgentSessionFactory<MinimalPiSession>;
   private readonly resolveModel: (model: string) => Promise<unknown>;
@@ -1161,8 +1167,9 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
         return status !== 'completed' && status !== 'failed' && status !== 'stopped';
       })
       .filter((a) => (isAgentClaimed?.(a.id) ?? false) === false)
-      .filter((a) => (a.startedAt ?? 0) >= sentAt - 1000)
-      .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+      // queued 记录没有 startedAt：用创建时间兜底（QA P2-7），否则超时后已排队的成员会被判失败成孤儿
+      .filter((a) => (a.startedAt ?? a.createdAt ?? 0) >= sentAt - 1000)
+      .sort((a, b) => (a.startedAt ?? a.createdAt ?? 0) - (b.startedAt ?? b.createdAt ?? 0));
     return candidates.length > 0 ? candidates[0]!.id : null;
   }
 
@@ -1193,6 +1200,8 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
     if (typeof session.sendCustomMessage !== 'function') return false;
     try {
       await session.sendCustomMessage(payload, { triggerTurn: opts?.triggerTurn ?? true });
+      // triggerTurn 起的轮次不经过 prompt 完成路径：登记后在 agent_end 补发主轮完成
+      if (opts?.triggerTurn ?? true) this.customTurnPending.add(sessionId);
       return true;
     } catch (err) {
       console.warn(`[piConversationAdapter] sendCustomMessage 失败: ${sessionId}`, err);
@@ -1620,6 +1629,12 @@ export class PiConversationAdapter {  private readonly leases = new Map<string, 
     }
 
     // 兜底：agent/turn 级错误（超时/网络拒绝等）也需透传
+    if (event.type === 'agent_end') {
+      // 回灌起的轮次收尾（不经过 prompt 完成路径）：补发主轮完成 → done 门控。
+      if (this.customTurnPending.delete(sessionId)) {
+        this.mainTurnEndHandler?.(sessionId);
+      }
+    }
     if (
       (event.type === 'agent_end' || event.type === 'turn_end') &&
       typeof (event as { errorMessage?: unknown }).errorMessage === 'string' &&
