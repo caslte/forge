@@ -122,3 +122,50 @@ export function goalElapsedSeconds(
   const deltaSec = fetchedAtMs === null ? 0 : Math.max(0, (nowMs - fetchedAtMs) / 1000);
   return Math.floor(start + deltaSec);
 }
+
+/**
+ * 执行者头像（DS Bot 式小圆头像，2026-12-21 用户要求）。
+ *
+ * 只描述「谁在做这个任务」：普通会话是当前引擎 1 枚；Bot 单聊是该 Bot；
+ * 群话题是正在干活的成员。头像本身不承载状态机，工作态由 `working` 标注。
+ */
+export interface IslandAvatar {
+  /** 稳定 id（列表 key 用） */
+  id: string;
+  /** 头像上的文字（1 个字符，见 avatarLabel） */
+  label: string;
+  /** 主题色（CSS 颜色值）；不传则用中性 token */
+  color?: string;
+  /** 是否正在干活（加状态环） */
+  working?: boolean;
+}
+
+/** 头像最多直接显示几枚，其余折叠为 +N */
+export const ISLAND_AVATAR_MAX = 5;
+
+/**
+ * 未传 avatars 时的默认：当前会话只有 pi 引擎 → 1 枚「π」头像。
+ *
+ * 引擎徽标来自 pi 生态的通用记号，不写死品牌色（颜色交给中性 token）。
+ */
+export function defaultIslandAvatars(): IslandAvatar[] {
+  return [{ id: 'engine-pi', label: 'π', working: true }];
+}
+
+/** 头像文字：取名字首字符（中文取首字、英文取首字母）；空串兜底成「?」 */
+export function avatarLabel(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed === '') return '?';
+  return Array.from(trimmed)[0] ?? '?';
+}
+
+/**
+ * 头像列表裁剪：最多直接显示 ISLAND_AVATAR_MAX 枚，其余记为 overflow（渲染成 +N）。
+ */
+export function buildIslandAvatars(avatars: IslandAvatar[]): {
+  shown: IslandAvatar[];
+  overflow: number;
+} {
+  const list = avatars.slice(0, ISLAND_AVATAR_MAX);
+  return { shown: list, overflow: Math.max(0, avatars.length - list.length) };
+}

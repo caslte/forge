@@ -6,12 +6,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  avatarLabel,
+  buildIslandAvatars,
   buildIslandRows,
+  defaultIslandAvatars,
   formatElapsed,
   goalElapsedSeconds,
   goalRowVisible,
   islandTasks,
   summarizeIslandTasks,
+  type IslandAvatar,
   type IslandGoalItem,
 } from '../src/utils/islandEntries.ts';
 
@@ -151,4 +155,36 @@ test('goalElapsedSeconds：基数缺失与时钟回拨的边界', () => {
   // 脏数据（负数/NaN）：按 0 兜底
   assert.equal(goalElapsedSeconds(-5, t0, t0 + 1_000, true), 1);
   assert.equal(goalElapsedSeconds(Number.NaN, t0, t0 + 1_000, true), 1);
+});
+
+test('defaultIslandAvatars：未传 avatars 时回退为当前引擎 1 枚头像', () => {
+  const list = defaultIslandAvatars();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].label, 'π');
+  assert.equal(list[0].id, 'engine-pi');
+});
+
+test('avatarLabel：头像上的文字取首字符（π / 英文首字母 / 中文首字）', () => {
+  assert.equal(avatarLabel('π'), 'π');
+  assert.equal(avatarLabel('pi'), 'p');
+  assert.equal(avatarLabel('claude-code'), 'c');
+  assert.equal(avatarLabel('小墨'), '小');
+  // 空串兜底成占位符（不渲染空白圆）
+  assert.equal(avatarLabel(''), '?');
+  assert.equal(avatarLabel('   '), '?');
+});
+
+test('buildIslandAvatars：超过 5 个折叠为 +N，其余原样保留', () => {
+  const mk = (n: number): IslandAvatar[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `a${i}`, label: `a${i}` }));
+  assert.equal(buildIslandAvatars(mk(3)).shown.length, 3);
+  assert.equal(buildIslandAvatars(mk(3)).overflow, 0);
+  const six = buildIslandAvatars(mk(6));
+  assert.equal(six.shown.length, 5);
+  assert.equal(six.overflow, 1);
+  const nine = buildIslandAvatars(mk(9));
+  assert.equal(nine.shown.length, 5);
+  assert.equal(nine.overflow, 4);
+  // 空列表 → 不渲染头像
+  assert.equal(buildIslandAvatars([]).shown.length, 0);
 });

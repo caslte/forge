@@ -14,7 +14,7 @@ import { usePreferences } from '../composables/usePreferences';
 import { useSessionConversation } from '../composables/useSessionConversation';
 import { buildRoundSnapshot, type RoundSnapshot } from '../utils/conversationTimeline';
 import { decideGoalStepOwnership, mergeGoalTodoSnapshots } from '../utils/goalTodoTracker';
-import { goalRowVisible, type IslandGoalItem } from '../utils/islandEntries.ts';
+import { defaultIslandAvatars, goalRowVisible, type IslandGoalItem } from '../utils/islandEntries.ts';
 import type { TodoSnapshot } from '../utils/todoPanel';
 import type { GoalStatusSnapshot } from '@forge/core';
 import { solvePopoverPosition, type Rect } from '../utils/popoverPosition';
@@ -298,8 +298,20 @@ const GOAL_SNAPSHOT_RETRY_DELAYS = [250, 600, 1500] as const;
 let goalSnapshotSeq = 0;
 /** 视图已卸载：卸载后不再补取，也不让退避 setTimeout 继续挂着 */
 let viewDisposed = false;
-let goalRetryTimer: ReturnType<typeof setTimeout> | null = null;
-let goalRetryResolve: (() => void) | null = null;
+
+/**
+ * 在等的退避等待登记表。
+ *
+ * 为什么是 Set 而不是单个共享句柄：`ensureGoalSnapshot` 可被并发触发（状态串变化、
+ * 展开补取、切会话各来一次），各自的退避是独立的。若共用一个 `timer/resolve`，
+ * 先到期的那个回调会把句柄清成 null，卸载时就再也清不掉另一个 —— 表现为卸载后
+ * 仍有一次 setTimeout 尾调用（QA 复评实测 A 于 391ms 清句柄，B 到 634ms 才触发）。
+ */
+interface PendingWait {
+  timer: ReturnType<typeof setTimeout>;
+  resolve: () => void;
+}
+const pendingWaits = new Set<PendingWait>();
 
 /**
  * 可中断的退避等待：卸载时清掉定时器并立刻放行（不留下 2.35s 的尾调用）。
@@ -311,18 +323,32 @@ function waitOrDispose(ms: number): Promise<void> {
       resolve();
       return;
     }
-    goalRetryResolve = resolve;
-    goalRetryTimer = setTimeout(() => {
-      goalRetryTimer = null;
-      goalRetryResolve = null;
-      resolve();
-    }, ms);
+    const entry: PendingWait = {
+      timer: setTimeout(() => {
+        // 只清自己这一条，不碰别人的登记
+        pendingWaits.delete(entry);
+        resolve();
+      }, ms),
+      resolve,
+    };
+    pendingWaits.add(entry);
   });
+}
+
+/** 取消全部在等的退避：清定时器并放行 Promise（用于新状态串到来 / 卸载） */
+function cancelPendingWaits(): void {
+  for (const entry of pendingWaits) {
+    clearTimeout(entry.timer);
+    entry.resolve();
+  }
+  pendingWaits.clear();
 }
 
 async function ensureGoalSnapshot(excludeId: string | null = null): Promise<void> {
   const sid = activeSessionId.value;
   if (sid === null) return;
+  // 去重：新一轮补取作废旧一轮的退避（旧循环醒来后 stillWanted() 为假即退出）
+  cancelPendingWaits();
   const seq = ++goalSnapshotSeq;
   const stillWanted = (): boolean =>
     seq === goalSnapshotSeq && activeSessionId.value === sid && !viewDisposed;
@@ -362,6 +388,14 @@ const islandRef = ref<InstanceType<typeof GoalIsland> | null>(null);
 function openGoalTracker(): void {
   islandRef.value?.expandRow('goal');
 }
+
+/**
+ * 岛上的执行者头像（DS Bot 式，2026-12-21 用户要求）。
+ *
+ * 当前 Forge 只有 pi 一个引擎，故回退为 1 枚「π」头像；Bot 单聊传该 Bot、
+ * 群话题传正在干活的成员，等 MVP 的 Bot 实体落地后在这里替换即可（岛只负责渲染）。
+ */
+const islandAvatars = computed(() => defaultIslandAvatars());
 
 /** 岛展开目标行 → 补拉目标快照（全文/已运行只在该卡展示，快照可能尚未就绪） */
 function onIslandRequestGoalSnapshot(): void {
@@ -438,13 +472,8 @@ onUnmounted(() => {
     clearTimeout(goalRefreshTimer);
     goalRefreshTimer = null;
   }
-  if (goalRetryTimer !== null) {
-    clearTimeout(goalRetryTimer);
-    goalRetryTimer = null;
-  }
-  // 正在退避等待的循环要放行，否则它的 Promise 永远挂着
-  goalRetryResolve?.();
-  goalRetryResolve = null;
+  // 逐条清理所有在等的退避（并发时可能有多条），并放行其 Promise
+  cancelPendingWaits();
 });
 
 /**
@@ -1336,6 +1365,7 @@ onMounted(() => {
         :goal-remaining-sec="goalRemaining"
         :goals="islandGoals"
         :task-snapshot="trackerTodo"
+        :avatars="islandAvatars"
         :goal-fetched-at-ms="trackerGoalFetchedAtMs"
         :top-offset-px="islandTopOffsetPx"
         :left-inset-px="islandLeftInsetPx"
