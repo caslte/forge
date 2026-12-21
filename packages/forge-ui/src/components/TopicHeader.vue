@@ -15,6 +15,8 @@ const props = defineProps({
   topic: { type: Object as PropType<TopicRecord>, required: true },
   groupName: { type: String, default: '' },
   sidebarOpen: { type: Boolean, default: true },
+  /** 壳层的只读判定（topic.state==='archived' 或对应会话已归档）——头与正文只读条必须一致 */
+  readOnly: { type: Boolean, default: false },
 });
 const emit = defineEmits<{
   (e: 'toggle-sidebar'): void;
@@ -22,7 +24,7 @@ const emit = defineEmits<{
   (e: 'toast', message: string): void;
 }>();
 
-const archived = () => props.topic.state === 'archived';
+const archived = () => props.readOnly || props.topic.state === 'archived';
 
 function onArchive(): void {
   if (archived()) {

@@ -47,6 +47,8 @@ export const zhBotOrg = {
   'botOrg.side.save': '保存',
   'botOrg.side.readAgain': '重读',
 
+  'botOrg.error.groupNotFound': '群不存在',
+
   'botOrg.topic.running': '进行中',
   'botOrg.topic.archived': '已归档 · 只读',
   'botOrg.topic.archivedShort': '已归档',
@@ -171,6 +173,8 @@ export const enBotOrg: Record<string, string> = {
   'botOrg.side.cancel': 'Cancel',
   'botOrg.side.save': 'Save',
   'botOrg.side.readAgain': 'Reload',
+
+  'botOrg.error.groupNotFound': 'Group not found',
 
   'botOrg.topic.running': 'In progress',
   'botOrg.topic.archived': 'Archived · read-only',

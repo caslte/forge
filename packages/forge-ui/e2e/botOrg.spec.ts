@@ -211,6 +211,15 @@ test('P3B-E2E-003 群页 → 话题页：右栏成员=群成员（非全量 Bot�
   await expect(side.locator('[data-test="side-members"] .member-row')).toHaveCount(2);
   await expect(side.locator('[data-test="side-members"]')).not.toContainText('局外人');
   await expect(side.locator('[data-test="side-mem-count"]')).toHaveText('2 条');
+
+  // 事件刷新闭环：topic.archived 到达后重新拉取，头与正文同时转只读（不靠本地翻状态）
+  await page.evaluate((archived: Record<string, unknown>) => {
+    const m = window.__forgeMock!;
+    m.seed('topic/listTopics', () => ({ code: 0, message: 'ok', data: { topics: [archived] } }));
+    m.emit('', 'topic.archived', { topicId: archived.topicId });
+  }, ARCHIVED_TOPIC);
+  await expect(page.locator('[data-test="topic-state"]')).toContainText('已归档');
+  await expect(page.locator('[data-test="readonly-banner"]')).toBeVisible();
   guards.assertHealthy();
 });
 
@@ -281,6 +290,14 @@ test('P3B-E2E-006 群话题归档终态：只读、无取消归档、重开仍�
   await page.locator(`[data-test="topic-row-archived-${TOPIC.topicId}"]`).click();
   await expect(page.locator('[data-test="readonly-banner"]')).toBeVisible();
   await expect(page.locator('[data-test="instruction-input"]')).toBeDisabled();
+
+  // 隔离分支：话题仍 open，但对应会话已归档 → 头与正文都必须是只读（session.archivedAt 判定）
+  await boot(page, { topics: [TOPIC], sessions: [topicSession] });
+  await openTopic(page, TOPIC.topicId, false);
+  await expect(page.locator('[data-test="topic-state"]')).toContainText('已归档');
+  await expect(page.locator('[data-test="readonly-banner"]')).toBeVisible();
+  await expect(page.locator('[data-test="instruction-input"]')).toBeDisabled();
+  await expect(page.locator('[data-test="topic-unarchive"]')).toHaveCount(0);
   guards.assertHealthy();
 });
 
@@ -408,6 +425,12 @@ test('P3B-E2E-010 截图：三种右栏 / 归档只读 / 1440 与 1024（含字�
   };
   const archivedPlain = { ...plainSession, sessionId: 'sess-plain-arch-shot', alias: '归档普通会话截图', archivedAt: '2026-12-21T01:00:00.000Z' };
   await boot(page, { topics: [TOPIC, ARCHIVED_TOPIC], sessions: [botSession, plainSession, archivedPlain] });
+  // 上下文用量真实数据（右栏 plain 形态）
+  await page.evaluate(() => {
+    window.__forgeMock!.seed('conversation/getContextUsage', () => ({
+      code: 0, message: 'ok', data: { usage: { tokens: 1234, contextWindow: 200000 } },
+    }));
+  });
   // BootWelcome 必须完全退场后再截图（避免 FORGE 字标压在面板上）
   await expect(page.locator('.boot-welcome')).toHaveCount(0);
 
@@ -448,7 +471,16 @@ test('P3B-E2E-010 截图：三种右栏 / 归档只读 / 1440 与 1024（含字�
   // 普通会话右栏
   await selectSession(page, '普通会话截图');
   await expect(page.locator('[data-test="right-sidebar"]')).toHaveAttribute('data-kind', 'plain');
+  await expect(page.locator('[data-test="side-context-tokens"]')).toHaveText('1234');
   await page.screenshot({ path: `${out}/1440-plain-sidebar.png` });
+
+  // 开合状态写入 localStorage，reload 后仍是打开（默认是收起，所以能区分）
+  expect(await page.evaluate(() => localStorage.getItem('forge:rightSidebar:open'))).toBe('1');
+  await page.reload();
+  await waitForMock(page);
+  await seedAll(page, mergedArg({ topics: [TOPIC, ARCHIVED_TOPIC], sessions: [botSession, plainSession, archivedPlain] }));
+  await selectSession(page, '普通会话截图');
+  await expect(page.locator('[data-test="right-sidebar"]')).toBeVisible();
 
   // 归档普通会话：只读 + 只有取消归档按钮（徽标不重复）
   await selectSession(page, '归档普通会话截图');

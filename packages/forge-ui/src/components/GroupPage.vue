@@ -70,7 +70,7 @@ const roleOf = (botId: string): string => members.value.find((m) => m.botId === 
 
 async function load(): Promise<void> {
   hint.value = '';
-  const [g, t] = await Promise.all([getGroup(props.groupId), listTopics(props.groupId)]);
+  const [g, topicRes] = await Promise.all([getGroup(props.groupId), listTopics(props.groupId)]);
   if (g.ok && g.data) {
     group.value = g.data.group;
     members.value = g.data.members;
@@ -79,9 +79,9 @@ async function load(): Promise<void> {
     editMembers.value = g.data.memberRecords.map((m) => m.botId);
   } else {
     hintTone.value = 'error';
-    hint.value = g.ok ? '群不存在' : g.message;
+    hint.value = g.ok ? t('botOrg.error.groupNotFound') : g.message;
   }
-  if (t.ok) topics.value = t.data.topics;
+  if (topicRes.ok) topics.value = topicRes.data.topics;
   const mem = await getGroupMemory(props.groupId);
   if (mem.ok) {
     memoryText.value = mem.data?.text ?? '';

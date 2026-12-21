@@ -93,7 +93,7 @@ function showBots(): void { view.value = 'bots'; void loadBots(); }
 async function loadGroupDetail(groupId: string): Promise<boolean> {
   const res = await getGroup(groupId);
   if (!res.ok || !res.data) {
-    emit('toast', res.ok ? '群不存在' : res.message);
+    emit('toast', res.ok ? t('botOrg.error.groupNotFound') : res.message);
     return false;
   }
   currentGroup.value = res.data.group;
@@ -203,6 +203,7 @@ onUnmounted(() => { unsubs.forEach((u) => u()); unsubs = []; });
         :topic="currentTopic"
         :group-name="groupName"
         :sidebar-open="sidebarOpen"
+        :read-only="topicArchived"
         @toggle-sidebar="toggleSidebar"
         @toast="emit('toast', $event)"
       />

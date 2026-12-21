@@ -24,7 +24,7 @@ import SettingsPanel from './components/SettingsPanel.vue';
 import BotOrgShell from './components/BotOrgShell.vue';
 // P3b：普通会话右栏 + 归档只读
 import RightSidebar from './components/RightSidebar.vue';
-import { unarchiveSession, errorMessage as botOrgErrorMessage, listBots, type BotRecord } from './botOrgApi';
+import { unarchiveSession, invoke as botOrgInvoke, errorMessage as botOrgErrorMessage, listBots, type BotRecord } from './botOrgApi';
 import TrustAskDialog from './components/TrustAskDialog.vue';
 import ToastNotification from './components/ToastNotification.vue';
 import ExitConfirmDialog from './components/ExitConfirmDialog.vue';
@@ -158,14 +158,15 @@ async function unarchiveCurrentSession(): Promise<void> {
  * 建完重拉会话列表再选中，右栏 kind 由会话真实 kind 决定。
  */
 async function openBotChat(botId: string): Promise<void> {
-  try {
-    const res = await call<{ session: { sessionId: string } }>('session/createSession', { kind: 'bot', botId });
-    botOrgOpen.value = false;
-    await loadSessions();
-    await onSelectSession(res.session.sessionId);
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : String(e), 'error');
+  const res = await botOrgInvoke<{ session?: { sessionId: string } }>('session/createSession', { kind: 'bot', botId });
+  if (!res.ok) {
+    showToast(botOrgErrorMessage(res.code, res.message), 'error');
+    return;
   }
+  botOrgOpen.value = false;
+  await loadSessions();
+  const sid = res.data?.session?.sessionId;
+  if (sid) await onSelectSession(sid);
 }
 
 /** 右栏 Bot 形态的 Bot 列表来源 */
