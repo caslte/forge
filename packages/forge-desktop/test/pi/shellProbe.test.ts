@@ -116,12 +116,12 @@ test('ensurePiShellPath：不可用且解析不到 Git Bash → 保留原异常�
     // pi 1.6+ 未设 shellPath 时会自动找到本机 Git Bash，不再抛 no-shell；
     // 显式指向不存在的路径才能确定性进入修复分支。
     const broken = path.join(agentDir, 'missing', 'bash.exe');
-    writeSettings(agentDir, { shellPath: broken, packages: ['npm:pi-memory'] });
+    writeSettings(agentDir, { shellPath: broken, packages: ['npm:pi-web-access'] });
     const r = await ensurePiShellPath(agentDir, agentDir, () => null);
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.reason, 'no-shell');
     // 没找到候选就不该写任何东西（原配置原样）
-    assert.deepEqual(readSettings(agentDir), { shellPath: broken, packages: ['npm:pi-memory'] });
+    assert.deepEqual(readSettings(agentDir), { shellPath: broken, packages: ['npm:pi-web-access'] });
   } finally {
     cleanup();
   }
@@ -136,7 +136,7 @@ test('ensurePiShellPath：不可用时自动写入 shellPath 并复探通过（a
     fs.writeFileSync(bash, '', 'utf-8');
     // 显式坏路径触发修复分支（pi 1.6+ 未设 shellPath 会自动找到 Git Bash，不再算坏）
     const broken = path.join(agentDir, 'missing', 'bash.exe');
-    writeSettings(agentDir, { shellPath: broken, packages: ['npm:pi-memory', 'npm:pi-mcp-adapter'] });
+    writeSettings(agentDir, { shellPath: broken, packages: ['npm:pi-web-access', 'npm:pi-mcp-adapter'] });
     const r = await ensurePiShellPath(agentDir, agentDir, () => bash);
     assert.equal(r.ok, true);
     if (r.ok) {
@@ -146,7 +146,7 @@ test('ensurePiShellPath：不可用时自动写入 shellPath 并复探通过（a
     // 落盘核验：shellPath 写进去，packages 等既有字段原样保留（经 pi SettingsManager 合并写）
     const written = readSettings(agentDir);
     assert.equal(path.basename(String(written.shellPath)), 'bash.exe');
-    assert.deepEqual(written.packages, ['npm:pi-memory', 'npm:pi-mcp-adapter']);
+    assert.deepEqual(written.packages, ['npm:pi-web-access', 'npm:pi-mcp-adapter']);
   } finally {
     cleanup();
   }

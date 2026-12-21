@@ -95,11 +95,11 @@ export interface SessionServiceOptions {
 /**
  * 通用方法结果（判别联合）。
  * - `{ ok: true, data }`：成功
- * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1004/1007）
+ * - `{ ok: false, code, message }`：失败，code 为 API 错误码（1001/1002/1003/1004/1007）
  */
 export type SessionResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: 1001 | 1002 | 1004 | 1007; message: string };
+  | { ok: false; code: 1001 | 1002 | 1003 | 1004 | 1007; message: string };
 
 /** 会话列表项（会话记录 + 运行时状态，docs/api/02_session.md §2 响应含 status） */
 export type SessionListItem = SessionRecord & { status: SessionStatus };
@@ -236,6 +236,18 @@ export class SessionService {
       if (topic === null) {
         return { ok: false, code: 1002, message: `话题不存在: ${topicId}` };
       }
+      // 已归档话题只读（与归档会话同一口径 1007），不再开新会话
+      if (topic.state === 'archived') {
+        return { ok: false, code: 1007, message: `该话题已归档，只读: ${topicId}` };
+      }
+      // 一个话题绑定一个会话（topics.sessionId 非空即已绑定）→ 1003 冲突
+      if (typeof topic.sessionId === 'string' && topic.sessionId.trim() !== '') {
+        return {
+          ok: false,
+          code: 1003,
+          message: `话题已绑定会话: ${topicId} → ${topic.sessionId}`,
+        };
+      }
       const group = this.store.getGroup(topic.groupId);
       if (group === null) {
         return { ok: false, code: 1002, message: `群不存在: ${topic.groupId}` };
@@ -320,7 +332,9 @@ export class SessionService {
    * @param sessionId 会话 ID
    * @returns 成功返回归档后的会话；空 ID 1001；会话不存在 1002
    */
-  async archiveSession(sessionId: string): Promise<SessionResult<{ session: SessionRecord }>> {
+  async archiveSession(
+    sessionId: string,
+  ): Promise<SessionResult<{ session: SessionRecord; changed: boolean }>> {
     if (typeof sessionId !== 'string' || sessionId.trim() === '') {
       return { ok: false, code: 1001, message: '会话 ID 不能为空' };
     }
@@ -329,7 +343,8 @@ export class SessionService {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
     }
     if (typeof session.archivedAt === 'string' && session.archivedAt.trim() !== '') {
-      return { ok: true, data: { session } };
+      // 幂等空操作：状态没切换，调用方（RPC）据此不发事件
+      return { ok: true, data: { session, changed: false } };
     }
     const updated: SessionRecord = { ...session, archivedAt: new Date().toISOString() };
     this.store.saveSession(updated);
@@ -343,16 +358,18 @@ export class SessionService {
         console.warn(`[SessionService] release runtime failed on archive: ${sessionId}`, err);
       }
     }
-    return { ok: true, data: { session: updated } };
+    return { ok: true, data: { session: updated, changed: true } };
   }
 
   /**
    * 取消归档（契约 §2.1）：清 `archivedAt`，会话恢复可写。
-   * 幂等：未归档会话原样返回成功。
+   * 幂等：未归档会话原样返回成功（`changed: false`，RPC 不发事件）。
    * @param sessionId 会话 ID
    * @returns 成功返回恢复后的会话；空 ID 1001；会话不存在 1002
    */
-  unarchiveSession(sessionId: string): SessionResult<{ session: SessionRecord }> {
+  unarchiveSession(
+    sessionId: string,
+  ): SessionResult<{ session: SessionRecord; changed: boolean }> {
     if (typeof sessionId !== 'string' || sessionId.trim() === '') {
       return { ok: false, code: 1001, message: '会话 ID 不能为空' };
     }
@@ -361,11 +378,11 @@ export class SessionService {
       return { ok: false, code: 1002, message: `会话不存在: ${sessionId}` };
     }
     if (session.archivedAt === null || session.archivedAt === undefined) {
-      return { ok: true, data: { session } };
+      return { ok: true, data: { session, changed: false } };
     }
     const updated: SessionRecord = { ...session, archivedAt: null };
     this.store.saveSession(updated);
-    return { ok: true, data: { session: updated } };
+    return { ok: true, data: { session: updated, changed: true } };
   }
 
   /**

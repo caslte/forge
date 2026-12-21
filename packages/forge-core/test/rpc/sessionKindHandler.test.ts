@@ -193,6 +193,30 @@ test('A-SM-012 archiveSession / unarchiveSession：信封 + session.archived 事
   }
 });
 
+test('A-SM-014 重复 archive/unarchive 是幂等空操作，不再发事件', async () => {
+  const f = makeFixture();
+  try {
+    const created = await invoke(f.api, 'session/createSession', { kind: 'bot', botId: 'bot-1' });
+    const sessionId = (created.data as { session: { sessionId: string } }).session.sessionId;
+    assert.equal((await invoke(f.api, 'session/archiveSession', { sessionId })).code, 0);
+    assert.equal((await invoke(f.api, 'session/archiveSession', { sessionId })).code, 0);
+    assert.equal(
+      f.events.filter((e) => e.name === 'session.archived').length,
+      1,
+      '第二次归档不得再发事件',
+    );
+    assert.equal((await invoke(f.api, 'session/unarchiveSession', { sessionId })).code, 0);
+    assert.equal((await invoke(f.api, 'session/unarchiveSession', { sessionId })).code, 0);
+    assert.equal(
+      f.events.filter((e) => e.name === 'session.unarchived').length,
+      1,
+      '第二次取消归档不得再发事件',
+    );
+  } finally {
+    fs.rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
 test('A-SM-013 归档会话的改名写操作经 RPC 返回 1007', async () => {
   const f = makeFixture();
   try {

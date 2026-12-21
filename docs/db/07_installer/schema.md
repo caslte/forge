@@ -40,6 +40,7 @@
   - 联动更新判定：`lastRunForgeVersion !== 当前版本` → 后台静默组件更新 → 成功后回写当前版本；失败保留旧值下次重试（AC-IN-012/013）。
   - 更新说明弹窗判定：升级启动（启动链早期同步采集的 `lastRunForgeVersion` 快照非 null 且 ≠ 当前版本）且 `lastShownNotesVersion !== 当前版本` → `updater/getReleaseNotes` shouldShow=true，弹窗打开即回写当前版本；只弹一次，回看走关于页（AC-见 docs/api/07_pi.md）。
   - 预装判定：`preinstallDone === false` 或 `preinstallListVersion < 包内 RECOMMENDED_LIST_VERSION` → 后台静默补缺（只增不删）→ 全部成功置 preinstallDone=true 并追平清单版本；任一失败保持原样下次重试（AC-IN-004/006/007）。清单版本字段缺失（v2 前的老文件）按 0 处理，等价触发一轮补缺——新推荐项对升级用户必达（如 v2 的 pi-memory）。
+  - **清单只增不删（P3c 口径，契约 §3.6.6）**：`RECOMMENDED_LIST_VERSION` 前进只代表「追平到最新清单」，预装过程**不会卸载**已不在清单里的包。pi-memory 在 v3 从清单移除，但老用户机器上已装的 `npm:pi-memory` 仍保留；它不再被加载（loader 全局过滤 + 子代理 `exclude_extensions`），旧数据只读留档。
 - 首次运行（`lastRunForgeVersion === null`）：同时满足预装触发；联动更新首次不触发（无「版本变化」语义），仅回写版本。
 - 刻意不存：更新包下载路径/进度（electron-updater 内存态）、用户跳过的版本（v1 无跳过功能，每次有新版都提示）。
 - 卸载重装：userData 保留则标志仍在（不重复预装，符合 PRD）；用户手动清 userData 则视为全新安装（重新预装，幂等安全）。

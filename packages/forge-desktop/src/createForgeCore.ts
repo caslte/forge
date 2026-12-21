@@ -249,7 +249,18 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   const userDataDir = deps.userDataDir ?? path.dirname(agentDir);
   const memoryStore = new MemoryStore(userDataDir);
   const memoryService = new MemoryService({ store, memoryStore });
-  const memoryApi = createMemoryApi(memoryService);
+  // P3c：复盘实例在下方创建；设置写入要即时生效（关=撤计时器、开=补排），用后置引用。
+  let memoryReviewRef: { setEnabled(enabled: boolean): void } | undefined;
+  const memoryApi = createMemoryApi(memoryService, {
+    userDataDir,
+    autoReview: {
+      get: () => store.getSetting('memory.autoReview') !== false,
+      set: (enabled) => {
+        store.setSetting('memory.autoReview', enabled);
+        memoryReviewRef?.setEnabled(enabled);
+      },
+    },
+  });
   // Bot / 群 / 话题（FORGE-006 / P2a）：服务 + RPC 方法层；事件统一走共享 eventBus。
   // topic/archiveTopic 需要记忆服务把结论写进群记忆，故注入同一个 memoryService。
   const botApi = createBotApi(new BotService({ store }), eventBus);
@@ -516,6 +527,7 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     enabled: () => store.getSetting('memory.autoReview') !== false,
     adminBotIdOf: (groupId: string) => store.getGroup(groupId)?.adminBotId,
   });
+  memoryReviewRef = memoryReview;
   // 悬空模型自愈（回归：改完模型后发消息报「模型未配置或不可用: MiniMax M3.1-Flash-Preview」，
   // 且该会话此后每条消息都报同一个错）。
   //

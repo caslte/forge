@@ -631,6 +631,22 @@ function writeMockGoalSettings(settings: MockGoalSettings): void {
   }
 }
 
+/** P3c：记忆设置（mock 内存态；E2E 可通过 seedHandlers 覆盖） */
+const MOCK_MEMORY_SETTINGS: { autoReview: boolean } = { autoReview: true };
+
+/** P3c：旧记忆只读列表（mock 固定样例，展示入口与只读交互） */
+const MOCK_LEGACY_MEMORY: Array<{
+  path: string;
+  name: string;
+  kind: 'scratchpad' | 'daily' | 'recovery';
+  size: number;
+  mtime: number;
+}> = [
+  { path: 'SCRATCHPAD.md', name: 'SCRATCHPAD.md', kind: 'scratchpad', size: 128, mtime: Date.now() },
+  { path: 'daily/2026-12-20.md', name: '2026-12-20.md', kind: 'daily', size: 256, mtime: Date.now() },
+  { path: 'recovery/snap-1.md', name: 'snap-1.md', kind: 'recovery', size: 64, mtime: Date.now() },
+];
+
 /** 子 agent 是否处于活跃态（排队中/运行中） */
 function isActive(status: Subagent['status']): boolean {
   return status === 'queued' || status === 'running';
@@ -1159,6 +1175,29 @@ export const bridge: ForgeBridge = {
       // null=删除该键，正整数=写入（mock 下让 GoalSettings.load/save 走得通）。
       case 'goal/getSettings':
         return { code: 0, message: 'ok', data: { settings: readMockGoalSettings() } };
+      // P3c：记忆设置与旧记忆只读入口（浏览器 mock：内存态，E2E 可 seed 覆盖）
+      case 'memory/getSettings':
+        return { code: 0, message: 'ok', data: { autoReview: MOCK_MEMORY_SETTINGS.autoReview } };
+      case 'memory/setSettings': {
+        const raw = (params ?? {}) as Record<string, unknown>;
+        if (typeof raw.autoReview !== 'boolean') {
+          return { code: 1001, message: '参数错误：autoReview 必须为布尔值', data: null };
+        }
+        MOCK_MEMORY_SETTINGS.autoReview = raw.autoReview;
+        return { code: 0, message: 'ok', data: { autoReview: raw.autoReview } };
+      }
+      case 'memory/listLegacy':
+        return { code: 0, message: 'ok', data: { items: MOCK_LEGACY_MEMORY } };
+      case 'memory/readLegacy': {
+        const raw = (params ?? {}) as Record<string, unknown>;
+        const item = MOCK_LEGACY_MEMORY.find((i) => i.path === raw.path);
+        if (!item) return { code: 1001, message: '参数错误：文件不存在', data: null };
+        return {
+          code: 0,
+          message: 'ok',
+          data: { path: item.path, text: `（mock）${item.path} 的内容`, mtime: item.mtime, size: item.size },
+        };
+      }
       case 'goal/saveSettings': {
         const raw = (params ?? {}) as Record<string, unknown>;
         const next = readMockGoalSettings();

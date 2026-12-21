@@ -2,7 +2,7 @@
 
 > 模块：12 记忆（`packages/forge-core/src/memory/` + `rpc/memoryMethods.ts` + `forge-extensions/src/memoryBridge/` + `forge-desktop/src/pi/`）
 > 来源：已冻结契约 `docs/plan/mvp-bot-org-p0-contract.md` §1.1~§1.3、§2.1、§3.6.2~§3.6.4、§3.6.9、§8.2、§8.7、§8.9；接口 `docs/api/12_memory.md`；存储 `docs/db/forge-store/schema.md`
-> 状态：P1a（存储层 + RPC 骨架）、P2c（写工具 `remember/forget/recall` + 自动复盘）均已实现并自测；P2c 返工（QA 复测 2026-12-21）已并入本基线；UI（P2/P3）不在本卡
+> 状态：P1a（存储层 + RPC 骨架）、P2c（写工具 `remember/forget/recall` + 自动复盘）均已实现并自测；P2c 返工（QA 复测 2026-12-21）已并入本基线；P3c（pi-memory 清理、旧记忆只读入口、自动复盘开关、P2 收尾）已实现并自测（FORGE-011，段三）；UI 大改（P3a/P3b）不在本卡
 > 层级映射：unit=格式解析/作用域解析/上限与溢流/并发队列/游标/调度重试/围栏/工具；API=RPC 信封与错误码；E2E=无（本卡无 UI）
 > **编号说明**：本模块尚无 PRD AC（Bot/群 UI 在 P3 才出用户可见 AC），覆盖基线的「AC ID」列引用**契约条款**，不新造 AC 编号；P3 建 UI 时回填正式 AC 与 E2E。目录名 `12_memory` 与 `api/12_memory.md` 对齐，注意与既有 `test/12_code_explorer`（PRD 12）不是同一模块。
 > **基线条目**：P1a 26 行 + P2c 52 行 + 返工新增 16 行 = 94 行，列结构完全一致，统一在主覆盖基线内分两段呈现。
@@ -22,6 +22,8 @@
 | `<userData>/memory/cursors.json` | 文件 | `ReviewCursors.advance`（仅复盘成功推进；首次锚点在模型调用前落盘） | `MemoryReview.reviewOne` 下次复盘读它决定起点 | 无 | 只增不减；失败/超时/1008 不推进；游标单位是**转录条目下标 seq**（BC-01），影响是否重复读同一段 |
 | `forge-store.json`（sessions 6 新字段 + bots/groups/groupMembers/topics） | 表 | v1→v2 迁移；`saveSession` 补默认值；新表 CRUD | `memoryService.resolveScope`（kind/botId/topicId→topic→groupId）、`listSessions(projectPath)` 级联候选、cwd 三级解析、会话列表/历史恢复 | 侧栏会话树、任务视角 | 迁移写坏即会话丢失；`kind!='single'` 误入项目级联会误删 Bot/群会话 |
 | `pi 会话 JSONL` | 文件（只读） | pi 引擎写（本模块不写） | `readReviewLines` 读分支条目→复盘行（`seq`=条目下标）、`loadPiSessionHistory` 读界面历史 | 会话界面 | 转录只保留最近 4000 条（BC-02），游标不得按行数回夹（返工 P1-①）；pi-goal 注入提示词降级为素材 |
+| `<userData>/agent/memory/{SCRATCHPAD.md,daily/**,recovery/**}`（旧记忆） | 文件（**只读**） | 旧版 pi-memory 写（P3c 起不再加载；本模块**只读不写**） | `memory/listLegacy`、`memory/readLegacy`、设置页「旧记忆（只读）」弹窗 | 无 | 只读留档：不导入、不改写、不删除；`MEMORY.md` 不在此列（新系统在用的作用域文件）；白名单 + realpath containment + 512KB（BC-08） |
+| `settings.memory.autoReview`（forge-store） | 键 | `memory/setSettings`（UI 开关）；`createForgeCore` 读 | `MemoryReview.deps.enabled()`（复盘前判断）、`scheduleIdle`/`scheduleRetry` 排期 | 设置页「自动复盘」开关 | 默认开；关闭即时撤计时器、重开对挂起会话补排；关闭期间不读也不推进游标 |
 
 ### 验证关系网
 
@@ -39,6 +41,8 @@
 | 契约 §8.7 · 独立模型调用 | 一次性无工具调用 | 15s 超时 abort、无工具、不进转录 | 无下游影响（依据：pi 侧不写转录、不注册工具，仅 `completeAuxModel` 一次请求） | — | 否 | 超时 → failed 走退避、单飞释放 |
 | 契约 §8.9 · 迁移 | v1→v2 | 版本=2、6 字段回填、4 空表、未知键保留、备份逐字节=原文 | `listSessions` 过滤仍按 projectPath；cwd 解析取默认值；scope 解析仍判 single | 共享状态 | 是（项目级联/会话列表/历史恢复） | 落盘失败 → `MIGRATION_FAILED` + 原文件逐字节还原 |
 | 契约 §8.2 · cwd | 会话 cwd 解析 | workDir→projectPath→free-workspace | 群话题管理员/成员 spawn 在群目录；Bot 单聊空目录；自由会话仍 free-workspace | 下游读（引擎 cwd） | 是（既有自由会话/项目会话转录定位） | 无 workDir 时不误用群目录 |
+| 契约 §3.6.6 · 旧记忆只读 | 列/读旧文件 | 白名单内文件可列可读、读后 hash 不变 | 无下游写（依据：本模块只读，无写方） | — | 是（真实旧目录 9 文件 hash 不变） | 越界/绝对路径/非白名单 1001；512KB+1 → 1008；MEMORY.md 不列 |
+| 契约 §3.6.9 · 自动复盘开关 | 切换 `memory.autoReview` | 关：撤计时器、不调模型；开：补排一次 | 下轮复盘读游标 | 共享状态 | 是 | 关闭期间游标不动；非布尔设置 1001 不写 |
 
 ---
 
@@ -182,6 +186,26 @@
 | **返工 §3.6.9 调度** | **装配层失败重试与清计时** | **资源生命周期** | **无模型 → failed** | **P0** | **是** | **U-RV-004** | - | - | **单飞 / 30s 重试** | **BC-03** | **失败排 30s、noteActivity/dispose 清计时** | **QA 二轮 P1** |
 | **返工 §3.6.9 超时** | **装配层 15s 超时** | **异常失败** | **模型永不返回** | **P0** | **是** | **U-RV-005** | - | - | **游标 / 30s 重试** | **BC-03** | **15s failed、游标不动、超时后排 30s** | **QA 二轮 P1** |
 
+### 段三 · P3c pi-memory 清理 + 旧记忆只读 + 开关 + P2 收尾（FORGE-011，2026-12-21）
+
+| AC ID | 功能点 | 风险维度 | 场景 | 优先级 | 必测 | Unit ID | API ID | E2E ID | 关联验证 ID | 边界契约 ID | 核心断言 | 备注 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| §3.6.6 旧数据 | 旧记忆列表白名单 | 权限角色 | 真实目录结构 | P0 | 是 | U-LM-001 | - | - | memory/readLegacy | BC-08 | 只列 SCRATCHPAD/daily/recovery，**不含 MEMORY.md** | 反向：MEMORY.md 不在列表 |
+| §3.6.6 旧数据 | 旧记忆读取只读 | 数据一致性 | 读 daily 文件 | P0 | 是 | U-LM-002 | - | - | 文件 hash | BC-08 | 内容正确、读后字节 hash 不变 | 反向：不改写 |
+| §3.6.6 安全 | 越界路径拒绝 | 权限角色 | `..` / 绝对路径 / 非白名单 | P0 | 是 | U-LM-003 | - | - | - | BC-08 | 一律 1001 | 反向：不落到磁盘 |
+| §3.6.6 上限 | 单文件 512KB | 字段边界 | 512KB+1 | P1 | 否 | U-LM-004 | - | - | - | BC-08 | 1008 | - |
+| §3.6.6 旧数据 | 空目录 | 空数据 | 无旧文件 | P2 | 否 | U-LM-005 | - | - | - | - | 空列表、不抛 | - |
+| §2.1 RPC | listLegacy / readLegacy 信封 | 正常流程 | 经 RPC 调用 | P0 | 是 | U-MEM-210 | - | - | memory/listLegacy | BC-08 | 列表/读取正常，越界 1001 | - |
+| §3.6.9 开关 | 关闭撤计时器、重开补排 | 资源生命周期 | 空闲计时中切换 | P0 | 是 | U-MR-028 | - | - | 游标 | BC-03 | 关后 5s 不调模型；重开后补排并复盘一次 | QA 关联：开关即时生效 |
+| §2.1 RPC 设置 | getSettings 默认开 / setSettings 即时 / 非布尔 1001 | 字段边界 | 默认值、写后读、坏参 | P0 | 是 | U-MEM-209 | - | - | memory/getSettings | - | 默认 true、写后读一致、4 种坏参 1001 | 反向：坏参不写 |
+| §1.3 成员 agent | 模板固定两项闸 | 权限角色 | 生成 bot-<id>.md | P0 | 是 | U-MA-001/002/003 | - | - | pi-subagents frontmatter | - | `exclude_extensions: pi-memory` + `disallowed_tools` 必在；type=bot-<botId>；不传 tools 不写 tools 行 | P4 落盘调用 |
+| §2.2 group-topic | 话题已归档建会话 | 状态流转 | state=archived | P0 | 是 | U-SM-026 | - | - | 不建会话 | - | 1007、会话数不变 | 反向：不创建 |
+| §2.2 group-topic | 话题已绑定 / 未绑定 | 权限角色 | topics.sessionId 非空 | P0 | 是 | U-SM-027 | - | - | - | - | 非空 → 1003；空且 open → 成功 | 按任务卡字面：非空即冲突 |
+| §2.2 归档 | changed 仅实际切换 | 状态流转 | 重复 archive/unarchive | P0 | 是 | U-SM-028 | - | - | released 端口 | - | 首次 true、重复 false；释放只一次 | 反向：不重复 dispose |
+| §2.2 归档事件 | 重复操作不发事件 | 状态流转 | RPC 层两次 archive | P0 | 是 | A-SM-014 | - | - | session.archived | - | 事件各 1 次 | 反向：第二次不发 |
+
+- **探针（非单测，证据在交付说明）**：子代理 `exclude_extensions: pi-memory` 实测（真实 loader：12 扩展/7 个记忆工具 → 11 扩展/0 工具，errors=0）；主会话过滤同源（`scripts/probe-exclude-extensions.mjs`）；真实旧记忆目录 9 文件经 list/read 8 个后 SHA256 全部不变。
+
 ### 边界契约表（依据来源）
 
 | BC ID | 前提 | 依据来源 | 对应用例 |
@@ -193,24 +217,24 @@
 | BC-05 | `earlier.md` 只追加；溢流先规划后落盘，移无可移时两文件字节不变 | 真库实测（测试路径：`U-MEM-118` / `U-MEM-120`，真实文件字节比对） | U-MEM-107/118/119/120、U-MT-006/019、U-MR-027 |
 | BC-06 | 单条上限按无前缀正文 300 字计、分隔符与省略号计入总字数 | 真库实测（测试路径：`U-MEM-117` / `U-MEM-121` / `U-MR-025`） | U-MEM-017/106/117/118/119/121、U-MT-004、U-MR-011/025 |
 | BC-07 | 模型答复是含 `changes` 的 JSON；不合法按失败处理 | **假设**（真实模型联调无自动化，仅有替身探针；列缺口，待 P3 真模型联调消除） | U-MR-008/019/020/021 |
+| BC-08 | 旧记忆根固定 `<userData>/agent/memory`，只允许 SCRATCHPAD.md、daily/**、recovery/**；路径经 resolve + realpath 双重 containment；单文件 512KB | 真库实测（真实旧记忆目录：9 文件、读 8 个、SHA256 前后不变；测试路径 `U-LM-001~005` / `U-MEM-210`） | U-LM-001~005、U-MEM-210 |
 
 ### 覆盖汇总
 
 | 指标 | 值 |
 |---|---|
-| 功能点（契约条款）覆盖 | 94/94 行全部挂用例 = 100% |
+| 功能点（契约条款）覆盖 | 107/107 行全部挂用例 = 100%（含 P3c 段三 13 行） |
 | 风险维度覆盖 | 后端 16 适用 / 16 覆盖 = 100%；前端 0 适用（无 UI，已注明原因） |
 | 必测场景覆盖 | 必测行全部挂用例 = 100% |
 | P0 覆盖 | P0 行全部由 unit 自动化覆盖 = 100% |
 | P1 覆盖 | P1 行全部挂用例 = 100% |
 | 连带验证覆盖率 | 写入类 AC 全部挂关联验证 ID 或给出无下游依据 = 100% |
-| 边界契约 | BC-01~BC-06 依据均为真库实测；BC-07 为假设（缺口，见下） |
+| 边界契约 | BC-01~BC-06、BC-08 依据均为真库实测；BC-07 为假设（缺口，见下） |
 | 缺口 | ① BC-07 真实模型答复形状未真调（替身探针覆盖，P3 联调消除）；② 右栏 UI / Bot 群界面待 P3；③ 团队层记忆与 tidy/自动召回第一版不做 |
 
 ### 未覆盖项与原因
 
 - **右栏记忆面板 UI（§3.6.3 注入的可见面）**：P3，届时补 AC 与 E2E。
-- **子代理 `exclude_extensions`（§6-A）**：P1 实测项，不在本模块；P4 真实 spawn 时再核工具清单。
+- **子代理 `exclude_extensions`（§6-A）**：P3c 已用真实 loader 实测生效（12 扩展/7 个记忆工具 → 11 扩展/0 工具，errors=0，`scripts/probe-exclude-extensions.mjs`）；P4 真实 spawn 时再核一次运行时工具清单。
 - **真实模型联调**：自动复盘的模型调用在单测里是替身（不花额度、可复现），真实链路由准真实探针覆盖（真转录 + 真计时器 + 真落盘，仅模型替身）；BC-07 因此标假设并列缺口。
-- **`memory.autoReview` 写入入口**：只有读取（默认开），无 RPC/UI 入口，P3 设置页补。
 - **团队层记忆（二期）**、每日整理 / 批次撤销 / 自动召回：第一版不做（契约 §3.6.9 末段），无用例。

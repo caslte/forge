@@ -19,6 +19,7 @@ import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.t
 import { capLabels, capsSeparator } from '../utils/platformKey';
 import SkillsSection from './SkillsSection.vue';
 import GoalSettings from './GoalSettings.vue';
+import LegacyMemoryDialog from './LegacyMemoryDialog.vue';
 import type { ThemeMode, ProviderItem, ThinkingLevel, ModelOption } from '../types';
 
 /**
@@ -149,6 +150,27 @@ const { showDiff, setShowDiff, contentWidth, setContentWidth, terminalShell, set
   usePreferences();
 const { codeViewerLayout, setCodeViewerLayout } = usePreferences();
 const { codeDiffDefaultMode, setCodeDiffDefaultMode } = usePreferences();
+
+// P3c：自动复盘开关（后端即时生效）+ 旧记忆只读弹窗
+const autoReview = ref(true);
+const legacyDialogOpen = ref(false);
+async function loadAutoReview(): Promise<void> {
+  try {
+    const res = await invokeRaw<{ autoReview: boolean }>('memory/getSettings');
+    if (res.code === 0) autoReview.value = res.data?.autoReview ?? true;
+  } catch {
+    // 读不到就保持默认开（后端缺省也是开）
+  }
+}
+async function setAutoReview(next: boolean): Promise<void> {
+  const res = await invokeRaw<{ autoReview: boolean }>('memory/setSettings', { autoReview: next });
+  if (res.code === 0) {
+    autoReview.value = res.data?.autoReview ?? next;
+  } else {
+    toast.error(res.message);
+  }
+}
+onMounted(loadAutoReview);
 
 const canSubmitForm = computed(() => {
   return (
@@ -1019,6 +1041,37 @@ onUnmounted(() => {
           </button>
         </div>
       </section>
+      <!-- P3c：自动复盘开关（即时生效）+ 旧记忆只读入口 -->
+      <section class="settings-section">
+        <div class="pref-row">
+          <div class="pref-text">
+            <span class="pref-title">{{ t('settings.personal.autoReviewTitle') }}</span>
+            <span class="pref-desc">{{ t('settings.personal.autoReviewDesc') }}</span>
+          </div>
+          <button
+            class="pref-switch"
+            :class="{ on: autoReview }"
+            role="switch"
+            :aria-checked="autoReview"
+            :aria-label="t('settings.personal.autoReviewTitle')"
+            @click="setAutoReview(!autoReview)"
+          >
+            <span class="pref-knob"></span>
+          </button>
+        </div>
+      </section>
+      <section class="settings-section">
+        <div class="pref-row">
+          <div class="pref-text">
+            <span class="pref-title">{{ t('settings.personal.legacyMemoryTitle') }}</span>
+            <span class="pref-desc">{{ t('settings.personal.legacyMemoryDesc') }}</span>
+          </div>
+          <button class="legacy-open" @click="legacyDialogOpen = true">
+            {{ t('settings.personal.legacyMemoryOpen') }}
+          </button>
+        </div>
+      </section>
+      <LegacyMemoryDialog :visible="legacyDialogOpen" @close="legacyDialogOpen = false" />
 
       <!-- 模块 10 TD-TM-05 方案 B：终端 Shell（auto=主进程优先级链；钉住档只显示已探测到的） -->
       <section class="settings-section">
@@ -1473,6 +1526,22 @@ onUnmounted(() => {
 
 .pref-switch.on {
   background: var(--brand);
+}
+
+/* P3c：旧记忆入口（次级按钮，与开关同排） */
+.legacy-open {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.legacy-open:hover {
+  background: var(--surface-hover);
 }
 
 .pref-knob {

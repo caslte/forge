@@ -1,6 +1,6 @@
 # 12 · 记忆（user / Bot / 群三作用域）
 
-> 模块编号：12　状态：已实现（FORGE-004 P1a 存储层 + RPC；FORGE-005 P1b 常驻注入；**FORGE-008 P2c 写工具 `remember/forget/recall` + 自动复盘**）
+> 模块编号：12　状态：已实现（FORGE-004 P1a 存储层 + RPC；FORGE-005 P1b 常驻注入；FORGE-008 P2c 写工具 `remember/forget/recall` + 自动复盘；**FORGE-011 P3c pi-memory 清理 + 旧记忆只读入口 + 自动复盘开关**）
 > 设计依据：`docs/plan/mvp-bot-org-p0-contract.md` §1.3 / §2.1 / §3.6.2–§3.6.4 / §3.6.9 / §8.7
 > 存储形态：**Markdown 文件**（不是 store 表），文件为唯一权威
 
@@ -33,6 +33,10 @@
 | `bot/saveMemory` | `botId`, `text`, `mtime?` | 同上 | 1001 / 1002 / 1008 / 1009 |
 | `group/getMemory` | `groupId` | 同上 | 1001 / 1002 |
 | `group/saveMemory` | `groupId`, `text`, `mtime?` | 同上 | 1001 / 1002 / 1008 / 1009 |
+| `memory/listLegacy` | — | `{ items: [{ path, name, kind, size, mtime }] }`（旧记忆只读） | - |
+| `memory/readLegacy` | `path`（根内相对路径） | `{ path, text, mtime, size }`（只读，512KB 上限） | 1001 / 1008 |
+| `memory/getSettings` | — | `{ autoReview }` | - |
+| `memory/setSettings` | `autoReview`（布尔） | `{ autoReview }`（即时生效） | 1001 |
 
 `bot/*` / `group/*` 是侧栏别名，直接按 ID 取作用域；ID 必须是 store 里已存在的 Bot / 群（否则 1002），防止拼出任意路径。
 
@@ -128,11 +132,13 @@
 - **成功才推进**；只增不减；写盘成功后才更新内存缓存（缓存永不领先磁盘）；全部变更走一条串行链。
 - 转录截短/重写时才夹到末条 `seq`+1；仅因「只保留 4000 条」的窗口截断不夹（避免重复读、重复写）。`seq` 非连续时同样按末条 `seq`+1 判。
 
-## 6. 已接线（P1b / P2c）
+## 6. 已接线（P1b / P2c / P3c）
 
-- 记忆层代码：`packages/forge-core/src/memory/`（`memoryFormat` / `memoryStore` / `memoryService` / **`memoryReview`** / **`reviewCursors`**）与 `src/rpc/memoryMethods.ts`（`MemoryApi`）。
+- 记忆层代码：`packages/forge-core/src/memory/`（`memoryFormat` / `memoryStore` / `memoryService` / **`memoryReview`** / **`reviewCursors`** / **`legacyMemory`**）与 `src/rpc/memoryMethods.ts`（`MemoryApi`）。
 - 注入：`memoryBridge` 扩展的 `before_agent_start`（会话级快照，预算 `clamp(2% × 窗口, 4000, scopeCap)`）。
 - 写工具：同扩展注册 `remember/forget/recall`（`packages/forge-extensions/src/memoryBridge/tools.ts`）。
 - 自动复盘装配：`packages/forge-desktop/src/pi/piMemoryReview.ts`（端口接线）+ `createForgeCore`（`onStatusChange` 驱动 `noteActivity` / `scheduleIdle`）。
 - 转录读取：`packages/forge-desktop/src/pi/piReviewTranscript.ts`；一次性模型调用：`packages/forge-desktop/src/pi/piAuxModel.ts`。
-- 仍未做（第一版不做，列二期）：每日整理（tidy）、批次撤销（`retired.jsonl`）、增量推送、自动召回（BM25 / 向量）、团队层、UI 记忆面板（P3）。
+- **pi-memory 清理（P3c，契约 §3.6.6）**：推荐清单移除 `pi-memory`（`RECOMMENDED_LIST_VERSION` 3），loader 全局过滤，子代理 agent 模板 `exclude_extensions: pi-memory`（`memberAgentFile.ts`），`PI_MEMORY_DIR` 钉根删除。旧文件 `SCRATCHPAD.md` / `daily/` / `recovery/` 只读留档，经 `memory/listLegacy` / `memory/readLegacy` 查看（`LegacyMemoryDialog.vue`），不导入、不改写、不删除。
+- **自动复盘开关（P3c）**：`memory/getSettings` / `memory/setSettings` 读写 `settings.memory.autoReview`（默认开）；关闭即时撤掉已排计时器，重开对挂起会话补排。设置页「自动复盘」开关 + 「旧记忆（只读）」入口。
+- 仍未做（第一版不做，列二期）：每日整理（tidy）、批次撤销（`retired.jsonl`）、增量推送、自动召回（BM25 / 向量）、团队层、右栏记忆面板。

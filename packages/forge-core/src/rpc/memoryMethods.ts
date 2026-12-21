@@ -12,12 +12,21 @@
  * - `memory/recall`    sessionId, query, limit?       → { entries, total, scope }
  * - `bot/getMemory` / `bot/saveMemory`                botId, text?（侧栏别名转发）
  * - `group/getMemory` / `group/saveMemory`            groupId, text?（侧栏别名转发）
+ * - `memory/listLegacy`                               → { items } 旧记忆只读列表（P3c）
+ * - `memory/readLegacy`    path                       → { path, text, mtime, size }（只读，512KB 上限）
+ * - `memory/getSettings`                              → { autoReview }
+ * - `memory/setSettings`   autoReview                 → { autoReview }（即时生效）
  *
  * 错误码：1001 参数 / 1002 会话或作用域不存在 / 1008 超字数 / 1009 文件已被外部改动。
  * 作用域由服务端按 sessionId 锁死，入参**不接受** scope（安全边界，契约 §3.6.4）。
  */
 
 import type { MemoryEntry } from '../memory/memoryFormat.ts';
+import {
+  LEGACY_MEMORY_MAX_BYTES,
+  listLegacyMemory,
+  readLegacyMemory,
+} from '../memory/legacyMemory.ts';
 import type {
   MemoryReadData,
   MemoryScope,
@@ -63,6 +72,17 @@ function optionalNumber(params: unknown, key: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** 记忆 RPC 的可选装配（P3c 新增入口） */
+export interface MemoryApiDeps {
+  /** `<userData>` 根：旧记忆只读入口从 `<userData>/agent/memory` 起 */
+  userDataDir?: string;
+  /** 自动复盘开关（生产 = forge-store settings + MemoryReview 即时生效） */
+  autoReview?: {
+    get(): boolean;
+    set(enabled: boolean): void;
+  };
+}
+
 /** RPC 回传的读取视图（契约字段名 `mtime`） */
 interface MemoryView {
   text: string;
@@ -92,9 +112,11 @@ export class MemoryApi {
   /** 方法映射：方法名 -> handler(params) -> 统一信封 */
   readonly methods: Record<string, (params: unknown) => Promise<RpcResult>>;
   private readonly service: MemoryService;
+  private readonly deps: MemoryApiDeps;
 
-  constructor(service: MemoryService) {
+  constructor(service: MemoryService, deps: MemoryApiDeps = {}) {
     this.service = service;
+    this.deps = deps;
     this.methods = {
       'memory/read': (params) => this.read(params),
       'memory/write': (params) => this.write(params),
@@ -105,6 +127,10 @@ export class MemoryApi {
       'bot/saveMemory': (params) => this.writeBot(params),
       'group/getMemory': (params) => this.readGroup(params),
       'group/saveMemory': (params) => this.writeGroup(params),
+      'memory/listLegacy': (params) => this.listLegacy(params),
+      'memory/readLegacy': (params) => this.readLegacy(params),
+      'memory/getSettings': (params) => this.getSettings(params),
+      'memory/setSettings': (params) => this.setSettings(params),
     };
   }
 
@@ -249,12 +275,54 @@ export class MemoryApi {
       return { ok: true as const, data: toView(result.data, result.data.scope) };
     });
   }
+
+  /** memory/listLegacy：旧记忆（SCRATCHPAD / daily / recovery）只读列表 */
+  private listLegacy(_params: unknown): Promise<RpcResult> {
+    const root = this.deps.userDataDir;
+    if (root === undefined) return Promise.resolve(fail(5000, 'internal error：旧记忆入口未装配'));
+    const result = listLegacyMemory(root);
+    if (!result.ok) return Promise.resolve(fail(result.code, result.message));
+    return Promise.resolve(ok(result.data));
+  }
+
+  /** memory/readLegacy：读一个旧记忆文件（只读、512KB 上限、白名单 + realpath） */
+  private readLegacy(params: unknown): Promise<RpcResult> {
+    const root = this.deps.userDataDir;
+    if (root === undefined) return Promise.resolve(fail(5000, 'internal error：旧记忆入口未装配'));
+    const rawPath = isRecord(params) ? params.path : undefined;
+    if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+      return Promise.resolve(fail(1001, '参数错误：path 必须为非空字符串'));
+    }
+    const result = readLegacyMemory(root, rawPath);
+    if (!result.ok) return Promise.resolve(fail(result.code, result.message));
+    // 只读：不回传任何写入句柄，也不改文件
+    return Promise.resolve(ok(result.data));
+  }
+
+  /** memory/getSettings：自动复盘开关（默认开） */
+  private getSettings(_params: unknown): Promise<RpcResult> {
+    const port = this.deps.autoReview;
+    if (port === undefined) return Promise.resolve(fail(5000, 'internal error：设置入口未装配'));
+    return Promise.resolve(ok({ autoReview: port.get() }));
+  }
+
+  /** memory/setSettings：写自动复盘开关并即时生效（非布尔 1001） */
+  private setSettings(params: unknown): Promise<RpcResult> {
+    const port = this.deps.autoReview;
+    if (port === undefined) return Promise.resolve(fail(5000, 'internal error：设置入口未装配'));
+    if (!isRecord(params) || typeof params.autoReview !== 'boolean') {
+      return Promise.resolve(fail(1001, '参数错误：autoReview 必须为布尔值'));
+    }
+    port.set(params.autoReview);
+    return Promise.resolve(ok({ autoReview: params.autoReview }));
+  }
 }
 
 /**
  * 创建 MemoryApi 实例（工厂）。
  * @param service 记忆服务
+ * @param deps 可选装配（旧记忆只读入口 / 自动复盘开关）
  */
-export function createMemoryApi(service: MemoryService): MemoryApi {
-  return new MemoryApi(service);
+export function createMemoryApi(service: MemoryService, deps: MemoryApiDeps = {}): MemoryApi {
+  return new MemoryApi(service, deps);
 }

@@ -878,11 +878,8 @@ app.whenReady().then(async () => {
   // 模板与设置页保存的轮次配置。必须在 createForgeCore / 首个 pi 会话之前钉根；
   // CLI 子进程本来已由 buildPiCliEnv 指向同一根。??= 保留外部覆盖口子。
   applyForgeAgentEnv(forgeAgentDir);
-  // pi-memory 钉根：该扩展记忆根只认 PI_MEMORY_DIR、不读 PI_CODING_AGENT_DIR，
-  // 不钉则记忆文件写回 ~/.pi/agent/memory、破坏上方与终端 pi 的隔离。in-process 扩展
-  // 直接读 process.env；内置 CLI 子进程经 buildPiCliEnv 展开 process.env 同源继承。
-  // ??= 保留维护者用外部 env 指向自定义记忆根的调试口子。
-  process.env.PI_MEMORY_DIR ??= path.join(forgeAgentDir, 'memory');
+  // P3c：PI_MEMORY_DIR 钉根已删除 —— pi-memory 已从推荐清单移除、loader 全局过滤、
+  // 子代理 exclude_extensions 实测生效（契约 §3.6.6），新系统不再读它。
   // P3-D：Windows 下优先用 safeStorage（DPAPI）持久化密钥；不可用时回退环境变量适配器
   const keychain = new SafeStorageKeychainAdapter(
     path.join(app.getPath('userData'), 'forge-keyvault.json'),

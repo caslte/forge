@@ -58,7 +58,7 @@ export interface CreatePiAgentSessionFactoryOptions {
    * 入参是 **forge 会话 ID**（不是 pi 的 `forge-<id>` 形式）：宿主按
    * `SessionRecord.kind/botId/topicId` 解析到具体 `MEMORY.md`。
    * 未注入 = 不装 memoryBridge（默认关闭，保旧调用兼容；pi-memory 在 P3 前仍在，
-   * 此时普通会话只有 pi-memory 一份注入）。
+   * 此时普通会话没有记忆注入（P3c 起 pi-memory 已全局过滤）。
    */
   memoryScopeFor?: (sessionId: string) => MemoryScope | null | undefined;
   /**
@@ -324,7 +324,12 @@ export function createPiAgentSessionFactory(
       extensionsOverride: (base) => ({
         ...base,
         extensions: base.extensions.filter(
-          (ext) => !ext.path.includes('rpiv-ask-user-question'),
+          (ext) =>
+            !ext.path.includes('rpiv-ask-user-question') &&
+            // P3c（契约 §3.6.6）：全局过滤 pi-memory —— 老用户 settings.json 里残留的
+            // 旧包仍会被 loader 加载，不过滤就是双份注入 + 暴露旧 memory_* 工具。
+            // 按路径判断，所有会话一律过滤；不写用户 settings.json。
+            !ext.path.includes('pi-memory'),
         ),
       }),
     });

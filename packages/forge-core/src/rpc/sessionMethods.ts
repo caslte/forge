@@ -221,14 +221,15 @@ export class SessionApi {
       return fail(1001, '参数错误：sessionId 必须为非空字符串');
     }
     const result = await this.call('archiveSession', () => this.service.archiveSession(sessionId));
-    if (result.code === 0) {
+    // 只在状态真的切换时发事件：重复归档是幂等空操作，不发（契约 §2.2）
+    if (result.code === 0 && (result.data as { changed?: boolean } | null)?.changed === true) {
       this.events.emit('session.archived', { sessionId });
     }
     return result;
   }
 
   /**
-   * session/unarchiveSession：取消归档（恢复可写）。成功后发射 session.unarchived。
+   * session/unarchiveSession：取消归档（恢复可写）。仅在状态切换时发射 session.unarchived。
    */
   private async unarchiveSession(params: unknown): Promise<RpcResult> {
     const sessionId = requireString(params, 'sessionId');
@@ -236,7 +237,7 @@ export class SessionApi {
       return fail(1001, '参数错误：sessionId 必须为非空字符串');
     }
     const result = await this.call('unarchiveSession', () => this.service.unarchiveSession(sessionId));
-    if (result.code === 0) {
+    if (result.code === 0 && (result.data as { changed?: boolean } | null)?.changed === true) {
       this.events.emit('session.unarchived', { sessionId });
     }
     return result;

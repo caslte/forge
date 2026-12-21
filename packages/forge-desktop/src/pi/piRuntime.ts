@@ -37,7 +37,7 @@ export interface PiPluginInfo {
  * buildPiCliEnv 注入同名 env，但 in-process 的 pi-goal 直接读 process.env —— 不钉根
  * 就会读不到 Forge 自己 userData 下的中文完成模板与 automaticTurns/noProgressTurns。
  *
- * ??= 与 PI_MEMORY_DIR 同款：保留维护者用外部 env 指向自定义 agent 根的调试口子。
+ * ??= 保留维护者用外部 env 指向自定义 agent 根的调试口子（P3c 起不再有 PI_MEMORY_DIR）。
  * 必须在 createForgeCore / 首个 pi 会话前调用。
  */
 export function applyForgeAgentEnv(agentDir: string, env: NodeJS.ProcessEnv = process.env): void {

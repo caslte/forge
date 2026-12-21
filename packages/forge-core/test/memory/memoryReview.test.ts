@@ -580,6 +580,22 @@ test('U-MR-024 模型调用 15s 超时 → failed、游标不动、30s 后重排
   assert.equal(h.calls.length, 2, '30s 后应重试（单飞已释放）');
 });
 
+test('U-MR-028 开关即时生效：关闭撤掉计时器，重开补排一次', async () => {
+  const h = makeHarness({ lines: makeLines([{ who: 'user', text: '记住规则' }]) });
+  h.review.scheduleIdle('s1');
+  assert.equal(h.clock.pending, 1, '空闲计时已排');
+  h.setEnabled(false);
+  h.review.setEnabled(false);
+  assert.equal(h.clock.pending, 0, '关闭后计时器必须被撤掉');
+  await h.clock.advance(5_000);
+  assert.equal(h.calls.length, 0, '关闭期间不调模型');
+  h.setEnabled(true);
+  h.review.setEnabled(true);
+  assert.equal(h.clock.pending, 1, '重开后对挂起会话补排');
+  await h.clock.advance(2_000);
+  assert.equal(h.calls.length, 1, '补排后正常复盘一次');
+});
+
 test('U-MR-025 clipLine 省略号计入上限：裁剪后不超过 max', () => {
   const long = '字'.repeat(5_000);
   const user = clipLine(long, REVIEW_USER_LINE_MAX);

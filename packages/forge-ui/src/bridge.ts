@@ -109,7 +109,12 @@ export type ForgeMethod =
   | 'goal/status'
   // goal 接入（2026-11-03）：pi-goal 设置读写
   | 'goal/getSettings'
-  | 'goal/saveSettings';
+  | 'goal/saveSettings'
+  // 记忆（P3c）：自动复盘开关 + 旧记忆只读入口（api/12_memory.md）
+  | 'memory/getSettings'
+  | 'memory/setSettings'
+  | 'memory/listLegacy'
+  | 'memory/readLegacy';
 
 /** 全部事件名 */
 export type ForgeEvent =

@@ -288,3 +288,62 @@ test('U-MEM-208 RPC：memory/recall 与 memory/remove', async () => {
     cleanup(env);
   }
 });
+
+test('U-MEM-209 RPC：memory/getSettings 默认开，setSettings 即时生效，非布尔 1001', async () => {
+  const env = makeEnv();
+  try {
+    let autoReview = true;
+    const api = createMemoryApi(env.service, {
+      userDataDir: env.root,
+      autoReview: {
+        get: () => autoReview,
+        set: (enabled) => {
+          autoReview = enabled;
+        },
+      },
+    });
+    const initial = await api.methods['memory/getSettings']?.({});
+    assert.equal(initial?.code, 0);
+    assert.deepEqual(initial?.data, { autoReview: true });
+
+    const off = await api.methods['memory/setSettings']?.({ autoReview: false });
+    assert.equal(off?.code, 0);
+    assert.deepEqual(off?.data, { autoReview: false });
+    assert.equal(autoReview, false, '端口必须收到写入（即时生效）');
+    const afterOff = await api.methods['memory/getSettings']?.({});
+    assert.deepEqual(afterOff?.data, { autoReview: false });
+
+    const on = await api.methods['memory/setSettings']?.({ autoReview: true });
+    assert.equal(on?.code, 0);
+    assert.equal(autoReview, true);
+
+    for (const bad of [{}, { autoReview: 'yes' }, { autoReview: 1 }, null]) {
+      const r = await api.methods['memory/setSettings']?.(bad);
+      assert.equal(r?.code, 1001, `${JSON.stringify(bad)} 应 1001`);
+    }
+  } finally {
+    cleanup(env);
+  }
+});
+
+test('U-MEM-210 RPC：memory/listLegacy 与 memory/readLegacy 只读且越界 1001', async () => {
+  const env = makeEnv();
+  try {
+    const legacyDir = path.join(env.root, 'agent', 'memory');
+    fs.mkdirSync(path.join(legacyDir, 'daily'), { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, 'SCRATCHPAD.md'), '旧草稿', 'utf8');
+    fs.writeFileSync(path.join(legacyDir, 'daily', '2026-12-20.md'), '旧日记', 'utf8');
+    const api = createMemoryApi(env.service, { userDataDir: env.root });
+    const listed = await api.methods['memory/listLegacy']?.({});
+    assert.equal(listed?.code, 0);
+    const items = (listed?.data as { items: { path: string }[] }).items;
+    assert.deepEqual(items.map((i) => i.path).sort(), ['SCRATCHPAD.md', 'daily/2026-12-20.md']);
+    const read = await api.methods['memory/readLegacy']?.({ path: 'daily/2026-12-20.md' });
+    assert.equal(read?.code, 0);
+    assert.equal((read?.data as { text: string }).text, '旧日记');
+    const escape = await api.methods['memory/readLegacy']?.({ path: '../forge-store.json' });
+    assert.equal(escape?.code, 1001);
+  } finally {
+    cleanup(env);
+  }
+});

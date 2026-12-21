@@ -1,5 +1,33 @@
 # 变更日志
 
+## v6.48（pi-memory 清理 + 旧记忆只读入口 + 自动复盘开关：三线 MVP 的 P3c）
+
+> 来源：P0 契约 `docs/plan/mvp-bot-org-p0-contract.md` §1.3、§2.1、§2.2、§3.6.4、§3.6.6、§3.6.9。
+> pi-memory 退出按契约 §3.6.6 的顺序落地：**先实测子代理 `exclude_extensions` 生效**，再动清单/过滤，最后删 env。
+
+### pi-memory 清理（契约 §3.6.6）
+
+- 推荐清单 `recommendedPlugins.ts` 移除 `pi-memory`，`RECOMMENDED_LIST_VERSION` 2 → 3；**只追平版本、不卸载已装包**（老用户机器上的包保留，但不再被加载）。
+- `createPiAgentSessionFactory`：`extensionsOverride` 在原有过滤基础上追加全局排除 `pi-memory`（所有会话，不只项目会话）。
+- 子代理：`packages/forge-desktop/src/pi/memberAgentFile.ts` 固化成员 agent 模板——`exclude_extensions: pi-memory` + `disallowed_tools`（goal/todo/ask_user/memory/scratchpad 第二道兜底）；P4 生成 `<userData>/agent/agents/bot-<botId>.md` 时调用。
+- `main.ts` 删除 `PI_MEMORY_DIR` 钉根（新系统不读），`piRuntime.ts` 注释同步。
+- 旧数据**只读不删**：`SCRATCHPAD.md`、`daily/`、`recovery/` 原样留档。
+
+### 旧记忆只读入口（`memory/listLegacy` / `memory/readLegacy`）
+
+- `forge-core/src/memory/legacyMemory.ts`：根固定 `<userData>/agent/memory`，白名单只允许 `SCRATCHPAD.md`、`daily/**`、`recovery/**`（`MEMORY.md` 是新系统在用的文件，不列）；入参只收根内相对路径，resolve + realpath 双重 containment 防穿越/符号链接逃逸；单文件上限 512KB（1008）。
+- 设置页「个人」Tab 新增「旧记忆（只读）」入口 + `LegacyMemoryDialog.vue`：列表 + 内容，**无任何写入口**。
+
+### 自动复盘开关（`memory/getSettings` / `memory/setSettings`）
+
+- 读写 `settings.memory.autoReview`（默认开）；`MemoryReview.setEnabled` 即时生效：关闭撤掉所有已排计时器并记住挂起会话，重开补排一次；`scheduleIdle` / `scheduleRetry` 在关闭期间不排期。
+- 设置页「个人」Tab 新增「自动复盘」开关。
+
+### P2 收尾
+
+- `session/createSession` kind=`group-topic`：话题已归档 → **1007**、已绑定会话（`topics.sessionId` 非空）→ **1003**；不建会话。
+- `session/archiveSession` / `unarchiveSession`：服务层返回 `changed`，RPC **仅在实际状态切换时**发 `session.archived` / `session.unarchived`（重复操作不再发事件、不再重复释放运行时）。
+
 ## v6.45（会话层三线化 + 归档只读门禁 + 回灌通道实测：三线 MVP 的 P2b）
 
 > 来源：P0 契约 `docs/plan/mvp-bot-org-p0-contract.md` §1.1、§2.1、§2.2、§8.2、§8.3、§8.5、§8.6。

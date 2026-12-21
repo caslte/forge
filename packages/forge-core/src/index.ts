@@ -300,6 +300,20 @@ export type {
   MemorySessionStore,
 } from './memory/memoryService.ts';
 export { MemoryApi, createMemoryApi } from './rpc/memoryMethods.ts';
+export type { MemoryApiDeps } from './rpc/memoryMethods.ts';
+// 旧记忆只读入口（FORGE-011 / P3c，契约 §3.6.6）
+export {
+  LEGACY_MEMORY_MAX_BYTES,
+  legacyMemoryRoot,
+  listLegacyMemory,
+  readLegacyMemory,
+} from './memory/legacyMemory.ts';
+export type {
+  LegacyMemoryItem,
+  LegacyMemoryKind,
+  LegacyMemoryReadData,
+  LegacyMemoryResult,
+} from './memory/legacyMemory.ts';
 
 // Bot / 群 / 话题（FORGE-006 / P2a，契约 §1.2 / §2.1 / §2.4）
 export { BotService } from './bot/botService.ts';

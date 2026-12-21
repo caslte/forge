@@ -108,10 +108,11 @@ function setup(opts: {
   return fake;
 }
 
-test('recommendedPlugins：清单 7 项；missingRecommended 保持推荐顺序且跳过已装项', () => {
-  assert.equal(RECOMMENDED_PLUGINS.length, 7);
+test('recommendedPlugins：清单 6 项；missingRecommended 保持推荐顺序且跳过已装项', () => {
+  assert.equal(RECOMMENDED_PLUGINS.length, 6);
   assert.ok(RECOMMENDED_PLUGINS.includes('@tintinweb/pi-subagents'));
-  assert.ok(RECOMMENDED_PLUGINS.includes('pi-memory'));
+  // P3c：pi-memory 已移除（记忆全量自研，契约 §3.6.6）
+  assert.equal(RECOMMENDED_PLUGINS.includes('pi-memory'), false, 'pi-memory 已退出推荐清单');
   // Path 2：rpiv-ask-user-question 必须**不在**清单里 —— forge 已自建同名工具
   // （@forge/extensions 的 ask_user_question），继续预装会让用户环境里出现两个同名
   // 工具（虽然运行时由 extensionsOverride 屏蔽，也不该再给新用户装）。
@@ -131,7 +132,6 @@ test('recommendedPlugins：清单 7 项；missingRecommended 保持推荐顺序�
     '@narumitw/pi-goal',
     'pi-compact-display',
     '@juicesharp/rpiv-todo',
-    'pi-memory',
   ]);
 });
 
@@ -179,9 +179,9 @@ test('预装幂等：成功后第二次 run 不再调用 install', async () => {
 });
 
 test('升级补装：老状态 preinstallDone=true 但清单版本落后 → 只补缺项并追平版本', async () => {
-  // 模拟 0.1.x 老用户：前 6 项全装好，清单版本 0（v2 字段缺失/落后）
+  // 模拟老用户：清单中除 pi-web-access 外全装好，清单版本 0（v2 字段缺失/落后）
   const agentDir = makeAgentDir(
-    RECOMMENDED_PLUGINS.filter((n) => n !== 'pi-memory').map((n) => `npm:${n}`),
+    RECOMMENDED_PLUGINS.filter((n) => n !== 'pi-web-access').map((n) => `npm:${n}`),
   );
   const h = setup({
     agentDir,
@@ -193,8 +193,8 @@ test('升级补装：老状态 preinstallDone=true 但清单版本落后 → 只
     currentVersion: '0.2.0',
   });
   await h.run();
-  // 只补缺项：唯一缺失 = pi-memory；已装的 6 项不重碰；安装命令带 npm: 前缀
-  assert.deepEqual(h.cliCalls, [['install', 'npm:pi-memory', '--no-approve']]);
+  // 只补缺项：唯一缺失 = pi-web-access；已装的项不重碰；安装命令带 npm: 前缀
+  assert.deepEqual(h.cliCalls, [['install', 'npm:pi-web-access', '--no-approve']]);
   const state = readUpdaterState(h.statePath);
   assert.equal(state.preinstallListVersion, RECOMMENDED_LIST_VERSION);
   assert.equal(state.preinstallDone, true);
@@ -219,7 +219,7 @@ test('清单版本已追平：不再触发补缺（用户此后手删清单项�
 
 test('升级补装失败：清单版本不前进，preinstallDone 保持 true，下次启动仍重试', async () => {
   const agentDir = makeAgentDir(
-    RECOMMENDED_PLUGINS.filter((n) => n !== 'pi-memory').map((n) => `npm:${n}`),
+    RECOMMENDED_PLUGINS.filter((n) => n !== 'pi-web-access').map((n) => `npm:${n}`),
   );
   const h = setup({
     agentDir,
@@ -229,7 +229,7 @@ test('升级补装失败：清单版本不前进，preinstallDone 保持 true，
       lastRunForgeVersion: '0.2.0',
     }),
     currentVersion: '0.2.0',
-    cliFail: (pkg) => pkg === 'pi-memory',
+    cliFail: (pkg) => pkg === 'pi-web-access',
   });
   await h.run();
   assert.equal(h.cliCalls.length, 1);

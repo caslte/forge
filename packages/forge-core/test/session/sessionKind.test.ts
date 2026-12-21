@@ -380,3 +380,57 @@ test('U-SM-025 归档后 updateSessionAlias 返回 1007（只读门禁）', asyn
     cleanup(f.tmp);
   }
 });
+
+test('U-SM-026 group-topic：话题已归档 → 1007，不建会话', async () => {
+  const f = makeFixture();
+  try {
+    const topic = f.store.getTopic('top-1')!;
+    f.store.saveTopic({ ...topic, state: 'archived', archivedAt: new Date().toISOString() });
+    const before = f.store.listSessions().length;
+    const result = await f.service.createSession(null, { kind: 'group-topic', topicId: 'top-1' });
+    assert.equal(result.ok, false);
+    assert.equal(result.ok === false && result.code, 1007);
+    assert.equal(f.store.listSessions().length, before, '不得建会话');
+  } finally {
+    cleanup(f.tmp);
+  }
+});
+
+test('U-SM-027 group-topic：话题已绑定会话 → 1003；未绑定 open 话题成功', async () => {
+  const f = makeFixture();
+  try {
+    const topic = f.store.getTopic('top-1')!;
+    f.store.saveTopic({ ...topic, sessionId: 'sess-bound' });
+    const conflict = await f.service.createSession(null, { kind: 'group-topic', topicId: 'top-1' });
+    assert.equal(conflict.ok, false);
+    assert.equal(conflict.ok === false && conflict.code, 1003);
+
+    f.store.saveTopic({ ...topic, sessionId: '' });
+    const okResult = await f.service.createSession(null, { kind: 'group-topic', topicId: 'top-1' });
+    assert.ok(okResult.ok, 'open 且未绑定应成功');
+    assert.equal(okResult.data.session.kind, 'group-topic');
+    assert.equal(okResult.data.session.topicId, 'top-1');
+  } finally {
+    cleanup(f.tmp);
+  }
+});
+
+test('U-SM-028 archive/unarchive 返回 changed：仅实际切换为 true', async () => {
+  const f = makeFixture();
+  try {
+    const created = await f.service.createSession(f.projectDir);
+    assert.ok(created.ok);
+    const sessionId = created.data.session.sessionId;
+    const first = await f.service.archiveSession(sessionId);
+    assert.ok(first.ok && first.data.changed === true);
+    const again = await f.service.archiveSession(sessionId);
+    assert.ok(again.ok && again.data.changed === false, '重复归档是幂等空操作');
+    const restored = f.service.unarchiveSession(sessionId);
+    assert.ok(restored.ok && restored.data.changed === true);
+    const againRestored = f.service.unarchiveSession(sessionId);
+    assert.ok(againRestored.ok && againRestored.data.changed === false);
+    assert.equal(f.released.length, 1, '释放运行时只发生一次');
+  } finally {
+    cleanup(f.tmp);
+  }
+});

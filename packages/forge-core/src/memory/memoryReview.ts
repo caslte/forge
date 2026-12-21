@@ -488,6 +488,8 @@ export class MemoryReview {
   private readonly outcomes = new Map<string, ReviewOutcome>();
   /** 已停用（dispose） */
   private stopped = false;
+  /** 开关关闭时被撤掉计时的会话（重开时重排） */
+  private readonly paused = new Set<string>();
 
   constructor(deps: MemoryReviewDeps) {
     this.deps = deps;
@@ -521,9 +523,14 @@ export class MemoryReview {
     state.attempts = 0;
   }
 
-  /** 会话空闲：排一次复盘（2 秒后） */
+  /** 会话空闲：排一次复盘（2 秒后；开关关闭时不排，重开时由 setEnabled 补排） */
   scheduleIdle(sessionId: string): void {
     if (this.stopped) return;
+    if (!this.deps.enabled()) {
+      this.paused.add(sessionId);
+      return;
+    }
+    this.paused.delete(sessionId);
     const state = this.stateOf(sessionId);
     if (state.timer !== undefined) this.clearTimer(state.timer);
     state.timer = this.setTimer(() => {
@@ -591,6 +598,11 @@ export class MemoryReview {
   /** 失败退避重排（30s/120s/600s，最多 3 次） */
   private scheduleRetry(sessionId: string, reason: string): void {
     const state = this.stateOf(sessionId);
+    if (!this.deps.enabled()) {
+      // 开关已关：不排重试，记成挂起，重开时补排一次空闲复盘
+      this.paused.add(sessionId);
+      return;
+    }
     if (state.attempts >= REVIEW_RETRY_MAX) {
       console.warn(`[memoryReview] 会话 ${sessionId} 复盘连续失败 ${state.attempts} 次，放弃本轮：${reason}`);
       return;
@@ -819,6 +831,30 @@ export class MemoryReview {
     const created: ReviewSessionState = { attempts: 0, timer: undefined, queued: false };
     this.states.set(sessionId, created);
     return created;
+  }
+
+  /**
+   * 开关即时生效（`memory/setSettings` 调用）。
+   *
+   * - `false`：撤掉所有已排的空闲/重试计时器，记下这些会话，之后不再排期；
+   * - `true`：对关闭期间挂起的会话重新排一次空闲复盘（积压由复盘自身的前向窗口补读）。
+   *
+   * 真正的开关值仍由 `deps.enabled()`（store 设置）决定；本方法只处理计时器与挂起集合。
+   */
+  setEnabled(enabled: boolean): void {
+    if (!enabled) {
+      for (const [sessionId, state] of this.states) {
+        if (state.timer !== undefined) {
+          this.clearTimer(state.timer);
+          state.timer = undefined;
+          this.paused.add(sessionId);
+        }
+      }
+      return;
+    }
+    const pending = [...this.paused];
+    this.paused.clear();
+    for (const sessionId of pending) this.scheduleIdle(sessionId);
   }
 
   /** 停用（撤掉所有待跑计时） */
