@@ -69,6 +69,9 @@ export interface PiMemoryReviewDeps {
   enabled(): boolean;
   /** 群作用域的写入者：管理员 botId（契约 §3.6.9 by: <botId|user>） */
   adminBotIdOf(groupId: string): string | undefined;
+  /** 计时器（生产不传 = core 用全局；测试可注入可控计时器） */
+  setTimeoutFn?: (fn: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
 }
 
 /**
@@ -113,5 +116,7 @@ export function createPiMemoryReview(deps: PiMemoryReviewDeps): MemoryReview {
     complete,
     enabled: () => deps.enabled(),
     cursors: deps.cursors,
+    setTimeoutFn: deps.setTimeoutFn,
+    clearTimeoutFn: deps.clearTimeoutFn,
   });
 }

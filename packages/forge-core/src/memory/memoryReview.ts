@@ -493,11 +493,28 @@ export class MemoryReview {
     this.deps = deps;
   }
 
+  /**
+   * 计时器：注入优先，缺省用全局 setTimeout。
+   *
+   * 生产装配不注入计时器时也必须真排期 —— 否则 scheduleIdle / scheduleRetry 全是空操作，
+   * 真实应用空闲不会复盘、失败也不会重试（假时钟单测掩盖了这条断链）。
+   */
+  private setTimer(fn: () => void, ms: number): unknown {
+    const arm = this.deps.setTimeoutFn ?? ((f: () => void, m: number) => setTimeout(f, m));
+    return arm(fn, ms);
+  }
+
+  private clearTimer(handle: unknown): void {
+    const disarm =
+      this.deps.clearTimeoutFn ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    disarm(handle);
+  }
+
   /** 会话又有动静：撤掉待跑计时（复盘要读「这一段」，中途有新内容就重新算） */
   noteActivity(sessionId: string): void {
     const state = this.stateOf(sessionId);
     if (state.timer !== undefined) {
-      this.deps.clearTimeoutFn?.(state.timer);
+      this.clearTimer(state.timer);
       state.timer = undefined;
     }
     // 重试计数复位：新的一段内容值得重新尝试
@@ -508,8 +525,8 @@ export class MemoryReview {
   scheduleIdle(sessionId: string): void {
     if (this.stopped) return;
     const state = this.stateOf(sessionId);
-    if (state.timer !== undefined) this.deps.clearTimeoutFn?.(state.timer);
-    state.timer = this.deps.setTimeoutFn?.(() => {
+    if (state.timer !== undefined) this.clearTimer(state.timer);
+    state.timer = this.setTimer(() => {
       state.timer = undefined;
       void this.enqueue(sessionId);
     }, REVIEW_DELAY_MS);
@@ -580,7 +597,7 @@ export class MemoryReview {
     }
     const delay = REVIEW_RETRY_BACKOFF_MS[state.attempts] ?? REVIEW_RETRY_BACKOFF_MS[REVIEW_RETRY_BACKOFF_MS.length - 1]!;
     state.attempts += 1;
-    state.timer = this.deps.setTimeoutFn?.(() => {
+    state.timer = this.setTimer(() => {
       state.timer = undefined;
       void this.enqueue(sessionId);
     }, delay);
@@ -657,8 +674,7 @@ export class MemoryReview {
       const controller = new AbortController();
       let timeoutHandle: unknown;
       const timeout = new Promise<never>((_, reject) => {
-        const arm = this.deps.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
-        timeoutHandle = arm(() => {
+        timeoutHandle = this.setTimer(() => {
           controller.abort();
           reject(new Error(`模型调用超时（${REVIEW_READ_MS / 1000}s）`));
         }, REVIEW_READ_MS);
@@ -682,11 +698,7 @@ export class MemoryReview {
           cursor: next,
         };
       } finally {
-        if (timeoutHandle !== undefined) {
-          const disarm =
-            this.deps.clearTimeoutFn ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
-          disarm(timeoutHandle);
-        }
+        if (timeoutHandle !== undefined) this.clearTimer(timeoutHandle);
       }
       passes += 1;
       const parsed = parseReviewReply(reply);
@@ -813,7 +825,7 @@ export class MemoryReview {
   dispose(): void {
     this.stopped = true;
     for (const state of this.states.values()) {
-      if (state.timer !== undefined) this.deps.clearTimeoutFn?.(state.timer);
+      if (state.timer !== undefined) this.clearTimer(state.timer);
       state.timer = undefined;
     }
     this.states.clear();

@@ -110,12 +110,20 @@
 - 提示词里的**现有记忆列表**也进动态长度围栏（历史记忆文本不再能闭合并注入）。
 - review 条目 `by` 全作用域：user → `user`、bot → `botId`、group → 管理员 `botId`。
 
+### 生产装配计时器（QA 二轮 P1）
+
+- `MemoryReview` 内 `setTimer` / `clearTimer` 统一缺省全局 `setTimeout` / `clearTimeout`：生产装配
+  不注入计时器时 `scheduleIdle` / `scheduleRetry` / `noteActivity` / `dispose` 也真排期、真清除
+  （此前 `setTimeoutFn?.(…)` 可选调用全是空操作，真实应用空闲永不复盘、失败也不重试）。
+- `createPiMemoryReview` 显式透传可选计时器（生产用全局、测试可注入）；补 U-RV-003/004/005
+  走真实装配的回归：不注入时 2s 真起复盘、失败排 30s、`noteActivity`/`dispose` 清计时、15s 超时按 failed。
+
 ### 测试设计与实跑
 
 - P2c 52 行并入主覆盖基线，补「必测 / 关联验证 ID / 边界契约 ID」三列，第 0 步关系网补写工具
   三路径 / 复盘 / 游标 / 模型调用 / 重试，风险表补后台复盘，新增 BC-01~07（BC-07 真实模型形状
-  标假设、列入缺口）。返工新增 13 条自动化用例。
-- 实跑：core **710/710**、ext **150/150**、desktop **525（522+3skip）**、ui **665/665**；
+  标假设、列入缺口）。返工累计新增 16 条自动化用例（含二轮装配回归 U-RV-003/004/005）。
+- 实跑：core **736/736**、ext **150/150**、desktop **526（523+3skip）**、ui **665/665**；
   四包 `npm run typecheck` 全过。
 
 ## v6.46（记忆写工具 + 空闲自动复盘：三线 MVP 的 P2c）
