@@ -48,7 +48,7 @@
 ### 验证
 
 - forge-ui 全量单测 **665/665**、forge-core **609/609**、forge-extensions **109/109**、forge-desktop **502 tests / 499 pass / 0 fail / 3 skipped**；typecheck exit 0（来源：2026-12-21 定稿后实测；后续如再变以最终为准）。
-- 新增单测：`islandEntries.test.ts` 7 条（行构建与可见性）、`islandAsk.test.ts` 12 条（ask 逐题作答与提交载荷）、行摘要执行者归属 3 条（`defaultIslandOwner` 回退 / 目标行与任务行带 owner 且请求行不带 / 未传 owner 回退 π）。
+- 单测：`islandEntries.test.ts` **共 14 条 / 14 通过**——原 10 条（行构建与可见性、islandTasks、formatElapsed、goalElapsedSeconds）+ **行摘要执行者归属 4 条**（`defaultIslandOwner` 回退 / `avatarLabel` 取首字符 / 目标行与任务行带 owner 且请求行不带 / 未传 owner 回退 π，与 `U-CV-044` 对齐）；`islandAsk.test.ts` **12 条**（ask 逐题作答与提交载荷）。
 - e2e：ISLAND-E2E-001~010（含 002b / 003b / 004b）已全部落地并执行——`island.spec.ts` **13 passed（46.3s）**；五个相关 spec（island + goalVisibleSurface + goal + goalFloatingMenuGeometry + settings）合并 **49 passed（1.8m）**；`islandEntries.test.ts` **14/14**（来源：2026-12-21 定稿后实测；后续如再变以最终为准）。
 
 ### 文档
