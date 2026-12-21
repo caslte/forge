@@ -1404,7 +1404,7 @@ test('ISLAND-E2E-009 旧入口移除：抽屉/TodoPanel/ask 面板/目标弹窗�
 
 // ===== ISLAND-E2E-010 行级执行者归属（2026-12-21 用户裁定：不做岛顶一排头像） =====
 
-test('ISLAND-E2E-010 执行者归属：目标行/任务行带 π、请求行不标、展开卡显示执行者；1024 不溢出不遮消息', async ({ page }) => {
+test('ISLAND-E2E-010 执行者归属：只在行摘要标（目标/任务 π、请求行无），展开卡不展示人；1024 不溢出不遮消息', async ({ page }) => {
   const guard = attachHealthGuards(page);
   await openSession(page);
 
@@ -1453,15 +1453,18 @@ test('ISLAND-E2E-010 执行者归属：目标行/任务行带 π、请求行不�
   // 三行并存时仍只有目标行/任务行有归属
   await expect(page.locator('.island .irow .iowner')).toHaveCount(2);
 
-  // 展开目标卡：已运行旁显示执行者
+  // 展开目标卡：卡内不展示人（执行者只在行摘要上）
   await openGoalCard(page);
-  await expect(page.locator('.island .island-goal-card .goal-owner')).toHaveCount(1);
-  await expect(page.locator('.island .island-goal-card .goal-owner .iavatar')).toHaveText('π');
-  // 展开任务卡：顶部标「执行者 π」
+  await expect(page.locator('.island .island-goal-card')).toBeVisible();
+  await expect(page.locator('.island .island-goal-card .iavatar')).toHaveCount(0);
+  await expect(page.locator('.island .island-goal-card')).not.toContainText('执行者');
+  // 展开任务卡：同样不展示人，步骤节点只有 完成/当前/待办 + 编号
   await page.locator('.island .irow[data-kind="task"]').click();
-  await expect(page.locator('.island .island-task-card .task-owner')).toHaveCount(1);
-  await expect(page.locator('.island .island-task-card .task-owner-label')).toHaveText('执行者');
-  await expect(page.locator('.island .island-task-card .task-owner .iavatar')).toHaveText('π');
+  await expect(page.locator('.island .island-task-card')).toBeVisible();
+  await expect(page.locator('.island .island-task-card .iavatar')).toHaveCount(0);
+  await expect(page.locator('.island .island-task-card')).not.toContainText('执行者');
+  // 行摘要的归属仍在（展开不改变行摘要）
+  await expect(page.locator('.island .irow .iowner')).toHaveCount(2);
 
   // 几何：执行者头像在岛内、不压顶栏按钮、首条消息不被遮
   const geo = await page.evaluate(() => {

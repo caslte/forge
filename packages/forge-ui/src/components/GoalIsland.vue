@@ -374,11 +374,10 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
             :goal="row.goal.goal"
             :status-text="row.goal.statusText"
             :elapsed-seconds="elapsedSecondsOf(row.goal)"
-            :owner="row.owner"
             @edit-goal="emit('edit-goal')"
             @command="emit('goal-command', $event)"
           />
-          <IslandTaskCard v-else-if="row.kind === 'task'" :snapshot="taskSnapshot" :owner="row.owner" />
+          <IslandTaskCard v-else-if="row.kind === 'task'" :snapshot="taskSnapshot" />
         </div>
       </template>
     </div>
@@ -420,8 +419,8 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
   max-width: 40%;
   min-width: 0;
 }
-/* 头像与名字的样式用 :deep() 定义一次，同时覆盖行摘要与两张展开卡内部 */
-.island :deep(.iavatar) {
+/* 头像与名字只在行摘要里出现（展开卡不展示人） */
+.iavatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -438,11 +437,11 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
   user-select: none;
 }
 /* 干活中：绿色状态环 */
-.island :deep(.iavatar.working) {
+.iavatar.working {
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--success) 78%, transparent);
 }
 /* 执行者名字：宽时显示，窄窗只留头像（title 仍给全名） */
-.island :deep(.oname) {
+.oname {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -450,7 +449,7 @@ function onAskSubmit(payload: { answers: AskUserQuestionAnswer[]; cancelled: boo
   color: var(--muted-foreground);
 }
 @media (max-width: 1100px) {
-  .island :deep(.oname) {
+  .oname {
     display: none;
   }
 }

@@ -8,12 +8,10 @@
  */
 import { computed, ref, watch } from 'vue';
 import type { TodoSnapshot, TodoTask } from '../utils/todoPanel.ts';
-import { avatarLabel, islandTasks, summarizeIslandTasks, type IslandAvatar } from '../utils/islandEntries.ts';
+import { islandTasks, summarizeIslandTasks } from '../utils/islandEntries.ts';
 
 const props = defineProps<{
   snapshot: TodoSnapshot | null;
-  /** 这组任务的执行者（谁负责这组任务） */
-  owner?: IslandAvatar;
 }>();
 
 const tasks = computed<TodoTask[]>(() => islandTasks(props.snapshot));
@@ -76,14 +74,7 @@ function nodeLabel(t: TodoTask): string {
 
 <template>
   <div class="island-task-card">
-    <div class="task-head">
-      <span class="task-progress">{{ summary.completed }}/{{ summary.total }} 步完成</span>
-      <span v-if="owner" class="task-owner" :title="owner.label">
-        <span class="task-owner-label">执行者</span>
-        <span class="iavatar" :class="{ working: owner.working }">{{ avatarLabel(owner.label) }}</span>
-        <span class="oname">{{ owner.label }}</span>
-      </span>
-    </div>
+    <span class="task-progress">{{ summary.completed }}/{{ summary.total }} 步完成</span>
     <div class="track">
       <button
         v-for="(task, idx) in tasks"
@@ -113,24 +104,6 @@ function nodeLabel(t: TodoTask): string {
   --track-line-w: 1.5px;
   font-size: 12px;
   color: var(--foreground);
-}
-.task-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.task-owner {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  flex: none;
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.task-owner-label {
-  color: var(--muted-foreground);
 }
 .task-progress {
   display: block;

@@ -8,7 +8,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { GoalStatusSnapshot } from '@forge/core';
 import { parseGoalStatus } from '../utils/goalStatus.ts';
 import { goalBadgeStatePhase, goalMenuActions, type GoalMenuAction } from '../utils/goalPhase.ts';
-import { avatarLabel, formatElapsed, type IslandAvatar } from '../utils/islandEntries.ts';
+import { formatElapsed } from '../utils/islandEntries.ts';
 import { useI18n } from '../i18n/index.ts';
 
 const { t } = useI18n();
@@ -21,8 +21,6 @@ const props = defineProps<{
    * 不给时回落到快照的静态值（单测/独立使用时）。
    */
   elapsedSeconds?: number;
-  /** 执行者（谁在跑这个目标）；请求卡没有执行者，故可空 */
-  owner?: IslandAvatar;
 }>();
 
 const emit = defineEmits<{
@@ -111,13 +109,7 @@ function run(action: GoalMenuAction): void {
 
 <template>
   <div class="island-goal-card">
-    <div class="goal-meta">
-      <span v-if="elapsed" class="goal-elapsed">已运行 {{ elapsed }}</span>
-      <span v-if="owner" class="goal-owner" :title="owner.label">
-        <span class="iavatar" :class="{ working: owner.working }">{{ avatarLabel(owner.label) }}</span>
-        <span class="oname">{{ owner.label }}</span>
-      </span>
-    </div>
+    <span v-if="elapsed" class="goal-elapsed">已运行 {{ elapsed }}</span>
     <template v-if="goalText !== ''">
       <div ref="textEl" class="goal-text" :class="{ expanded: textExpanded }">{{ goalText }}</div>
       <button
@@ -150,19 +142,6 @@ function run(action: GoalMenuAction): void {
 .island-goal-card {
   font-size: 12px;
   color: var(--foreground);
-}
-.goal-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.goal-owner {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  flex: none;
 }
 .goal-elapsed {
   display: block;
