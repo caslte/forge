@@ -114,7 +114,32 @@ export type ForgeMethod =
   | 'memory/getSettings'
   | 'memory/setSettings'
   | 'memory/listLegacy'
-  | 'memory/readLegacy';
+  | 'memory/readLegacy'
+  // FORGE-004/006/007/008：Bot/群/话题/记忆/会话归档（与 desktop ipc-contract 同步）
+  | 'bot/createBot'
+  | 'bot/updateBot'
+  | 'bot/deleteBot'
+  | 'bot/listBots'
+  | 'bot/getMemory'
+  | 'bot/saveMemory'
+  | 'group/createGroup'
+  | 'group/updateGroup'
+  | 'group/deleteGroup'
+  | 'group/listGroups'
+  | 'group/getGroup'
+  | 'group/getMemory'
+  | 'group/saveMemory'
+  | 'topic/createTopic'
+  | 'topic/listTopics'
+  | 'topic/archiveTopic'
+  | 'memory/read'
+  | 'memory/write'
+  | 'memory/append'
+  | 'memory/remove'
+  | 'memory/recall'
+  | 'session/archiveSession'
+  | 'session/unarchiveSession'
+  | 'agent/queryAgentList';
 
 /** 全部事件名 */
 export type ForgeEvent =
@@ -155,7 +180,14 @@ export type ForgeEvent =
   | 'notify.focusSession'
   // 模块 12 自动刷新：已打开文件在磁盘上被修改。payload { projectPath, relPath }，
   // useCodeExplorer 据此静默重读对应签条
-  | 'code.fileChanged';
+  | 'code.fileChanged'
+  // FORGE-006/007（与 desktop ipc-contract 同步）：Bot/群/话题/会话归档事件
+  | 'bot.changed'
+  | 'group.changed'
+  | 'topic.created'
+  | 'topic.archived'
+  | 'session.archived'
+  | 'session.unarchived';
 
 /**
  * 启动状态（与 @forge/desktop ipc-contract.ts BootState 同构，本地声明惯例）。

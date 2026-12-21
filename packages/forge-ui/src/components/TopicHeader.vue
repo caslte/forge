@@ -1,0 +1,66 @@
+<script setup lang="ts">
+/**
+ * 话题头（FORGE-010 / P3b，契约 §3.5）。
+ * 群名 / 话题名 / 状态（进行中 | 已归档·只读）；不显示全局 agent/引擎标记；
+ * 右侧「侧栏」开关 + 「完成并归档」贴最右。本轮归档只做入口占位（P5 接确认流），
+ * 不得静默假归档；已归档话题显示只读态。
+ */
+import type { PropType } from 'vue';
+import type { TopicRecord } from '../botOrgApi';
+
+const props = defineProps({
+  topic: { type: Object as PropType<TopicRecord>, required: true },
+  groupName: { type: String, default: '' },
+  sidebarOpen: { type: Boolean, default: true },
+});
+const emit = defineEmits<{
+  (e: 'toggle-sidebar'): void;
+  (e: 'archive'): void;
+  (e: 'toast', message: string): void;
+}>();
+
+const archived = () => props.topic.state === 'archived';
+
+function onArchive(): void {
+  if (archived()) {
+    emit('toast', '该话题已归档，只读');
+    return;
+  }
+  // P5 才接归档确认流；本轮只给说明，不调用 topic/archiveTopic。
+  emit('toast', '归档确认流程将在 P5 接入，本轮不执行归档');
+}
+</script>
+
+<template>
+  <div class="topic-header" data-test="topic-head">
+    <div class="l1">
+      <span class="nm" data-test="sess-title">{{ groupName }} / {{ topic.title }}</span>
+      <span v-if="archived()" class="badge archived" data-test="topic-state">已归档 · 只读</span>
+      <span v-else class="badge open" data-test="topic-state">进行中</span>
+      <span class="spacer"></span>
+      <button
+        class="side-toggle"
+        :class="{ on: sidebarOpen }"
+        :aria-pressed="sidebarOpen ? 'true' : 'false'"
+        data-test="side-toggle"
+        @click="emit('toggle-sidebar')"
+      >侧栏</button>
+      <button class="archive-btn" data-test="topic-archive" @click="onArchive">完成并归档</button>
+    </div>
+    <div class="obj">目标：<b>{{ topic.objective }}</b></div>
+  </div>
+</template>
+
+<style scoped>
+.topic-header { border-bottom: 1px solid var(--border); padding: 10px 14px; }
+.l1 { display: flex; align-items: center; gap: 10px; }
+.nm { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spacer { flex: 1; }
+.badge { font-size: 10px; border-radius: 999px; padding: 2px 8px; flex: none; }
+.badge.open { color: var(--brand-accent); background: color-mix(in oklab, var(--brand-accent) 12%, transparent); }
+.badge.archived { color: var(--muted-foreground); background: var(--muted); }
+.side-toggle, .archive-btn { border: 1px solid var(--border); background: var(--card); color: var(--foreground); border-radius: var(--radius-sm); padding: 3px 10px; font-size: 11px; cursor: pointer; flex: none; }
+.side-toggle.on { color: var(--brand); border-color: var(--brand); }
+.obj { font-size: 11px; color: var(--muted-foreground); margin-top: 4px; }
+.obj b { color: var(--foreground); font-weight: 500; }
+</style>

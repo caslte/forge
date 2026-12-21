@@ -66,6 +66,8 @@ const props = defineProps<{
   gitProjectPath?: string;
   /** 显式 false 时隐藏「提交或推送」入口（空会话 hero，2026-09-23 反馈）；缺省显示 */
   commitEntry?: boolean;
+  /** 归档只读（P3b）：归档会话禁用输入与发送，服务端 1007 兜底 */
+  archivedReadonly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -304,7 +306,7 @@ const usageLabel = computed(() => {
 const usageWarning = computed(() => usagePercent.value !== null && usagePercent.value >= 80);
 
 /** 压缩期间锁定输入（手动或自动）：上下文重建中发送会造成内容错位 */
-const inputLocked = computed(() => compacting.value || autoCompacting.value);
+const inputLocked = computed(() => compacting.value || autoCompacting.value || props.archivedReadonly === true);
 /** 待发送队列（CV-S09）：忙时发送入队，上限 5 条 */
 const queueList = computed(() => props.queueItems ?? []);
 const QUEUE_MAX = 5;

@@ -140,7 +140,32 @@ export type ForgeMethod =
   | 'conversation/getTodoSnapshot'
   // goal 接入（2026-11-03）：pi-goal 设置（自动轮次上限 / 无进展熔断）读写
   | 'goal/getSettings'
-  | 'goal/saveSettings';
+  | 'goal/saveSettings'
+  // FORGE-004/006/007/008：Bot/群/话题/记忆/会话归档（methodTable 动态展开，静态联合需登记）
+  | 'bot/createBot'
+  | 'bot/updateBot'
+  | 'bot/deleteBot'
+  | 'bot/listBots'
+  | 'bot/getMemory'
+  | 'bot/saveMemory'
+  | 'group/createGroup'
+  | 'group/updateGroup'
+  | 'group/deleteGroup'
+  | 'group/listGroups'
+  | 'group/getGroup'
+  | 'group/getMemory'
+  | 'group/saveMemory'
+  | 'topic/createTopic'
+  | 'topic/listTopics'
+  | 'topic/archiveTopic'
+  | 'memory/read'
+  | 'memory/write'
+  | 'memory/append'
+  | 'memory/remove'
+  | 'memory/recall'
+  | 'session/archiveSession'
+  | 'session/unarchiveSession'
+  | 'agent/queryAgentList';
 
 /** preload ↔ main 窗口控制通道 */
 export const IPC_WINDOW_MINIMIZE = 'forge:window:minimize';

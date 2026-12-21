@@ -1,0 +1,45 @@
+/**
+ * botOrgApi 单测（FORGE-010 / P3b）。
+ *
+ * 只测纯逻辑：错误码 → 中文文案映射（UI 一律不弹裸码）。
+ * 交互路径（建 Bot、建群、话题、右栏、归档只读）由 e2e/botOrg.spec.ts 覆盖。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { errorMessage } from '../src/botOrgApi.ts';
+
+test('U-BO-001 1003 重名 → 中文提示，不回显裸码', () => {
+  const msg = errorMessage(1003);
+  assert.match(msg, /已经存在/);
+  assert.doesNotMatch(msg, /1003/);
+});
+
+test('U-BO-002 1011 成员超限 → 中文提示并说明上限 12', () => {
+  const msg = errorMessage(1011);
+  assert.match(msg, /成员/);
+  assert.match(msg, /12/);
+  assert.doesNotMatch(msg, /1011/);
+});
+
+test('U-BO-003 1002 带服务端场景细节时优先展示（如「请先移交管理员」）', () => {
+  assert.match(errorMessage(1002, '请先移交管理员'), /请先移交管理员/);
+  // 无细节时用统一文案
+  assert.match(errorMessage(1002), /不存在|管理员/);
+});
+
+test('U-BO-004 1001 带服务端细节时优先展示，否则统一「输入有误」', () => {
+  assert.match(errorMessage(1001, 'workDir 必须是已存在的绝对目录'), /workDir/);
+  assert.match(errorMessage(1001), /输入有误/);
+});
+
+test('U-BO-005 1007/1008/1009 各有明确中文提示', () => {
+  assert.match(errorMessage(1007), /归档/);
+  assert.match(errorMessage(1008), /上限/);
+  assert.match(errorMessage(1009), /重读|改过/);
+});
+
+test('U-BO-006 未知码 → 兜底文案，不暴露数字', () => {
+  const msg = errorMessage(9999);
+  assert.doesNotMatch(msg, /9999/);
+  assert.ok(msg.length > 0);
+});

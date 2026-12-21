@@ -1,0 +1,259 @@
+/**
+ * Bot / 群 / 话题 / 记忆 / 归档 的 UI 侧 RPC 封装（FORGE-010 / P3b）。
+ *
+ * 与 forge-desktop 的 ipc-contract.ts 方法名一致；用 invokeRaw 保留错误码信封，
+ * 让 UI 按 code 显示中文文案（1003 重名 / 1011 成员超限 / 1002 不存在或管理员拒绝 /
+ * 1008 超字数 / 1009 文件被外部改 / 1007 已归档），不弹裸码。
+ *
+ * 不新增 RPC、不改 RPC 语义——只是把 P2 已落地的 server 方法接成 renderer 可调用的封装。
+ */
+import { invokeRaw, type ForgeResult } from './bridge.ts';
+
+/** 服务端返回的错误码（与 docs/api/index.md 一致） */
+export type ForgeErrorCode = 1001 | 1002 | 1003 | 1007 | 1008 | 1009 | 1011;
+
+/** 统一调用结果：成功带 data，失败带 code + 中文 message */
+export type BotOrgResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; code: number; message: string };
+
+/** 错误码 → 中文文案（UI 不弹裸码）。保留服务端 message 作为细节补充。 */
+export function errorMessage(code: number, serverMessage?: string): string {
+  const base: Record<number, string> = {
+    1001: '输入有误，请检查填写内容',
+    1002: '对象不存在或需要管理员权限',
+    1003: '这个名字已经存在，请换一个',
+    1007: '该会话已归档，只读',
+    1008: '内容超出上限，请精简后再保存',
+    1009: '文件已被改过，请重读后再保存',
+    1011: '成员人数已达上限（最多 12 位），请另开一个群',
+  };
+  const text = base[code] ?? '操作失败，请稍后重试';
+  // 服务端对 1002/1001 有针对场景的中文细节（如「请先移交管理员」「workDir 必须是已存在的绝对目录」），
+  // 优先展示它；其它码用统一文案避免暴露裸码。
+  if ((code === 1001 || code === 1002) && serverMessage && !/^\d+$/.test(serverMessage)) {
+    return serverMessage;
+  }
+  return text;
+}
+
+/** 把 RPC 信封转成 UI 结果 */
+function unwrap<T>(res: ForgeResult<T>): BotOrgResult<T> {
+  return res.code === 0
+    ? { ok: true, data: res.data as T }
+    : { ok: false, code: res.code, message: errorMessage(res.code, res.message) };
+}
+
+/** 直接调用任意 P2 方法（保留信封，调用方自行处理） */
+export async function invoke<T = unknown>(
+  method: string,
+  params?: Record<string, unknown>,
+): Promise<BotOrgResult<T>> {
+  const res = await invokeRaw<T>(method as Parameters<typeof invokeRaw>[0], params);
+  return unwrap<T>(res);
+}
+
+// ── 记录形状（与 docs/api/14、api/12 对齐） ──────────────────────────────────
+
+export interface BotRecord {
+  botId: string;
+  name: string;
+  role: string;
+  color?: string | null;
+  engine: string;
+  model?: string | null;
+  thinking?: string | null;
+  instructions?: string | null;
+  workDir?: string | null;
+  createdAt?: string;
+}
+
+export interface GroupRecord {
+  groupId: string;
+  name: string;
+  notice: string;
+  adminBotId: string;
+  workDir: string;
+  createdAt?: string;
+}
+
+export interface GroupMemberRecord {
+  groupId: string;
+  botId: string;
+  joinedAt?: string;
+}
+
+export interface TopicRecord {
+  topicId: string;
+  groupId: string;
+  sessionId: string;
+  title: string;
+  objective: string;
+  participants: string[];
+  claims: unknown[];
+  state: 'open' | 'archived';
+  createdAt: string;
+  archivedAt: string | null;
+  conclusion: string | null;
+}
+
+export interface MemoryRead {
+  text: string;
+  mtime: number | null;
+  chars?: number;
+  cap?: number;
+  scope?: { kind: 'user' | 'bot' | 'group'; botId?: string; groupId?: string };
+}
+
+// ── Bot ──────────────────────────────────────────────────────────────────────
+
+export function listBots(): Promise<BotOrgResult<{ bots: BotRecord[] }>> {
+  return invoke('bot/listBots');
+}
+
+export function createBot(input: {
+  name: string;
+  role?: string;
+  color?: string | null;
+  engine?: string;
+  model?: string;
+  thinking?: string;
+  instructions?: string;
+  workDir?: string | null;
+}): Promise<BotOrgResult<{ bot: BotRecord }>> {
+  return invoke('bot/createBot', input as Record<string, unknown>);
+}
+
+export function updateBot(input: {
+  botId: string;
+  name?: string;
+  role?: string;
+  color?: string | null;
+  engine?: string;
+  model?: string;
+  thinking?: string;
+  instructions?: string;
+  workDir?: string | null;
+}): Promise<BotOrgResult<{ bot: BotRecord }>> {
+  return invoke('bot/updateBot', input as Record<string, unknown>);
+}
+
+export function deleteBot(botId: string): Promise<BotOrgResult<unknown>> {
+  return invoke('bot/deleteBot', { botId });
+}
+
+export function getBotMemory(botId: string): Promise<BotOrgResult<MemoryRead>> {
+  return invoke('bot/getMemory', { botId });
+}
+
+export function saveBotMemory(
+  botId: string,
+  text: string,
+  mtime?: number | null,
+): Promise<BotOrgResult<MemoryRead>> {
+  return invoke('bot/saveMemory', { botId, text, mtime });
+}
+
+// ── 群 ──────────────────────────────────────────────────────────────────────
+
+export function listGroups(): Promise<BotOrgResult<{ groups: GroupRecord[] }>> {
+  return invoke('group/listGroups');
+}
+
+export function getGroup(groupId: string): Promise<BotOrgResult<{
+  group: GroupRecord;
+  members: BotRecord[];
+  memberRecords: GroupMemberRecord[];
+}>> {
+  return invoke('group/getGroup', { groupId });
+}
+
+export function createGroup(input: {
+  name: string;
+  notice?: string;
+  adminBotId: string;
+  workDir: string;
+  members?: string[];
+}): Promise<BotOrgResult<{ group: GroupRecord; members: BotRecord[] }>> {
+  return invoke('group/createGroup', input as Record<string, unknown>);
+}
+
+export function updateGroup(input: {
+  groupId: string;
+  name?: string;
+  notice?: string;
+  adminBotId?: string;
+  workDir?: string;
+  members?: string[];
+}): Promise<BotOrgResult<{ group: GroupRecord; members: BotRecord[] }>> {
+  return invoke('group/updateGroup', input as Record<string, unknown>);
+}
+
+export function deleteGroup(groupId: string): Promise<BotOrgResult<unknown>> {
+  return invoke('group/deleteGroup', { groupId });
+}
+
+export function getGroupMemory(groupId: string): Promise<BotOrgResult<MemoryRead>> {
+  return invoke('group/getMemory', { groupId });
+}
+
+export function saveGroupMemory(
+  groupId: string,
+  text: string,
+  mtime?: number | null,
+): Promise<BotOrgResult<MemoryRead>> {
+  return invoke('group/saveMemory', { groupId, text, mtime });
+}
+
+// ── 话题 ────────────────────────────────────────────────────────────────────
+
+export function createTopic(input: {
+  groupId: string;
+  title: string;
+  objective?: string;
+  participants?: string[];
+}): Promise<BotOrgResult<{ topic: TopicRecord; sessionId: string }>> {
+  return invoke('topic/createTopic', input as Record<string, unknown>);
+}
+
+export function listTopics(groupId: string): Promise<BotOrgResult<{ topics: TopicRecord[] }>> {
+  return invoke('topic/listTopics', { groupId });
+}
+
+// ── 会话记忆与归档 ──────────────────────────────────────────────────────────
+
+export function readMemory(sessionId: string): Promise<BotOrgResult<MemoryRead>> {
+  return invoke('memory/read', { sessionId });
+}
+
+export function writeMemory(
+  sessionId: string,
+  text: string,
+  mtime?: number | null,
+): Promise<BotOrgResult<MemoryRead>> {
+  return invoke('memory/write', { sessionId, text, mtime });
+}
+
+export function archiveSession(sessionId: string): Promise<BotOrgResult<unknown>> {
+  return invoke('session/archiveSession', { sessionId });
+}
+
+export function unarchiveSession(sessionId: string): Promise<BotOrgResult<unknown>> {
+  return invoke('session/unarchiveSession', { sessionId });
+}
+
+/** 引擎清单（只列 available，形状与 api/13 一致） */
+export interface AgentOption {
+  engine: string;
+  label: string;
+  available: boolean;
+  goal?: boolean;
+  todo?: boolean;
+  askUser?: boolean;
+  approval?: boolean;
+  subagents?: boolean;
+}
+
+export function queryAgentList(): Promise<BotOrgResult<AgentOption[]>> {
+  return invoke('agent/queryAgentList');
+}

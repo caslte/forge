@@ -20,6 +20,11 @@ import ConversationView from './components/ConversationView.vue';
 import LandingHero from './components/LandingHero.vue';
 import MultiWindowCanvas from './components/MultiWindowCanvas.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
+// FORGE-010 / P3b：Bot/群/话题壳（自包含容器；只在主区与工具栏追加，不改侧栏）
+import BotOrgShell from './components/BotOrgShell.vue';
+// P3b：普通会话右栏 + 归档只读
+import RightSidebar from './components/RightSidebar.vue';
+import { unarchiveSession, errorMessage as botOrgErrorMessage } from './botOrgApi';
 import TrustAskDialog from './components/TrustAskDialog.vue';
 import ToastNotification from './components/ToastNotification.vue';
 import ExitConfirmDialog from './components/ExitConfirmDialog.vue';
@@ -118,6 +123,28 @@ const freeBootText = ref<string | null>(null);
 type View = 'sessions' | 'settings';
 const activeView = ref<View>('sessions');
 const sidebarCollapsed = ref(false);
+
+// ── FORGE-010 / P3b：Bot/群/话题壳 + 普通会话右栏 + 归档只读 ────────────────
+const botOrgOpen = ref(false);
+/** 普通会话右栏开合（localStorage 持久，与 BotOrgShell 独立） */
+const RIGHT_SIDEBAR_KEY = 'forge:rightSidebar:open';
+const rightSidebarOpen = ref(true);
+try { rightSidebarOpen.value = localStorage.getItem(RIGHT_SIDEBAR_KEY) !== '0'; } catch { /* ignore */ }
+function toggleRightSidebar(): void {
+  rightSidebarOpen.value = !rightSidebarOpen.value;
+  try { localStorage.setItem(RIGHT_SIDEBAR_KEY, rightSidebarOpen.value ? '1' : '0'); } catch { /* ignore */ }
+}
+async function unarchiveCurrentSession(): Promise<void> {
+  const sid = currentSessionId.value;
+  if (!sid) return;
+  const res = await unarchiveSession(sid);
+  if (res.ok) {
+    showToast('已取消归档，可继续编辑', 'success');
+    await loadSessions();
+  } else {
+    showToast(res.code === 1001 ? botOrgErrorMessage(res.code, res.message) : res.message, 'error');
+  }
+}
 
 /* 侧栏宽度可拖拽调整：限制在 [220, 440]，记忆在 localStorage。
    宽度经 CSS 变量 --sidebar-w 驱动侧栏 / shell-topstrip / 折叠态标题栏让位，三处同源 */
@@ -502,6 +529,8 @@ const currentProject = computed(() =>
 const currentSession = computed(() =>
   sessions.value.find((s) => s.sessionId === currentSessionId.value) ?? null,
 );
+/** 当前会话归档只读（P3b）：archivedAt 非空 → 输入禁用，服务端 1007 最终兜底 */
+const sessionReadonly = computed(() => currentSession.value?.archivedAt != null);
 
 /**
  * 当前激活视图是否属于「自由对话」（v0.3）：选中了自由会话，或处于自由归属的草稿态。
@@ -1440,6 +1469,25 @@ onUnmounted(() => {
               <span>{{ t('app.closeAll') }}</span>
             </button>
           </template>
+          <!-- FORGE-010 / P3b：Bot/群/话题入口 -->
+          <button
+            class="app-toolbar-btn"
+            :class="{ 'is-active': botOrgOpen }"
+            data-test="bot-org-entry"
+            @click="botOrgOpen = !botOrgOpen"
+          >
+            <span>Bot / 群</span>
+          </button>
+          <button
+            v-if="!botOrgOpen"
+            class="app-toolbar-btn"
+            :class="{ 'is-active': rightSidebarOpen }"
+            data-test="right-sidebar-toggle"
+            :aria-pressed="rightSidebarOpen ? 'true' : 'false'"
+            @click="toggleRightSidebar"
+          >
+            <span>侧栏</span>
+          </button>
           <span class="app-toolbar-space"></span>
           <!-- 终端开关（模块 10 D5 定稿）：纯图标无边框，激活态品牌色底 -->
           <button
@@ -1465,8 +1513,16 @@ onUnmounted(() => {
         </section>
 
         <template v-else>
+          <!-- FORGE-010 / P3b：Bot/群/话题壳（自包含；与 P3a 侧栏/新建浮层区域隔离） -->
+          <BotOrgShell
+            v-if="botOrgOpen"
+            :archived-session-ids="[]"
+            @close="botOrgOpen = false"
+            @toast="(msg: string) => showToast(msg, 'info')"
+            @open-chat="botOrgOpen = false"
+          />
           <!-- 多窗口画布模式 -->
-          <div v-if="multiWindow" class="session-stage">
+          <div v-else-if="multiWindow" class="session-stage">
             <!-- 多窗口画布始终挂载，保留窗口布局 -->
             <MultiWindowCanvas
               ref="mwCanvasRef"
@@ -1509,21 +1565,37 @@ onUnmounted(() => {
             </div>
           </div>
           <!-- 会话视图：有归属项目，或当前是自由对话（project=null，v0.3） -->
-          <div v-else-if="showConversation" class="session-stage">
-            <ConversationView
-              ref="convRef"
-              :session-id="currentSessionId"
-              :project="convProject"
-              :session="currentSession"
-              :model-options="modelOptions"
-              :current-provider-id="currentSessionProviderId"
-              :project-picker="projectPicker ?? undefined"
-              :auto-send-text="freeBootText"
-              @model-change="onModelChange"
-              @session-created="onSessionCreated"
-              @pick-project="onPickProject"
-              @open-project-picker="openFolderPicker"
-              @remove-project="onRemoveProject"
+          <div v-else-if="showConversation" class="session-stage p3b-session-stage">
+            <div class="p3b-conv-wrap">
+              <div v-if="sessionReadonly" class="p3b-arch-actions">
+                <span class="p3b-badge" data-test="session-readonly-banner">该会话已归档，只读</span>
+                <button data-test="session-unarchive" @click="unarchiveCurrentSession">取消归档</button>
+              </div>
+              <ConversationView
+                ref="convRef"
+                :session-id="currentSessionId"
+                :project="convProject"
+                :session="currentSession"
+                :model-options="modelOptions"
+                :current-provider-id="currentSessionProviderId"
+                :project-picker="projectPicker ?? undefined"
+                :auto-send-text="freeBootText"
+                :read-only="sessionReadonly"
+                @model-change="onModelChange"
+                @session-created="onSessionCreated"
+                @pick-project="onPickProject"
+                @open-project-picker="openFolderPicker"
+                @remove-project="onRemoveProject"
+              />
+            </div>
+            <RightSidebar
+              v-if="rightSidebarOpen"
+              kind="plain"
+              :session-id="currentSessionId ?? ''"
+              :read-only="sessionReadonly"
+              :project-name="currentProject ? (currentProject.alias ?? basename(currentProject.path)) : ''"
+              :engine-label="currentSession?.engine ?? 'pi'"
+              @open-bot-settings="botOrgOpen = true"
             />
           </div>
           <!-- 零项目落地 hero（v3.77 + v0.3）：水印 + 居中输入框。发送即创建自由会话
@@ -1587,6 +1659,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* FORGE-010 / P3b：会话视图两列（会话 + 可收起右栏）+ 归档只读条 */
+.p3b-session-stage { display: flex; flex-direction: row; }
+.p3b-conv-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.p3b-arch-actions { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--border); flex: none; }
+.p3b-badge { font-size: 11px; color: var(--muted-foreground); }
+.p3b-arch-actions button { border: 1px solid var(--border); background: var(--card); color: var(--foreground); border-radius: var(--radius-sm); padding: 3px 10px; font-size: 11px; cursor: pointer; }
+
 /* v3.85.2 启动接管 veil（见 script 的 bootVeilLeaving 注释）。门闩期间它就是启动页本体
    （fixed 全屏自带底色，行为与原 100vh 布局等值）；放行后 opacity 淡出 200ms，把
    BootWelcome→正式 UI 的硬切变成连续过渡。z 档高于应用内一切浮层（dialog/toast 3000）。 */

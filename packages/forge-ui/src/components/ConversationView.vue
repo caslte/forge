@@ -59,6 +59,11 @@ const props = defineProps<{
    * 仅消费一次，发完由上层清空。
    */
   autoSendText?: string | null;
+  /**
+   * 归档只读（P3b）：归档会话/话题禁用输入与发送，显示「该会话已归档，只读」徽标。
+   * 服务端 1007 是最终门禁；这里只做 UI 提示与拦截，不替代服务端。
+   */
+  readOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -762,6 +767,10 @@ const turnBrandRendered = computed(() => {
 });
 
 async function onSend(text: string): Promise<void> {
+  if (props.readOnly) {
+    errorMsg.value = '该会话已归档，只读';
+    return;
+  }
   if (props.sessionId === null) {
     try {
       const res = await call<{ session: { sessionId: string } }>('session/createSession', {
@@ -1342,6 +1351,7 @@ onMounted(() => {
 
 <template>
   <div ref="viewRef" class="conv-view" :class="{ 'col-standard': contentWidth === 'standard' }">
+    <div v-if="readOnly" class="readonly-banner" data-test="readonly-banner">该会话已归档，只读</div>
     <!-- 左缘时间线 + 消息区：横向并排（CV-S06）；无 user 消息时整体不渲染（AC-CV-017）。
          v6.37 起不再有「结果视图」互斥态：子 agent 是消息流里的行，消息区始终在场 -->
     <div class="conv-main-row" :class="{ 'has-rail': hasTimeline }">
@@ -1576,6 +1586,7 @@ onMounted(() => {
         :queue-items="queueItems"
         :git-project-path="props.projectPicker?.currentPath ?? props.project?.path"
         :commit-entry="!isEmpty"
+        :archived-readonly="props.readOnly"
         @send="onSend"
         @cancel="onCancelTurn"
         @queue-send-now="sendQueuedNow"
@@ -1619,6 +1630,15 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.readonly-banner {
+  flex: none;
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
 .conv-view {
   flex: 1;
   min-height: 0;

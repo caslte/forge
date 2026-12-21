@@ -112,3 +112,24 @@
 
 - `bot/getMemory|saveMemory`、`group/getMemory|saveMemory` 由 `api/12_memory.md` 提供（P1a），本模块不重做。
 - Bot 私有记忆路径由 `botId` 推导；群记忆按 `groupId` 推导；`bot.deleteBot` 与 `group.deleteGroup` **都不删除记忆文件**。
+
+## 6. UI 消费（FORGE-010 / P3b）
+
+渲染层经 `packages/forge-ui/src/botOrgApi.ts` 调用（`invokeRaw` 保留信封），按错误码显示中文文案，不弹裸码：
+
+| 码 | UI 文案 |
+|---|---|
+| 1001 | 服务端细节优先（如「workDir 必须是已存在的绝对目录」），否则「输入有误」 |
+| 1002 | 服务端细节优先（如「请先移交管理员」），否则「对象不存在或需要管理员权限」 |
+| 1003 | 这个名字已经存在，请换一个 |
+| 1007 | 该会话已归档，只读 |
+| 1008 | 内容超出上限，请精简后再保存 |
+| 1009 | 文件已被改过，请重读后再保存 |
+| 1011 | 成员人数已达上限（最多 12 位），请另开一个群 |
+
+UI 契约要点：
+
+- 右侧栏与主区列表靠事件刷新：`bot.changed` / `group.changed` / `topic.created` / `topic.archived` / `session.archived` / `session.unarchived`（`ForgeEvent` 联合类型已登记，`FORGE_EVENTS` 去重后每事件转发一次）。
+- 记忆编辑带 `mtime`：保存返回 1009 时提示重读，重读后以新 `mtime` 再存。
+- 归档只读：`archivedAt` 非空 → 输入禁用 + 徽标「该会话已归档，只读」，取消归档走 `session/unarchiveSession`；服务端 1007 是最终门禁。
+- `topic/archiveTopic` 本轮不由 UI 调用（「完成并归档」为 P5 入口占位）。

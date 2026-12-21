@@ -60,6 +60,10 @@ export interface SessionItem {
   lastActiveAt: string;
   /** 最近查看完成结果时间（已读落盘，来自 forge-store）；空=完成结果未读，绿点显示依据 */
   doneReadAt?: string | null;
+  /** 归档只读（P2b/P3b）：非空=该会话已归档，写操作返回 1007，UI 显示只读徽标 */
+  archivedAt?: string | null;
+  /** 创建时选定的引擎（P2b querySessionList 返回；P3b 右栏展示） */
+  engine?: string | null;
 }
 
 /** git/getBranchInfo 响应 data（PM-S05，docs/api/01_project.md §10） */
