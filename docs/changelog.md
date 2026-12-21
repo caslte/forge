@@ -48,6 +48,29 @@
   `docs/api/02_session.md` 补 §1/§2 参数、§9 事件、§10 错误码 1007、§11 归档、§12 回灌结论。
 
 ---
+## v6.46（Bot / 群 / 话题：多 Bot 群聊 MVP 的 P2a 存储与 API 层）
+
+> 来源：P0 契约（`docs/plan/mvp-bot-org-p0-contract.md` §1.1/§1.2/§2.1/§2.4/§3.5）。
+> 本段只记**已实现**的内部行为；派活（`topic/dispatch`）、会话归档 guard、UI 属 P4/P2b/P3，未做。
+
+### 新增服务与 RPC（`packages/forge-core/src/{bot,group,topic}/` + `rpc/{bot,group,topic}Methods.ts`）
+
+- `bot/createBot|updateBot|deleteBot|listBots`：名称唯一（1003）、引擎须可用（v1 仅 pi）、
+  workDir 须为已存在绝对目录；**群管理员换非 pi 引擎直接拒绝**（1001，提示先移交）；
+  删除级联按契约：管理员拒绝（1002）、解除群成员、Bot 单聊会话转只读、**私有记忆文件保留**。
+- `group/createGroup|updateGroup|deleteGroup|listGroups|getGroup`：群名唯一 ≤60、公告 ≤2000、
+  管理员必须是 pi 引擎的 Bot、成员 ≤12 且必须存在（管理员自动计入）；删群级联归档群内话题与
+  会话、解除成员、删群记录，**群记忆文件保留**。
+- `topic/createTopic|listTopics|archiveTopic`：**1 话题 = 1 会话**（同时落 `topics` 行与
+  `SessionRecord{kind='group-topic', workDir=群 workDir, engine='pi', projectPath=null}`，
+  不启动运行时）；归档时结论经 memoryStore 串行队列写群记忆（`source: archive`），
+  随后话题与会话转归档只读；空结论不写记忆，重复归档 1007。
+- 事件：`bot.changed` / `group.changed` / `topic.created` / `topic.archived` / `session.archived`。
+
+### 与既有模块的边界
+
+- 记忆读写仍由 P1a 的 `MemoryService` 承担，本模块只调用、不直接碰文件。
+- 引擎可用性取自 P1b 能力表；`createForgeCore` 的 methodTable 新增三组 RPC。
 
 ## v6.44（引擎抽象端口 + 常驻记忆注入：三线 MVP 的 P1b 底座）
 

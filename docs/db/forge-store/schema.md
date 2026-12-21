@@ -165,6 +165,7 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 
 - **群记忆不建表**：唯一权威是文件 `<userData>/memory/groups/<groupId>/MEMORY.md`（按群不按话题），一律经 `memoryStore` 写；话题归档结论存 `topic.conclusion`（话题元数据，不是记忆）。
 - 群公告走 `group/updateGroup` 写 `notice`，不混进记忆条目。
+- **删群级联**（FORGE-006 / P2a）：群内话题置 `state='archived'` + `archivedAt`、其会话置 `archivedAt`、解除全部 `groupMembers`、删除群记录；**群记忆文件保留**（群记忆按 groupId 独立存放，不随群记录删除）。
 
 ---
 
@@ -209,6 +210,9 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 
 - **认领表语义**（契约 §2.1）：派活时不传 `claims` = 不认领也不检查；传了则先冲突检查（任一 path 已被其它 botId 认领 → 1010 + `conflicts`，本次不派活、不改表），无冲突才合并（同 bot 重复忽略、同 bot 更新 `claimedAt`）再 spawn。成员子代理进入任一终态（completed/failed/stopped）即释放其认领；归档后 `claims` 只读。路径比对先 `path.normalize` 再比（Windows 不区分大小写）。
 - 归档：`state='archived'` + `session.archivedAt` 同时写；写操作返回 1007（UI 显示「该会话已归档，只读」）。
+- **建话题同时建会话**（FORGE-006 / P2a）：`topic/createTopic` 在同一事务写 `topics` 行与
+  `SessionRecord{kind='group-topic', topicId, workDir=群 work_dir, engine='pi', projectPath=null}`，
+  `sessionId` 唯一；话题会话不启动运行时（派活属 P4）。
 - 下一个话题 = 新会话，不背旧史。
 
 ---

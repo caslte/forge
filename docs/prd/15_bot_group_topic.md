@@ -1,0 +1,74 @@
+# 15 Bot / 群 / 话题（多 Bot 群聊 MVP · 存储与 API 层）
+
+> 模块编号：15　状态：已确认并实现（FORGE-006 / P2a，2026-12-21）
+> 对应契约：`docs/plan/mvp-bot-org-p0-contract.md` §1.1 / §1.2 / §2.1 / §2.4 / §3.5（已冻结）
+> 对应接口：`docs/api/14_bot_group_topic.md`　对应测试设计：`docs/test/15_bot_group_topic/coverage-matrix.md`
+> 范围声明：本 PRD 只覆盖**存储与 API 层**（服务 + RPC + 事件）。派活（`topic/dispatch`）、成员消息流、UI 在后续工作单元；不在本模块的错误认知不得写进本文件。
+
+## 1. 背景与目标
+
+多 Bot 群聊 MVP 需要先把 P1 落下的 4 张表变成**可用 API**：Bot、群、群话题的增删改查、校验、级联与事件。目标是让上层的群话题编排（派活、成员执行、岛与侧栏）有一组口径稳定、可被 QA 逐条核验的接口。
+
+本层不做运行时：建话题只写会话元数据，**不启动引擎**（引擎侧属 P1b/P4）。
+
+## 2. 角色与用词
+
+| 用词 | 含义 |
+|---|---|
+| Bot | 一个有名字/角色/引擎/提示词的执行主体；私有记忆按 `botId` 独立存放 |
+| 群（group） | 一组 Bot 的容器；群有唯一管理员 Bot、群公告、群工作目录与共享记忆 |
+| 话题（topic） | 群内一次协作单元；**1 话题 = 1 会话**（由管理员引擎持有），成员是该会话里的子代理 |
+| 成员 | 群里的 Bot（≤12）；管理员自动计入成员 |
+| 文件认领表 | `topics.claims`（本模块只负责建话题时写空数组；认领与冲突校验属 P4） |
+
+## 3. 功能点与验收标准
+
+### FP-1 Bot 管理
+
+| AC ID | 功能点 | 验收标准 |
+|---|---|---|
+| AC-BG-001 | 创建 Bot | 必填 name；生成 `bot-<8hex>` ID；engine 缺省 `pi`；workDir 缺省 = null（单聊回落 free-workspace） |
+| AC-BG-002 | Bot 名称唯一 | name 非空、≤60；全局重名返回 1003（群内唯一即可，但 v1 统一按全局唯一实现） |
+| AC-BG-003 | 引擎可用性 | engine 必须是能力表中 `available` 的引擎（v1 仅 pi），否则 1001 |
+| AC-BG-004 | Bot 默认工作目录 | workDir 非空时必须是**已存在的绝对目录**（1001）；`null` = 清空 |
+| AC-BG-005 | 群管理员换引擎保护 | 是群 `adminBotId` 的 Bot 换成非 pi 引擎 → 1001，提示先移交管理员 |
+
+### FP-2 群管理
+
+| AC ID | 功能点 | 验收标准 |
+|---|---|---|
+| AC-BG-006 | 创建群 | name 非空 ≤60 且全局唯一；notice ≤2000；adminBotId 必须存在且 engine='pi'；workDir 必填且为已存在绝对目录 |
+| AC-BG-007 | 群成员 | 只接受已存在 Bot、自动去重、管理员自动计入、总数 ≤12（超限 1005） |
+| AC-BG-008 | 更新群 | 字段缺省 = 不改；换名仍受唯一约束；换成员按覆盖式写入并保留既有 joinedAt |
+| AC-BG-009 | 读群 | `group/getGroup` 返回群 + 解析后的成员 Bot + 成员关系行 |
+
+### FP-3 话题管理
+
+| AC ID | 功能点 | 验收标准 |
+|---|---|---|
+| AC-BG-010 | 建话题 = 建会话 | 同一事务写 `topics` 行与 `SessionRecord{kind='group-topic', workDir=群 workDir, engine='pi', projectPath=null}`；返回 `{ topic, sessionId }`；sessionId 唯一 |
+| AC-BG-011 | 参与者校验 | participants 必须都是群成员（否则 1001），自动去重 |
+| AC-BG-012 | 话题列表 | 按群返回话题；群不存在 1002 |
+| AC-BG-013 | 归档话题 | 结论非空时经 memoryStore 写群记忆（`source: archive` + `topic`）；话题 `state='archived'` + `archivedAt`；会话 `archivedAt=now`；已归档再归档 1007 |
+| AC-BG-014 | 空结论归档 | 空/空白结论不写记忆（`memoryAppended=false`），仍完成归档 |
+
+### FP-4 级联与事件
+
+| AC ID | 功能点 | 验收标准 |
+|---|---|---|
+| AC-BG-015 | 删 Bot 级联 | 群管理员 → 拒绝 1002「请先移交管理员」；成员关系解除；Bot 会话置 archivedAt；私有记忆文件保留 |
+| AC-BG-016 | 删群级联 | 话题归档 + 会话归档 + 成员解除 + 群记录删除；群记忆文件保留 |
+| AC-BG-017 | 事件 | `bot.changed` / `group.changed` / `topic.created` / `topic.archived` / `session.archived` 按契约 §2.4 发射 |
+| AC-BG-018 | 只读与幂等 | 重复删 Bot/群返回 1002；已归档话题不可再归档（1007）；归档过的会话不重复计入级联结果 |
+
+## 4. 数据与边界
+
+- 数据落 `forge-store.json`（bots / groups / groupMembers / topics 四张表，v2 已建）；记忆落 Markdown 文件，本模块只调 `MemoryService`，不直接碰文件。
+- `projectPath` 恒为 null（Bot/群会话不进项目树，不参与项目级联，契约 §8.2）；cwd 走 `workDir → projectPath → free-workspace` 三级解析（P1a 已落）。
+- 事件不携带提示词、记忆正文、文件内容等敏感信息（只带 id 与显示用字段）。
+
+## 5. 不在本模块
+
+- `topic/dispatch`、成员派活与 `topic.message` / `topic.memberStatus`（P4）。
+- `session/createSession` 改造、`session/archiveSession|unarchiveSession`、归档只读 guard（P2b）。
+- 右栏/侧栏/岛 UI（P3）；自动复盘（P2c）。

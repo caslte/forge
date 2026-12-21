@@ -60,6 +60,7 @@ forge-core 暴露 **方法（Method）+ 事件（Event）** 两类接口，**不
 | 11 | Git 提交与推送 | api/11_git_commit_push.md | 已确认 | 11 |
 | 12 | 记忆（user / Bot / 群三作用域） | api/12_memory.md | 已实现（FORGE-004 P1a：存储与 RPC 骨架；工具与自动复盘见 P2/P2b） | 多 Bot 群聊 MVP |
 | 13 | 引擎管理（引擎清单 / 能力表 / 会话路由） | api/13_agent.md | 已实现（P1b） | —（契约 §8.1，PRD 待 P2 随 Bot/群补） |
+| 14 | Bot / 群 / 话题（存储与 API 层） | api/14_bot_group_topic.md | 已实现（FORGE-006 P2a；派活 P4、会话归档 guard P2b、UI P3） | 15 |
 
 ### goal 通道（模块 03 内的 pi-goal 宿主适配）
 

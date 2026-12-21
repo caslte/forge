@@ -300,5 +300,26 @@ export type {
 } from './memory/memoryService.ts';
 export { MemoryApi, createMemoryApi } from './rpc/memoryMethods.ts';
 
+// Bot / 群 / 话题（FORGE-006 / P2a，契约 §1.2 / §2.1 / §2.4）
+export { BotService } from './bot/botService.ts';
+export type { BotDeleteData, BotInput, BotResult } from './bot/botService.ts';
+export { GroupService, GROUP_LIMITS } from './group/groupService.ts';
+export type {
+  GroupDeleteData,
+  GroupDetail,
+  GroupInput,
+  GroupResult,
+} from './group/groupService.ts';
+export { TopicService } from './topic/topicService.ts';
+export type {
+  ArchiveTopicData,
+  CreateTopicData,
+  CreateTopicInput,
+  TopicResult,
+} from './topic/topicService.ts';
+export { BotApi, createBotApi } from './rpc/botMethods.ts';
+export { GroupApi, createGroupApi } from './rpc/groupMethods.ts';
+export { TopicApi, createTopicApi } from './rpc/topicMethods.ts';
+
 /** forge-core 当前版本号（骨架期固定为 0.1.0） */
 export const FORGE_CORE_VERSION = '0.1.0';

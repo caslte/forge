@@ -416,7 +416,14 @@ export type ForgeEvent =
   // 模块 12 自动刷新：代码浏览器已打开文件在磁盘上被修改（file/watchSync 的
   // OpenFileWatcher 经 core eventBus 发出）。payload { projectPath, relPath }——
   // 渲染层 useCodeExplorer 据此静默重读对应签条（只读无 dirty，无需冲突弹窗）。
-  | 'code.fileChanged';
+  | 'code.fileChanged'
+  // FORGE-006 / P2a：Bot / 群 / 话题（契约 §2.4）。漏登记 → 渲染进程收不到 →
+  // 侧栏 Bot/群/话题列表不刷新、归档徽标不亮。
+  | 'bot.changed'
+  | 'group.changed'
+  | 'topic.created'
+  | 'topic.archived'
+  | 'session.archived';
 
 /** 全部事件名运行时数组（主进程遍历注册转发，避免遗漏事件） */
 export const FORGE_EVENTS: readonly ForgeEvent[] = [
@@ -456,6 +463,12 @@ export const FORGE_EVENTS: readonly ForgeEvent[] = [
   // 主进程不转发未登记事件：term:data/term:exit 漏登记 → 渲染进程收不到 → 终端无输出
   'term:data',
   'term:exit',
+  // FORGE-006 / P2a：Bot / 群 / 话题（漏登记 → 侧栏不刷新、归档徽标不亮）
+  'bot.changed',
+  'group.changed',
+  'topic.created',
+  'topic.archived',
+  'session.archived',
 ];
 
 /** 子 Agent 信息（API 06 §0 业务对象；与 forge-ui types.ts 的 Subagent 字段一致） */

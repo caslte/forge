@@ -36,7 +36,15 @@ import {
   createMemoryApi,
   MemoryService,
   MemoryStore,
+  // FORGE-007 / P2b：归档只读门禁
   assertWritable,
+  // FORGE-006 / P2a：Bot / 群 / 话题（契约 §2.1 / §2.4）
+  createBotApi,
+  createGroupApi,
+  createTopicApi,
+  BotService,
+  GroupService,
+  TopicService,
   type MemoryScope,
   type RpcResult,
   type ModelsFileAdapter,
@@ -234,6 +242,11 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
   const memoryStore = new MemoryStore(userDataDir);
   const memoryService = new MemoryService({ store, memoryStore });
   const memoryApi = createMemoryApi(memoryService);
+  // Bot / 群 / 话题（FORGE-006 / P2a）：服务 + RPC 方法层；事件统一走共享 eventBus。
+  // topic/archiveTopic 需要记忆服务把结论写进群记忆，故注入同一个 memoryService。
+  const botApi = createBotApi(new BotService({ store }), eventBus);
+  const groupApi = createGroupApi(new GroupService({ store }), eventBus);
+  const topicApi = createTopicApi(new TopicService({ store, memoryService }), eventBus);
   const projectService = new ProjectService(
     store,
     deps.trustStore ?? new PiTrustStoreAdapter(agentDir),
@@ -1074,6 +1087,10 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
     ...agentApi.methods,
     // FORGE-004 / P1a：记忆 RPC（memory/* + bot|group getMemory/saveMemory）
     ...memoryApi.methods,
+    // FORGE-006 / P2a：Bot / 群 / 话题 RPC（bot/* group/* topic/createTopic|listTopics|archiveTopic）
+    ...botApi.methods,
+    ...groupApi.methods,
+    ...topicApi.methods,
     // 更新调试开关（main.ts 读 userData/updater-debug.json；enabled=true 时前端显示调试控制台）
     'app/getUpdateDebug': async () => ({
       code: 0,
