@@ -15,7 +15,7 @@
 | 07 | 版本更新与安装包（pi 运行时） | test/07_pi/coverage-matrix.md | 已确认 | 内嵌矩阵（unit + e2e）| 07 |
 | 12 | 内置代码浏览器 | test/12_code_explorer/coverage-matrix.md | 已确认（含扩展 CE-S11）| unit.md（diff 解析/树聚合/布局降级/取数编排/头像派生）+ api.md（CE-S11 三 RPC，**真 git 仓库 fixture**）+ e2e.md（三视图/提交详情/两级取数时序/空态）| 12 |
 | 14 | 首次使用指引蒙层 | test/14_onboarding/coverage-matrix.md | 已确认（2026-10-09 随代码交付）| e2e.md（逐步骤量洞/卡片 rect、锚点可见性探针、红探针记录、实拍脚本）；unit 内嵌矩阵（`resolveStartupFlags` 5 例）| 14 |
-| 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 已实现（FORGE-004，2026-12-21；无 UI，E2E 待 P2/P3）| 矩阵内嵌 unit/API（23 行覆盖基线、后端 14 维全适用）；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块** | 无（P3 建 Bot/群 UI 时补 AC） |
+| 12 | 记忆（user / Bot / 群三作用域） | test/12_memory/coverage-matrix.md | P1a 已实现（FORGE-004，2026-12-21；无 UI，E2E 待 P2/P3）| 矩阵内嵌 unit/API（26 行覆盖基线、后端 14 维全适用）；目录编号与 `api/12_memory.md` 对齐，**与 `test/12_code_explorer`（PRD 12）不是同一模块** | 无（P3 建 Bot/群 UI 时补 AC） |
 
 ## 跨模块集成（forge-core）
 
@@ -43,9 +43,9 @@
 
 > 对应 FORGE-004 / P1a（契约 §1.1~§1.3、§2.1、§3.6.2~§3.6.4、§8.2、§8.9），矩阵见 `test/12_memory/coverage-matrix.md`。
 
-- **①改了哪些用例**：新增 `test/12_memory/coverage-matrix.md`（第 0 步数据关系网 5 实体 + 验证关系网 6 条写入类全挂一跳连带 + 后端 14 维风险适用性 + 覆盖基线 23 行）；新增 core 单测 44 条（U-MEM-001~014/101~115/201~208、U-STORE-201~206）+ desktop 5 条（U-CWD-001~005）；`test/store/forgeStore.test.ts` 三处 `schemaVersion` 断言改为 `CURRENT_SCHEMA_VERSION`（未知版本改用 `+1`）。
+- **①改了哪些用例**：新增 `test/12_memory/coverage-matrix.md`（第 0 步数据关系网 5 实体 + 验证关系网 6 条写入类全挂一跳连带 + 后端 14 维风险适用性 + 覆盖基线 26 行）；新增 core 单测 48 条（记忆 42：U-MEM-001~017/101~117/201~208；迁移 6：U-STORE-201~206）+ desktop 5 条（U-CWD-001~005）；`test/store/forgeStore.test.ts` 三处 `schemaVersion` 断言改为 `CURRENT_SCHEMA_VERSION`（未知版本改用 `+1`）。
 - **②为什么改**：P1a 是新模块（存储 v2 + 记忆三作用域），无既有矩阵可挂；QA 复评指出 `docs/test` 缺 P1a 设计（本轮补齐，不拖到 P6）。同时关闭 QA 三项：P0-1 混合格式丢数据（新增 U-MEM-012/013 + 真实旧文件副本 U-MEM-115）、P1-2 多行拆条（U-MEM-014/114，改为一律 1001 拒绝）、P1-3 错误码口径（契约 1006→1002，实现本就 1002）。
-- **③哪些是回归项**：`forgeStore.test.ts` 既有 25 条（项目/会话 CRUD、原子写、schemaVersion 语义）、`projectService.test.ts` 项目级联、`sessionService.test.ts` 会话 CRUD、desktop `piSessionAdapter.test.ts`（删除路径 cwd 推导）、`createForgeCore` 相关接线；均共享同一份 store / cwd 解析，优先级不低于 P1。回归实跑：core 652、desktop 507（504 pass + 3 skip）、ui 665、extensions 109。
+- **③哪些是回归项**：`forgeStore.test.ts` 既有 25 条（项目/会话 CRUD、原子写、schemaVersion 语义）、`projectService.test.ts` 项目级联、`sessionService.test.ts` 会话 CRUD、desktop `piSessionAdapter.test.ts`（删除路径 cwd 推导）、`createForgeCore` 相关接线；均共享同一份 store / cwd 解析，优先级不低于 P1。回归实跑：core 657、desktop 507（504 pass + 3 skip）、ui 665、extensions 109。
 
 ## 更新规则
 

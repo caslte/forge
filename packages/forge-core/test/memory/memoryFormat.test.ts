@@ -97,7 +97,57 @@ test('U-MEM-013 混合格式：旧段末尾空行后紧跟新条目（无注释�
   assert.equal(entries[0]?.id, '11111111');
   assert.equal(entries[0]?.text, '#preference 甲\n- 甲明细');
   assert.equal(entries[1]?.id, '22222222');
-  assert.equal(entries[1]?.text, '- 追加条目');
+  assert.equal(entries[1]?.text, '追加条目');
+});
+
+/** 旧段内「空行 + 末行明细」：首次写入会给末行补 `[id:]`，再解析不得拆条（P1-4） */
+const LEGACY_TAIL_FIXTURE = [
+  '<!-- 2026-10-01 09:00:00 [forge-x] -->',
+  '#preference 甲',
+  '- 第一条明细',
+  '',
+  '- 第二条明细',
+  '',
+].join('\n');
+
+test('U-MEM-015 旧段内空行 + 末行明细：写入后 parse→serialize→parse 仍 1 条（P1-4）', () => {
+  const first = parseMemoryFile(LEGACY_TAIL_FIXTURE);
+  assert.equal(first.length, 1);
+  const entry = first[0];
+  assert.ok(entry);
+  const once = serializeMemoryFile(first);
+  const second = parseMemoryFile(once);
+  assert.equal(second.length, 1, '首次写入后不得被拆成两条');
+  assert.equal(second[0]?.id, entry.id);
+  assert.equal(second[0]?.text, entry.text);
+  assert.equal(second[0]?.comment, entry.comment);
+  const twice = parseMemoryFile(serializeMemoryFile(second));
+  assert.equal(twice.length, 1);
+  assert.equal(twice[0]?.id, entry.id);
+});
+
+test('U-MEM-016 旧段内空行 + 末行缩进明细：同样不拆条（P1-4）', () => {
+  const raw = [
+    '<!-- 2026-10-01 09:00:00 [forge-x] -->',
+    '#preference 甲',
+    '- 第一条明细',
+    '',
+    '  - 缩进第二条明细',
+    '',
+  ].join('\n');
+  const first = parseMemoryFile(raw);
+  assert.equal(first.length, 1);
+  const second = parseMemoryFile(serializeMemoryFile(first));
+  assert.equal(second.length, 1);
+  assert.equal(second[0]?.id, first[0]?.id);
+  assert.equal(second[0]?.text, first[0]?.text);
+});
+
+test('U-MEM-017 正文口径不含 `- ` 前缀；300 字上限按正文计（P2）', () => {
+  const entry = createEntry({ text: '- 带前缀的正文', source: 'user' });
+  assert.equal(entry.text, '带前缀的正文');
+  assert.equal(entry.id, deriveEntryId('带前缀的正文'));
+  assert.match(serializeEntry(entry), /^- 带前缀的正文 \[id: /);
 });
 
 test('U-MEM-014 新条目含换行被拒绝（P1-2：一行一条）', () => {

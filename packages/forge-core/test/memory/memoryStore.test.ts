@@ -266,6 +266,69 @@ test('U-MEM-114 append 正文含换行被拒（1001，P1-2）', async () => {
 /** 本机真实旧记忆文件（只读使用；测试只操作它的临时副本） */
 const REAL_LEGACY_MEMORY = 'C:/Users/chenmo/AppData/Roaming/Electron/agent/memory/MEMORY.md';
 
+test('U-MEM-116 旧段内空行 + 末行明细：append 响应条数 = 重读条数（P1-4）', async () => {
+  const root = makeRoot();
+  try {
+    const target = path.join(root, 'agent', 'memory', 'MEMORY.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(
+      target,
+      [
+        '<!-- 2026-10-01 09:00:00 [forge-x] -->',
+        '#preference 甲',
+        '- 第一条明细',
+        '',
+        '- 第二条明细',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const store = new MemoryStore(root);
+    const before = await store.read(USER);
+    assert.ok(before.ok);
+    assert.equal(before.data.entries.length, 1);
+    const originalId = before.data.entries[0]?.id;
+    assert.ok(originalId);
+
+    const appended = await store.append(USER, { text: '追加新记忆', source: 'user' });
+    assert.ok(appended.ok);
+    assert.equal(appended.data.entries.length, 2);
+    const reread = await store.read(USER);
+    assert.ok(reread.ok);
+    assert.equal(reread.data.entries.length, 2, 'append 响应条数必须等于重读条数');
+    assert.equal(reread.data.entries[0]?.id, originalId, '旧段 id 不得变化');
+    assert.equal(reread.data.entries[0]?.text, before.data.entries[0]?.text, '旧段正文不得被拆开');
+
+    // 用原条目 id 删除：整段旧记忆一起消失，不会只删掉半段
+    const removed = await store.remove(USER, { id: originalId });
+    assert.ok(removed.ok);
+    const after = await store.read(USER);
+    assert.ok(after.ok);
+    assert.equal(after.data.entries.length, 1);
+    assert.equal(after.data.entries[0]?.text, '追加新记忆');
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('U-MEM-117 正文 300 字上限（不含 `- ` 前缀）：300 可写、301 返回 1008', async () => {
+  const root = makeRoot();
+  try {
+    const store = new MemoryStore(root);
+    const ok = await store.append(BOT, { text: textOf(300), source: 'user' });
+    assert.ok(ok.ok, `300 字应可写：${!ok.ok ? ok.message : ''}`);
+    const read = await store.read(BOT);
+    assert.ok(read.ok);
+    assert.equal(read.data.entries[0]?.text.length, 300);
+    assert.ok(!(read.data.entries[0]?.text ?? '').startsWith('- '), '读回的正文不含 `- ` 前缀');
+    const tooLong = await store.append(BOT, { text: textOf(301), source: 'user' });
+    assert.equal(tooLong.ok, false);
+    assert.equal(!tooLong.ok && tooLong.code, 1008);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test('U-MEM-115 真实旧记忆副本：append→read→remove→read 不污染旧条目（P0-1）', async (t) => {
   if (!fs.existsSync(REAL_LEGACY_MEMORY)) {
     t.skip('本机无真实旧记忆文件');

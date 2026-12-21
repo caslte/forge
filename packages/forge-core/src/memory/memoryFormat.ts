@@ -112,16 +112,18 @@ export function createEntry(input: {
   until?: string;
   topic?: string;
 }): MemoryEntry {
-  const text = input.text.trim();
-  if (text === '') {
+  const raw = input.text.trim();
+  if (raw === '') {
     throw new Error('记忆条目正文不能为空');
   }
-  if (text.includes('\n') || text.includes('\r')) {
+  if (raw.includes('\n') || raw.includes('\r')) {
     throw new Error('记忆条目不支持换行：一行一条（多行请拆成多条）');
   }
+  // 正文口径不含行首 `- `：落盘时才补（`serializeEntry`），300 字上限按正文计
+  const text = stripBulletPrefix(raw);
   return {
-    id: deriveEntryId(canonicalText(text)),
-    text: canonicalText(text),
+    id: deriveEntryId(text),
+    text,
     source: input.source,
     by: input.by,
     added: input.added ?? today(),
@@ -210,9 +212,15 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
       // 其后若为无注释头的新格式条目（`- 正文 [id: …]`），必须另起一条，
       // 否则会被吞进上一条旧记忆（P0-1）。
       if (trimmed === '') {
-        const next = nextNonBlankLine(lines, i + 1);
+        const nextIdx = nextNonBlankIndex(lines, i + 1);
+        const next = nextIdx === null ? null : (lines[nextIdx] ?? '').trim();
         // 只有「下一行确实是一条新格式条目」才断段；普通续行（正文/缩进说明）仍归本段。
-        if (next !== null && isStandaloneEntryLine(next)) {
+        // 例外（P1-4）：旧段末行在首次序列化时会被追加 `[id: …]`，下次解析看起来就像
+        // 独立新条目。把它（连同中间空行）并入本段、剥掉元数据后按正文派生 id，
+        // 与候选行 meta id 相等即认定是本段自己的末行，不断段。
+        const mergedTail =
+          nextIdx === null ? null : [...current.lines, ...lines.slice(i, nextIdx + 1)];
+        if (next !== null && isStandaloneEntryLine(next) && (mergedTail === null || !isSectionTail(mergedTail))) {
           flush();
         } else {
           current.lines.push(line);
@@ -238,11 +246,10 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
   return entries;
 }
 
-/** 向后找第一条非空行（trim 后）；没有返回 null */
-function nextNonBlankLine(lines: string[], from: number): string | null {
+/** 向后找第一条非空行的下标；没有返回 null */
+function nextNonBlankIndex(lines: string[], from: number): number | null {
   for (let i = from; i < lines.length; i += 1) {
-    const trimmed = (lines[i] ?? '').trim();
-    if (trimmed !== '') return trimmed;
+    if ((lines[i] ?? '').trim() !== '') return i;
   }
   return null;
 }
@@ -285,11 +292,13 @@ function formatMeta(entry: MemoryEntry): string {
 /** 由正文 + 分段注释构造条目（解析内部用） */
 function buildEntry(body: string, comment?: string): MemoryEntry {
   const { text, meta } = splitTrailingMeta(body);
+  // 正文口径：新格式条目不含行首 `- `（写盘时才补），旧格式段原样保留
+  const bodyText = comment === undefined ? stripBulletPrefix(text) : text;
   const commentDate = comment === undefined ? undefined : COMMENT_DATE_RE.exec(comment)?.[1];
   const source = meta?.source ?? (comment === undefined ? undefined : 'legacy');
   return {
-    id: meta?.id ?? deriveEntryId(text),
-    text,
+    id: meta?.id ?? deriveEntryId(bodyText),
+    text: bodyText,
     source,
     by: meta?.by,
     added: meta?.added ?? commentDate,
@@ -299,6 +308,32 @@ function buildEntry(body: string, comment?: string): MemoryEntry {
     legacy: source === 'legacy',
     comment,
   };
+}
+
+/** 去掉新格式条目正文的行首 `- `（正文口径不含前缀，`createEntry` 同口径） */
+function stripBulletPrefix(text: string): string {
+  return text.startsWith('- ') ? text.slice(2) : text;
+}
+
+/** 取一行行尾元数据里的 id；没有返回 null */
+function trailingMetaId(line: string): string | null {
+  const match = META_TAIL_RE.exec(line.trim());
+  return match?.[1] ?? null;
+}
+
+/**
+ * 空行后的候选行是否其实是**当前旧段自己的末行**（P1-4）。
+ * 旧段末行首次序列化时会被追加 `[id: …]`，之后看起来就像独立新条目；
+ * 剥掉行尾元数据后按正文派生 id，若正好等于候选行的 meta id，说明它是本段的末行。
+ * @param mergedLines 本段已有行 + 中间空行 + 候选行
+ */
+function isSectionTail(mergedLines: string[]): boolean {
+  const lastLine = mergedLines[mergedLines.length - 1] ?? '';
+  const metaId = trailingMetaId(lastLine);
+  if (metaId === null) return false;
+  const body = trimBlankLines(mergedLines).join('\n');
+  const { text } = splitTrailingMeta(body);
+  return deriveEntryId(text) === metaId;
 }
 
 /** 剥掉末行 `[id: …]` 元数据，返回正文与元数据 */
