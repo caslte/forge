@@ -162,6 +162,9 @@ export function useTopicStream(getTopicId: () => string | null): {
   onScopeDispose(() => {
     unsub?.();
     unsub = null;
+    // 卸载即让在途响应失效：推进 loadSeq 后，卸载前发出的请求回来时
+    // `mine !== loadSeq` 成立，不会把旧数据写回共享缓存（否则历史游标会被拉回）。
+    loadSeq += 1;
     saveCache();
   });
 

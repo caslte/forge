@@ -260,11 +260,13 @@
 | P4B-E2E-009 | 切回乱序：在途旧响应不得覆盖新话题（readSeq 防串台） | AC-BG-027 | E2E |
 | P4B-E2E-010 | 话题日志非空时无空态 hero、输入固定底部且不压消息行 | AC-BG-027 | E2E |
 | P4B-E2E-011 | App 会话列表直达群话题：目标行/任务行 owner 回退管理员（不回退 π）+ 实时 running 转成员 + `subagent/queryList` 首屏恢复 | AC-BG-030 | E2E |
+| P4B-E2E-012 | 已删除成员：`topic.message` 的 botId 不在群成员里 → 渲染「已删除成员」（不是 botId 原文） | AC-BG-027 | E2E |
+| P4B-E2E-013 | 旧响应丢弃：同话题慢请求后到，不得覆盖已更新的 entries / 历史游标 / hasMore | AC-BG-027 | E2E |
 | P4-CORE-006 | 注入轮看门狗：回灌 custom 轮挂起 → 超时 canceled 恰一次 + abort 真中断 + 话题流可见提示行 | AC-BG-031 | integration |
 | U-P4B-AT-001~006 | detectMentionContext：半角/全角、中文紧邻、邮箱负向、空白/越界；filterMentionCandidates：排序/空串/无匹配/limit | AC-BG-028 | unit |
 | U-P4B-ISL-001 | buildIslandRows taskOwner 只覆盖任务行，目标行仍用 owner | AC-BG-030 | unit |
 
-计数：设计覆盖 11/11（P4b E2E 全自动化）；integration 新增 1 条（P4-CORE-006）；unit 新增 7 条（atCompletion 6 + islandEntries 1）。
+计数：设计覆盖 13/13（P4b E2E 全自动化）；integration 新增 1 条（P4-CORE-006）；unit 新增 7 条（atCompletion 6 + islandEntries 1）。
 AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createForgeCore` 装配（desktop `test/topicCoreIntegration.test.ts`），断言看门狗超时真中断（canceled 恰一次 + abort ≥1）+ 话题流出现可见提示行；普通 `sendMessage` 的 watchdog 路径由 `createForgeCore.test.ts` 既有 35 条回归覆盖，未受影响。
 
 ### 反向验证（改坏→红→还原→绿）
@@ -278,9 +280,12 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 | 5 | 话题页 ConversationView 不传只读 | P4B-E2E-006（只读条不可见） | 红 → 还原 → 绿 |
 | 6 | useTopicStream 用合并后 entries 的最大 seq 当历史游标 | P4B-E2E-007（行数期望 150 实得 101，afterSeq 期望 100 实得 150） | 红 → 还原 → 绿 |
 | 7 | App 直连群话题不传 `island-owner` | P4B-E2E-011（目标行 owner 期望 管理员 实得 π） | 红 → 还原 → 绿 |
+| 8 | TopicStream 找不到 Bot 时显示 botId 原文 | P4B-E2E-012（名字期望 已删除成员 实得 bot-deleted-xxx） | 红 → 还原 → 绿 |
+| 9 | useTopicStream 卸载时不推进 loadSeq | P4B-E2E-013（末次 afterSeq 期望 2 实得 1，游标被旧响应拉回） | 红 → 还原 → 绿 |
 
 变异 1 首次未红：TOPIC_A 的 participants 未含管理员，断言空转；把管理员加入 participants 后变异必红，证明断言有效。
 变异 7 首次未红：当时目标行未渲染（缺 `goal.statusChanged` 事件），断言空转；补事件让目标行在场后变异必红（期望 管理员 实得 π）。
+变异 9 首次未红：当时误判守卫在 `load()` 的所有权判定上（实际拦住的是卸载时推进 `loadSeq`），去掉正确守卫后必红——据此把实现收敛为最小改动（只在 `onScopeDispose` 推进 `loadSeq`）。
 
 ### 回归与说明
 

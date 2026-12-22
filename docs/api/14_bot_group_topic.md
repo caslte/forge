@@ -164,7 +164,7 @@ UI 契约要点：
 
 | 用途 | 调用/事件 | UI 口径 |
 |---|---|---|
-| 话题流历史 | `topic/getMessages { topicId, afterSeq?, limit? }` → `{ entries, nextSeq, hasMore }` | 首屏 `afterSeq=0`；切回按已读历史游标增量；`limit` 默认 100（上限 500），`hasMore` 时给「加载更多」；并发请求带序号，旧响应丢弃；**历史游标只取响应里的 `nextSeq`（本页最后一条的 seq），实时事件不推进它** |
+| 话题流历史 | `topic/getMessages { topicId, afterSeq?, limit? }` → `{ entries, nextSeq, hasMore }` | 首屏 `afterSeq=0`；切回按已读历史游标增量；`limit` 默认 100（上限 500），`hasMore` 时给「加载更多」；并发请求带序号，旧响应丢弃；**话题页卸载时在途响应同样失效，不得把旧数据写回共享缓存**；**历史游标只取响应里的 `nextSeq`（本页最后一条的 seq），实时事件不推进它** |
 | 话题流实时 | `topic.message` | 按 `seq` 去重合并（历史页与实时事件会重叠），不整表重渲染 |
 | 成员状态 | `topic.memberStatus` | `runId` 为主键；同 runId 单调覆盖（queued→running→终态）；每个 Bot 展示最新 run，旧 run 迟到事件不抢位；`agentId:null` 的 queued 照常显示 |
 | 首屏恢复 | `subagent/queryList { sessionId }` | 只收 `agentType='bot-<botId>'` 的记录合并为恢复行；真实 `topic.memberStatus` 到达后按 `agentId` 收编，不重复建行 |

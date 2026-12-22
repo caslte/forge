@@ -636,6 +636,113 @@ test('P4B-E2E-011 App 会话列表直达群话题：目标行/任务行 owner �
   health.assertHealthy();
 });
 
+test('P4B-E2E-012 已删除成员：topic.message 的 botId 不在群成员里 → 渲染「已删除成员」', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupTopicApp(page, {
+    topics: [TOPIC_A],
+    sessions: [mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId })],
+    logs: { [TOPIC_A.topicId]: [mkEntry(1, 'user', '第一问')] },
+  });
+  await openTopicPage(page, TOPIC_A.topicId);
+  // 在跑的成员：botId 存在 → 显示 Bot 名
+  await emitMock(page, 'topic.message', {
+    topicId: TOPIC_A.topicId,
+    sessionId: TOPIC_A.sessionId,
+    ...mkEntry(2, 'member', '在跑的成员结果', { botId: M1.botId, agentId: 'ag-1' }),
+  });
+  await expect(page.locator('[data-test="topic-msg-2"] [data-test="topic-msg-name-2"]')).toHaveText('阿岚');
+  // 已删除成员：botId 不在群成员里 → 显示「已删除成员」（不是 botId、也不是空白）
+  await emitMock(page, 'topic.message', {
+    topicId: TOPIC_A.topicId,
+    sessionId: TOPIC_A.sessionId,
+    ...mkEntry(3, 'member', '已退群成员的结果', { botId: 'bot-deleted-xxx', agentId: 'ag-gone' }),
+  });
+  await expect(page.locator('[data-test="topic-msg-3"] [data-test="topic-msg-name-3"]')).toHaveText('已删除成员');
+  await expect(page.locator('[data-test="topic-msg-3"] [data-test="topic-msg-name-3"]')).not.toHaveText('bot-deleted-xxx');
+  // 头像首字母取「已删除成员」的首字
+  await expect(page.locator('[data-test="topic-msg-3"] .ts-avatar')).toHaveText('已');
+  health.assertHealthy();
+});
+
+test('P4B-E2E-013 旧响应丢弃：同话题慢请求后到，不得覆盖已更新的 entries / 游标 / hasMore', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupTopicApp(page, {
+    topics: [TOPIC_A],
+    sessions: [mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId })],
+    logs: { [TOPIC_A.topicId]: [] },
+  });
+  // 首个 getMessages 挂起（慢响应）；后续立即返回
+  await page.evaluate(() => {
+    const mock = window.__forgeMock!;
+    const ok = (data: unknown) => ({ code: 0, message: 'success', data });
+    const w = window as unknown as {
+      __logs: Record<string, LogEntry[]>;
+      __afterSeqs: Array<{ topicId: string; afterSeq: number }>;
+      __gate: Promise<void>;
+      __releaseFirst: () => void;
+    };
+    let first = true;
+    w.__gate = new Promise<void>((resolve) => {
+      w.__releaseFirst = resolve;
+    });
+    mock.seed('topic/getMessages', async (p: Record<string, unknown>) => {
+      const topicId = String(p.topicId ?? '');
+      const afterSeq = Number(p.afterSeq ?? 0);
+      w.__afterSeqs.push({ topicId, afterSeq });
+      if (first) {
+        first = false;
+        await w.__gate;
+      }
+      const all = w.__logs[topicId] ?? [];
+      const pageItems = all.filter((e) => e.seq > afterSeq).slice(0, 100);
+      return ok({
+        entries: pageItems,
+        nextSeq: pageItems.length > 0 ? pageItems[pageItems.length - 1]!.seq : afterSeq,
+        hasMore: all.filter((e) => e.seq > afterSeq).length > pageItems.length,
+      });
+    });
+  });
+  await openTopicPage(page, TOPIC_A.topicId);
+  // 首个请求在途：先把服务端日志补到 2 条，再切走再切回，
+  // 让第二次请求（新的 loadSeq）先返回，旧请求后到。
+  await page.evaluate(
+    ({ topicId, entries }) => {
+      const w = window as unknown as { __logs: Record<string, LogEntry[]> };
+      for (const e of entries) w.__logs[topicId]!.push(e);
+    },
+    {
+      topicId: TOPIC_A.topicId,
+      entries: [mkEntry(1, 'user', '第一问'), mkEntry(2, 'admin', '第一答')],
+    },
+  );
+  await page.locator('[data-test="nav-groups"]').click();
+  await page.locator(`[data-test="group-row-${GROUP.groupId}"]`).click();
+  await page.locator(`[data-test="topic-row-${TOPIC_A.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2);
+  // 放行迟到的首个响应：它看到的是「只剩 1 条」的日志（nextSeq=1，比新响应旧）
+  await page.evaluate(() => {
+    const w = window as unknown as { __logs: Record<string, LogEntry[]> };
+    w.__logs['top-a'] = w.__logs['top-a']!.slice(0, 1);
+  });
+  await page.evaluate(() => (window as unknown as { __releaseFirst: () => void }).__releaseFirst());
+  await page.waitForTimeout(200);
+  // 旧响应不得回写：仍是 2 行，第 2 条还在
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2, '迟到旧响应不得覆盖已更新的 entries');
+  await expect(page.locator('[data-test="topic-msg-2"]')).toHaveCount(1);
+  // 游标不得被旧响应拉回：再切走切回一次，请求必须按游标 2 续读（若被旧响应写成 1，会是 1）
+  await page.locator('[data-test="nav-groups"]').click();
+  await page.locator(`[data-test="group-row-${GROUP.groupId}"]`).click();
+  await page.locator(`[data-test="topic-row-${TOPIC_A.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2);
+  const calls = await page.evaluate(
+    () => (window as unknown as { __afterSeqs: Array<{ topicId: string; afterSeq: number }> }).__afterSeqs,
+  );
+  const afterSeqs = calls.filter((c) => c.topicId === TOPIC_A.topicId).map((c) => c.afterSeq);
+  // 末次 afterSeq 必须是 2（旧响应若把游标写成 1，这里会是 1）
+  expect(afterSeqs[afterSeqs.length - 1], `游标不得被旧响应拉回，实际 afterSeq 序列: ${JSON.stringify(afterSeqs)}`).toBe(2);
+  health.assertHealthy();
+});
+
 test('P4B-E2E-006 已归档话题：话题流只读可回看、输入禁用', async ({ page }) => {
   const health = attachHealthGuards(page);
   const archivedAt = new Date().toISOString();
