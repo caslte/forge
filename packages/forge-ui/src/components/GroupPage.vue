@@ -28,12 +28,15 @@ const { t } = useI18n();
 const props = defineProps({
   groupId: { type: String, required: true },
   bots: { type: Array as PropType<BotRecord[]>, default: () => [] },
+  /** P5a：归档成功后由父层要求直接打开「新建话题」框（消费一次） */
+  openCreate: { type: Boolean, default: false },
 });
 const emit = defineEmits<{
   (e: 'open-topic', topic: TopicRecord): void;
   (e: 'back'): void;
   (e: 'toast', message: string): void;
   (e: 'changed'): void;
+  (e: 'create-consumed'): void;
 }>();
 
 const group = ref<GroupRecord | null>(null);
@@ -91,6 +94,17 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.groupId, () => void load(), { immediate: true });
+
+// P5a：归档成功面板「继续新话题」→ 直接打开建话题框；消费后通知父层置回
+watch(
+  () => props.openCreate,
+  (open) => {
+    if (!open) return;
+    startTopic();
+    emit('create-consumed');
+  },
+  { immediate: true },
+);
 
 // 事件刷新闭环：话题归档/新话题/会话归档后群页与话题状态立刻刷新
 let unsubs: Array<() => void> = [];

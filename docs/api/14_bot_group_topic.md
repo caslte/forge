@@ -92,7 +92,13 @@
   >300 字 → **1008**（message 提示缩短结论），话题保持 open、会话不归档、不写盘。
 - 记忆写入失败（含 1008「全 pinned 且移无可移」）时错误码**原样透传**，话题保持 open、
   会话不归档、状态不落盘；memoryStore 溢流规则见 `api/12_memory.md` 与契约 §3.6.4
-  （本次写入条目不参与溢流移出）。
+  （本次写入条目不参与溢流移出）。**1008 两类**（P5a）：结论折叠后正文 >300 字 → 失败信封
+  `data.reason='conclusion-too-long'`；群记忆已满且无可移出条目 → `data.reason='memory-full'`。
+- **并发与半归档（P5a）**：`TopicService.archive` 按 `topicId` 串行（锁内重查 state，已归档 → 1007
+  不写），并发两次归档只 1 成功 1×1007、群记忆恰 1 条；写记忆前按 `source: archive` + `topic: <id>`
+  对账，命中则跳过 append 直接补归档（修复「记忆已写、saveTopic 失败」的半状态，重试不双写）；
+  `saveTopic` 成功但 `saveSession` 失败时，后续归档在 1007 分支 best-effort 补 `session.archivedAt`。
+  `memoryAppended` = 归档后群记忆含该话题的 archive 条目（空结论恒 false；对账命中算 true）。
 - 随后话题 `state='archived'`、`archivedAt=now`、`conclusion=结论原文`；会话 `archivedAt=now`。
 - `conclusion` 为空串/纯空白：不写记忆（`memoryAppended=false`），仍完成归档。
 - **归档前先停成员**（P4a）：话题内有 queued/running 成员时，先停全部已 spawn 成员、清 Forge 队列、释放认领、批次标 summarized、删 runtime 文件，再归档；归档后到达的成员回执/终态/汇总注入一律丢弃。
@@ -155,7 +161,7 @@ UI 契约要点：
 - 记忆编辑带 `mtime`：保存返回 1009 时提示重读，重读后以新 `mtime` 再存；重读成功后错误态复位。
 - 归档只读：`archivedAt` 非空 → 输入禁用 + 徽标「该会话已归档，只读」；服务端 1007 是最终门禁。
 - **群话题归档是终态（契约 §8.5）**：不提供「取消归档」，只读态以 `topic.state==='archived'` 或 `session.archivedAt` 判定，重开仍只读；`session/unarchiveSession` 对 `kind='group-topic'` 由后端返回 1007（前端不调用）。普通会话与 Bot 单聊保留「取消归档」→ `session/unarchiveSession`，成功后重拉会话列表恢复可写。
-- `topic/archiveTopic` 本轮不由 UI 调用（「完成并归档」为 P5 入口占位）。
+- `topic/archiveTopic` 已由 UI「完成并归档」调用（P5a）：手填结论（可空）→ 确认 → 归档 → 话题只读。确认前不写任何状态；1008 保持 open。归档后话题头展示单行结论（可展开）；确认对话框含 60s 兜底（归档仍在进行时允许返回群页，RPC 后台继续，靠事件/重拉收敛）。「继续新话题」回群页打开现有建话题框，不自动新建。
 - **空数据防护**：列表型方法（`bot/listBots`、`group/listGroups`、`topic/listTopics`、`agent/queryAgentList`）在后端返回 `data:null` 时按空列表处理，UI 不因单次取数失败而崩页。
 
 ## 7. P4b UI 消费（FORGE-017）

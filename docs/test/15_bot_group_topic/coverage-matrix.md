@@ -295,3 +295,50 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 - P3a e2e 8 全过；sessionTime 3、freeSession 8、island 13 全过。
 - 四包：core 841、extensions 153、desktop 549（546+3 skip）、ui 683（676 + 新增 7）。
 - 限制（写实）：App 会话列表直达群话题时无 `topic/getTopic` RPC，拿不到 participants/群公告，故 **@ 候选与完整成员态仍只在 Bot/群话题页（BotOrgShell）提供**；该路径下岛目标行/任务行 owner 已回退管理员并接上 `subagent/queryList` 首屏恢复（见 P4B-E2E-011）。
+
+---
+
+## P5a 归档主流程（FORGE-019，2026-12-22）
+
+> 对象：分支 `dev-v0.3.0-wt14`（基于主干 `f011859`）。对应 PRD §8 AC-BG-033~036、API 14 §3。只做 P5a（无起草 P5b），methodNames 保持 115。
+> 自动化等级：core 单测 node:test；UI 单测 node:test；E2E mock-backend（Playwright `e2e/p5Archive.spec.ts`）。
+
+### 第 0 步 业务关系网
+
+- **数据关系网**：`topics`（topicId/state/conclusion/claims）→ 1:1 `sessions`（archivedAt）→ 群 `MEMORY.md`（一条 `source: archive; topic: <id>` 条目）；`TopicService.archive` 写这三处，`archiveQueues` 是纯内存 topic 串行锁。
+- **验证关系网**：归档改 topics.state → 连带验证会话只读、群页已归档列表、话题头结论行、话题流回看；写群记忆 → 连带验证 P5-INT 的真文件单行与不双写；并发锁 → 连带验证 conclusion 不被覆盖；1008 → 连带验证话题保持 open 不落盘。
+
+### P5a 用例
+
+| 用例 | 覆盖点 | 对应 AC | 类型 |
+|---|---|---|---|
+| P5-INT-001 | 非空结论归档：单行 source/topic、conclusion 存原文、话题与会话归档 | AC-BG-033/035 | unit |
+| P5-INT-002 | 空结论仍归档、不写记忆、memoryAppended=false | AC-BG-034 | unit |
+| P5-INT-003 | 301 字 → 1008 conclusion-too-long、话题 open 不落盘 | AC-BG-034/035 | unit |
+| P5-INT-004 | 已归档再归档 1007、记忆仍 1 条、conclusion 不被覆盖 | AC-BG-035 | unit |
+| P5-INT-005 | `Promise.all` 并发：1 成功 1×1007、记忆恰 1 条、队列条目清理 | AC-BG-035 | unit |
+| P5-INT-006 | 归档钩子（停成员）先于落盘 | AC-BG-033 | unit |
+| P5-INT-007 | 记忆满全 pinned → 1008 memory-full、话题 open | AC-BG-034/035 | unit |
+| P5-INT-008 | 半归档：append 成功+saveTopic 抛→重试对账不双写并最终归档 | AC-BG-035 | unit |
+| P5-INT-009 | 种子旧 conclusion + 空结论归档保留旧值（既定语义） | AC-BG-034 | unit |
+| U-P5-FLOW-004/005/006/007/010/011 | 防重复、1008 保持、1007 收敛、成功 done、1002 回群页、60s 兜底+迟到响应丢弃 | AC-BG-034 | unit（ui） |
+| P5-E2E-001 | 入口→手填结论→确认→归档→只读→回群页/继续新话题（archiveTopic 恰调 1 次、参数正确） | AC-BG-033/036 | E2E |
+| P5-E2E-002 | 1008 保持对话框与 open，改短后归档成功 | AC-BG-034 | E2E |
+| P5-E2E-003 | 归档失败不假归档、可重试 | AC-BG-034 | E2E |
+| P5-E2E-004 | 别处已归档 1007 → 关闭+提示+刷新为只读 | AC-BG-034 | E2E |
+| P5-E2E-005 | 1024 窄窗：归档结论行不压话题头 | AC-BG-036 | E2E |
+**群记忆单行**由 P5-INT-001 用真 store 断言（E2E 是 mock-backend，不写真实 MEMORY.md）。
+
+### 反向验证（改坏→红→还原→绿）
+
+| # | 改坏点 | 变红用例 | 结果 |
+|---|---|---|---|
+| 1 | 去掉 topicId 串行锁 | P5-INT-005（只有一次成功） | 红→还原→绿 |
+| 2 | 去掉 archive 条目对账 | P5-INT-008（重试不双写） | 红→还原→绿 |
+| 3 | 去掉 UI 的 1007 收敛分支 | U-P5-FLOW-006（状态断言） | 红→还原→绿 |
+
+### 本次测试用例变更说明
+
+① **改了哪些用例**：新增 core `topicArchiveLock.test.ts`（P5-INT-001~009）、ui `archiveFlow.test.ts`（U-P5-FLOW + countConclusion）、E2E `p5Archive.spec.ts`（P5-E2E-001~005）；新增 AC-BG-033~036 与本矩阵 P5a 段。
+② **为什么改**：P5a 把「完成并归档」占位接成真入口，并修并发双写、半归档、1008 两类 reason 与 60s 兜底，需逐点钉住（设计 v2 评审的阻断项）。
+③ **哪些是回归项**：core 既有 841+新增 9、extensions 153、desktop 550（547+3skip）、ui 683+新增 7；普通会话/Bot 单聊发送、既有 300 字/空结论/原文语义、P4a 归档钩子、事件白名单唯一性。

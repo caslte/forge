@@ -20,10 +20,17 @@ import type { SessionRecord, TopicClaim, TopicRecord } from '../types/forge-stor
 import { detectClaimConflicts, mergeClaims, type ClaimInput } from './topicClaims.ts';
 
 /** 话题操作结果（错误码与 RPC 信封一致；1007 = 已归档，1008 = 群记忆超上限） */
+/** 归档失败的可机器识别原因（1008 两类不可混淆，P5a） */
+export type TopicFailureReason = 'conclusion-too-long' | 'memory-full';
+/** 失败附带的结构化信息（RPC 信封 data 原样透传） */
+export interface TopicFailureData {
+  reason?: TopicFailureReason;
+}
+
 export type TopicResult<T> =
   | { ok: true; data: T }
   // 自身码 1001/1002/1007/1008；archive 的 memoryStore 错误码（1001/1008/1009…）原样透传
-  | { ok: false; code: number; message: string };
+  | { ok: false; code: number; message: string; data?: TopicFailureData };
 
 /** 建话题入参 */
 export interface CreateTopicInput {
@@ -46,7 +53,7 @@ export interface CreateTopicData {
 export interface ArchiveTopicData {
   topic: TopicRecord;
   sessionId: string;
-  /** 结论是否写入了群记忆（空结论不写） */
+  /** 归档后群记忆是否含该话题条目（空结论恒 false；对账命中也算 true） */
   memoryAppended: boolean;
 }
 
@@ -97,6 +104,8 @@ export class TopicService {
   private readonly now: () => Date;
   /** 归档前钩子（P4a）：可选；未注入 = 不停成员 */
   private readonly beforeArchive: TopicArchiveHook | undefined;
+  /** 按 topicId 串行的归档队列（P5a）：并发归档不双写，settle 后删除 */
+  private readonly archiveQueues = new Map<string, Promise<unknown>>();
 
   constructor(deps: {
     store: ForgeStore;
@@ -216,11 +225,23 @@ export class TopicService {
     if (id === null) {
       return { ok: false, code: 1001, message: '参数错误：topicId 必须为非空字符串' };
     }
+    // P5a：同一话题的归档串行（查 state → 写记忆 → 落盘 是一个整体，不能并发进出）
+    return this.runArchiveExclusive(id, () => this.archiveExclusive(id, conclusion));
+  }
+
+  /** 归档主体：只允许经 `archive()` 的 topicId 串行队列进入（P5a） */
+  private async archiveExclusive(id: string, conclusion: string): Promise<TopicResult<ArchiveTopicData>> {
+    // 拿到锁后重查：等待期间可能已被另一次归档完成（QA 实测并发双写）
     const topic = this.store.getTopic(id);
     if (topic === null) {
       return { ok: false, code: 1002, message: `话题不存在: ${id}` };
     }
     if (topic.state === 'archived') {
+      // 半状态修复：话题已归档但会话没写上（上次 saveSession 失败），best-effort 补齐
+      const session = this.store.getSession(topic.sessionId);
+      if (session !== undefined && session.archivedAt === null) {
+        this.store.saveSession({ ...session, archivedAt: topic.archivedAt ?? this.now().toISOString() });
+      }
       return { ok: false, code: 1007, message: '该话题已归档，只读' };
     }
 
@@ -237,18 +258,30 @@ export class TopicService {
           ok: false,
           code: 1008,
           message: '参数错误：归档结论折叠为单行后超过 300 字，请缩短结论',
+          data: { reason: 'conclusion-too-long' },
         };
       }
-      const appended = await this.memory.appendSession(topic.sessionId, {
-        text: oneLine,
-        source: 'archive',
-        topic: topic.topicId,
-      });
-      if (!appended.ok) {
-        // memoryStore 的错误码（1001/1008/1009…）原样透传，不改码
-        return { ok: false, code: appended.code, message: appended.message };
+      // 半归档对账（P5a）：上次可能已写记忆却没落盘归档，命中就不再追加
+      if (await this.hasArchiveEntry(topic)) {
+        memoryAppended = true;
+      } else {
+        const appended = await this.memory.appendSession(topic.sessionId, {
+          text: oneLine,
+          source: 'archive',
+          topic: topic.topicId,
+        });
+        if (!appended.ok) {
+          // memoryStore 的错误码（1001/1008/1009…）原样透传，不改码；
+          // 1008 分两类：正文已 ≤300，这里只可能是容量，标 memory-full
+          return {
+            ok: false,
+            code: appended.code,
+            message: appended.message,
+            ...(appended.code === 1008 ? { data: { reason: 'memory-full' as const } } : {}),
+          };
+        }
+        memoryAppended = true;
       }
-      memoryAppended = true;
     }
 
     const nowIso = this.now().toISOString();
@@ -298,6 +331,29 @@ export class TopicService {
     return this.store.getTopic(topicId);
   }
 
+  /** 同一话题的归档排队执行，结束后清理队列条目（P5a） */
+  private runArchiveExclusive<T>(topicId: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.archiveQueues.get(topicId) ?? Promise.resolve();
+    const run = prev.then(task, task);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.archiveQueues.set(topicId, tail);
+    void tail.then(() => {
+      if (this.archiveQueues.get(topicId) === tail) this.archiveQueues.delete(topicId);
+    });
+    return run;
+  }
+
+  /** 群记忆里是否已有该话题的归档条目（半归档对账，P5a） */
+  private async hasArchiveEntry(topic: TopicRecord): Promise<boolean> {
+    // 替身/旧装配可能没有读端口：读不到就照常写（写失败会如实报错）
+    if (typeof this.memory.readGroup !== 'function') return false;
+    const read = await this.memory.readGroup(topic.groupId);
+    if (!read.ok) return false;
+    return read.data.entries.some((e) => e.source === 'archive' && e.topic === topic.topicId);
+  }
   /** ID 归一（非空、≤64）；非法返回 null */
   private normalizeId(value: string | undefined): string | null {
     if (typeof value !== 'string') return null;

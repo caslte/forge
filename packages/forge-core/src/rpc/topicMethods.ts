@@ -124,7 +124,8 @@ export class TopicApi {
     }
     const conclusion = optionalString(params, 'conclusion') ?? '';
     const result = await this.service.archive(topicId, conclusion);
-    if (!result.ok) return fail(result.code, result.message);
+    // 失败带上结构化 data（1008 两类 reason，P5a）
+    if (!result.ok) return fail(result.code, result.message, result.data ?? null);
     this.events.emit('topic.archived', { topic: result.data.topic });
     this.events.emit('session.archived', { sessionId: result.data.sessionId });
     return ok(result.data);

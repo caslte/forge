@@ -5,7 +5,7 @@
  * 右侧「侧栏」开关 + 「完成并归档」贴最右。本轮归档只做入口占位（P5 接确认流），
  * 不得静默假归档；已归档话题显示只读态。
  */
-import type { PropType } from 'vue';
+import { computed, ref, type PropType } from 'vue';
 import { useI18n } from '../i18n/index.ts';
 import type { BotRecord, TopicRecord } from '../botOrgApi';
 import type { TopicMemberStatus } from '../composables/topicMemberStore.ts';
@@ -48,9 +48,15 @@ function onArchive(): void {
     emit('toast', t('botOrg.topic.alreadyArchived'));
     return;
   }
-  // P5 才接归档确认流；本轮只给说明，不调用 topic/archiveTopic。
-  emit('toast', t('botOrg.topic.archivePlaceholder'));
+  emit('archive');
 }
+
+/** 归档结论：单行收起 80 字，点击展开/收起（P5a） */
+const conclusionExpanded = ref(false);
+const conclusionOneLine = computed(() => {
+  const text = (props.topic.conclusion ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+});
 </script>
 
 <template>
@@ -67,9 +73,24 @@ function onArchive(): void {
         data-test="side-toggle"
         @click="emit('toggle-sidebar')"
       >{{ t('botOrg.topic.sidebar') }}</button>
-      <button class="archive-btn" data-test="topic-archive" @click="onArchive">{{ t('botOrg.topic.archive') }}</button>
+      <button
+        class="archive-btn"
+        :class="{ disabled: archived() }"
+        :aria-disabled="archived() ? 'true' : 'false'"
+        data-test="topic-archive"
+        @click="onArchive"
+      >{{ t('botOrg.topic.archive') }}</button>
     </div>
     <div class="obj">{{ t('botOrg.topic.objective') }}<b>{{ topic.objective }}</b></div>
+    <div
+      v-if="topic.state === 'archived' && topic.conclusion"
+      class="conclusion"
+      data-test="topic-conclusion"
+      @click="conclusionExpanded = !conclusionExpanded"
+    >
+      <span class="lbl">{{ t('botOrg.topic.conclusion') }}</span>
+      <span class="txt">{{ conclusionExpanded ? topic.conclusion : conclusionOneLine }}</span>
+    </div>
     <!-- 成员条（P4b）：状态随 topic.memberStatus 实时更新，queued（无 agentId）也显示 -->
     <div v-if="members.length" class="member-strip" data-test="topic-members">
       <span
@@ -97,6 +118,10 @@ function onArchive(): void {
 .badge.archived { color: var(--muted-foreground); background: var(--muted); }
 .side-toggle, .archive-btn { border: 1px solid var(--border); background: var(--card); color: var(--foreground); border-radius: var(--radius-sm); padding: 3px 10px; font-size: 11px; cursor: pointer; flex: none; }
 .side-toggle.on { color: var(--brand); border-color: var(--brand); }
+.archive-btn.disabled { opacity: 0.55; cursor: default; }
+.conclusion { display: flex; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--muted-foreground); cursor: pointer; min-width: 0; }
+.conclusion .lbl { flex: none; }
+.conclusion .txt { color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obj { font-size: 11px; color: var(--muted-foreground); margin-top: 4px; }
 .obj b { color: var(--foreground); font-weight: 500; }
 .member-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

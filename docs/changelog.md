@@ -1,5 +1,25 @@
 # 变更日志
 
+## v6.56（P5a 归档主流程：完成并归档真入口 + 并发/半归档一致性）
+
+> 来源：FORGE-019 / P5a（设计 v2 `P5-design-20261222.md` 评审冻结），基线主干 `f011859`。
+
+### 完成并归档（`TopicHeader.vue` / `ArchiveTopicDialog.vue` / `useArchiveFlow.ts`）
+
+- 「完成并归档」从占位接成真入口：确认对话框手填结论（可空）→ `topic/archiveTopic` → 只读归档 → 返回群页/继续新话题；取消不改状态、busy 防重、1007 收敛、1008 分类（`conclusion-too-long` / `memory-full`）、60s 兜底可关闭（RPC 后台继续）。
+- 归档后话题头展示单行结论（可展开）；已归档按钮 `aria-disabled` + toast；1024 窄窗结论行不压话题头。
+- 群页「继续新话题」直接打开建话题框（`GroupPage.openCreate`），不自动新建、不预填。
+
+### 归档一致性（`topicService.ts` / `topicMethods.ts`）
+
+- `TopicService.archive` 按 topicId 串行（锁内重查 state，第二次 1007），修复并发归档双写群记忆并互相覆盖 conclusion。
+- 写记忆前按 `source: archive` + `topic: <id>` 对账：命中跳过 append，修复「记忆已写、saveTopic 失败」的半归档，重试不双写；`saveSession` 失败 best-effort 修复。
+- `TopicResult` 失败变体加可选 `data`，1008 带 `reason` 透传到 RPC。
+
+### 测试与文档
+
+- 新增 P5-INT-001~009、U-P5-FLOW-004/005/006/007/010/011、P5-E2E-001~005；反向验证 3 组红→绿。四包：core 850、extensions 153、desktop 550（547+3skip）、ui 690。
+- 同步 `docs/prd/15`（AC-BG-023 改写 + AC-BG-033~036）、`docs/api/14`、`docs/test/15_bot_group_topic`、`docs/test/index.md`。
 ## v6.55（P4b 第三轮：修 P3B-E2E-010 的 1024 hero 净空——RED→GREEN）
 
 > 来源：QA2 第二轮复测 `15a56cf` 判不可签字（P1-3：`P3B-E2E-010` 在 1024 下 hero 仍压话题头），任务卡 FORGE-017 第三轮返工。

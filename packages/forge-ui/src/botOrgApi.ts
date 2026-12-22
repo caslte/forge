@@ -15,7 +15,7 @@ export type ForgeErrorCode = 1001 | 1002 | 1003 | 1007 | 1008 | 1009 | 1011;
 /** 统一调用结果：成功带 data，失败带 code + 中文 message */
 export type BotOrgResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: number; message: string };
+  | { ok: false; code: number; message: string; data?: unknown };
 
 /** 错误码 → 中文文案（UI 不弹裸码）。保留服务端 message 作为细节补充。 */
 export function errorMessage(code: number, serverMessage?: string): string {
@@ -41,7 +41,13 @@ export function errorMessage(code: number, serverMessage?: string): string {
 function unwrap<T>(res: ForgeResult<T>): BotOrgResult<T> {
   return res.code === 0
     ? { ok: true, data: res.data as T }
-    : { ok: false, code: res.code, message: errorMessage(res.code, res.message) };
+    : {
+        ok: false,
+        code: res.code,
+        message: errorMessage(res.code, res.message),
+        // 失败信封也可能带结构化 data（1008 的 reason 等，P5a）
+        ...(res.data !== null && res.data !== undefined ? { data: res.data } : {}),
+      };
 }
 
 /** 直接调用任意 P2 方法（保留信封，调用方自行处理） */
@@ -242,6 +248,14 @@ export function createTopic(input: {
   participants?: string[];
 }): Promise<BotOrgResult<{ topic: TopicRecord; sessionId: string }>> {
   return invoke('topic/createTopic', input as Record<string, unknown>);
+}
+
+/** 归档群话题：结论写群记忆（空结论不写），话题与会话归档（终态只读，P5a） */
+export function archiveTopic(
+  topicId: string,
+  conclusion?: string,
+): Promise<BotOrgResult<{ topic: TopicRecord; sessionId: string; memoryAppended: boolean }>> {
+  return invoke('topic/archiveTopic', conclusion === undefined ? { topicId } : { topicId, conclusion });
 }
 
 export function listTopics(groupId: string): Promise<BotOrgResult<{ topics: TopicRecord[] }>> {

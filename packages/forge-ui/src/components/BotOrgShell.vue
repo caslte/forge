@@ -17,6 +17,7 @@ import BotSettingsPanel from './BotSettingsPanel.vue';
 import GroupCreateDialog from './GroupCreateDialog.vue';
 import GroupPage from './GroupPage.vue';
 import TopicHeader from './TopicHeader.vue';
+import ArchiveTopicDialog from './ArchiveTopicDialog.vue';
 import RightSidebar from './RightSidebar.vue';
 import {
   useTopicMembers,
@@ -61,6 +62,11 @@ const currentTopic = ref<TopicRecord | null>(null);
 const selectedBotId = ref('');
 const groupCreateOpen = ref(false);
 const sidebarOpen = ref(true);
+// P5a：完成并归档对话框
+const archiveOpen = ref(false);
+const archiveTarget = ref<TopicRecord | null>(null);
+/** 归档成功面板「继续新话题」→ 群页直接打开建话题框（消费后置回） */
+const pendingCreateTopic = ref(false);
 
 const SIDEBAR_KEY = 'forge.botOrg.sidebarOpen';
 try { sidebarOpen.value = localStorage.getItem(SIDEBAR_KEY) !== '0'; } catch { /* 隐私模式忽略 */ }
@@ -173,6 +179,26 @@ async function loadEngines(): Promise<void> {
 }
 
 function showGroups(): void { view.value = 'groups'; void loadGroups(); }
+
+function openArchive(): void {
+  if (currentTopic.value === null) return;
+  archiveTarget.value = currentTopic.value;
+  archiveOpen.value = true;
+}
+function onArchiveNext(): void {
+  archiveOpen.value = false;
+  pendingCreateTopic.value = true;
+  view.value = 'group';
+}
+function onArchiveBack(): void {
+  archiveOpen.value = false;
+  if (currentGroup.value !== null) view.value = 'group';
+}
+/** 关闭对话框（取消/1007 收敛）：重拉当前话题，别处归档的状态也要刷出来 */
+function onArchiveClose(): void {
+  archiveOpen.value = false;
+  void refreshCurrent();
+}
 function showBots(): void { view.value = 'bots'; void loadBots(); }
 
 async function loadGroupDetail(groupId: string): Promise<boolean> {
@@ -284,7 +310,9 @@ onUnmounted(() => {
       v-else-if="view === 'group' && currentGroup"
       :group-id="currentGroup.groupId"
       :bots="bots"
+      :open-create="pendingCreateTopic"
       @open-topic="openTopic"
+      @create-consumed="pendingCreateTopic = false"
       @back="showGroups"
       @toast="emit('toast', $event)"
       @changed="onChanged"
@@ -300,6 +328,7 @@ onUnmounted(() => {
         :members="currentGroupMembers"
         :member-statuses="memberStatuses"
         @toggle-sidebar="toggleSidebar"
+        @archive="openArchive"
         @toast="emit('toast', $event)"
       />
       <div class="topic-body">
@@ -331,6 +360,17 @@ onUnmounted(() => {
         />
       </div>
     </template>
+
+    <ArchiveTopicDialog
+      v-if="archiveTarget"
+      :open="archiveOpen"
+      :topic="archiveTarget"
+      @close="onArchiveClose"
+      @back="onArchiveBack"
+      @archived="refreshCurrent()"
+      @next-topic="onArchiveNext"
+      @toast="emit('toast', $event)"
+    />
 
     <GroupCreateDialog
       v-if="groupCreateOpen"
