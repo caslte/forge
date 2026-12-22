@@ -57,6 +57,11 @@ const props = defineProps<{
    * 不传回退为当前引擎 1 枚（π）；请求行不显示执行者。
    */
   owner?: IslandAvatar;
+  /**
+   * 任务行执行者覆盖（P4b 群话题）：只在跑成员，无 running 时由宿主回退管理员。
+   * 不传 = 与 owner 相同；目标行始终用 owner（契约 §4）。
+   */
+  taskOwner?: IslandAvatar;
 }>();
 
 const emit = defineEmits<{
@@ -78,6 +83,7 @@ const rows = computed<IslandRow[]>(() =>
     goals: props.goals,
     taskSnapshot: props.taskSnapshot,
     owner: props.owner,
+    taskOwner: props.taskOwner,
   }),
 );
 

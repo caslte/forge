@@ -45,6 +45,63 @@ export function detectAtContext(text: string, caret: number): AtContext {
   return { active: true, filter: text.slice(atStart + 1, caret), atStart };
 }
 
+/** 成员 @ 触发符：半角与全角 */
+const MENTION_TRIGGERS = new Set(['@', '＠']);
+
+/**
+ * 检测光标处是否处于「@ 成员」上下文（P4b）。
+ *
+ * 与文件 @ 补全的区别：中文场景 `请@阿岚` 的 `@` 前没有空白，不能复用「回退到空白」
+ * 的 token 规则。这里从光标往前找**同一 token 内最近的 @/＠**，并要求它前一个字符
+ * 不是 ASCII 名字字符（字母/数字/下划线）——邮箱 `a@b` 不触发，中文与标点可以。
+ *
+ * @param text 输入全文
+ * @param caret 光标位置
+ */
+export function detectMentionContext(text: string, caret: number): AtContext {
+  if (typeof text !== 'string' || text === '') return INACTIVE;
+  if (!Number.isInteger(caret) || caret < 0 || caret > text.length) return INACTIVE;
+  let atStart = -1;
+  for (let i = caret - 1; i >= 0; i -= 1) {
+    const ch = text[i] ?? '';
+    if (/\s/.test(ch)) break; // token 边界
+    if (MENTION_TRIGGERS.has(ch)) {
+      atStart = i;
+      break;
+    }
+  }
+  if (atStart < 0) return INACTIVE;
+  if (atStart === caret) return INACTIVE;
+  const before = atStart > 0 ? (text[atStart - 1] ?? '') : '';
+  if (before !== '' && /[A-Za-z0-9_]/.test(before)) return INACTIVE; // 邮箱等
+  return { active: true, filter: text.slice(atStart + 1, caret), atStart };
+}
+
+/**
+ * 过滤 @ 成员候选：名字包含过滤串（大小写不敏感），前缀优先、名字短者前。
+ *
+ * @param candidates 候选（名字唯一由建 Bot 的重名校验保证）
+ * @param filter 过滤串
+ * @param limit 上限
+ */
+export function filterMentionCandidates<T extends { name: string }>(
+  candidates: T[],
+  filter: string,
+  limit = 30,
+): T[] {
+  if (!Array.isArray(candidates)) return [];
+  const q = (typeof filter === 'string' ? filter : '').trim().toLowerCase();
+  if (q === '') return candidates.slice(0, limit);
+  const scored: Array<{ item: T; rank: number }> = [];
+  for (const item of candidates) {
+    const name = item.name.toLowerCase();
+    if (!name.includes(q)) continue;
+    scored.push({ item, rank: name.startsWith(q) ? 0 : 1 });
+  }
+  scored.sort((a, b) => a.rank - b.rank || a.item.name.length - b.item.name.length || (a.item.name < b.item.name ? -1 : 1));
+  return scored.slice(0, limit).map((s) => s.item);
+}
+
 /**
  * 按过滤串过滤 + 排序候选文件（大小写不敏感）：
  * basename 前缀 > basename 包含 > 路径包含；同级路径短者前。

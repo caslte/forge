@@ -541,6 +541,8 @@ interface MockControl {
       | 'conversation.compacted'
       | 'conversation.slashCommandsUpdated'
       | 'conversation.askUserQuestionRequested'
+      | 'topic.message'
+      | 'topic.memberStatus'
       | 'goal.statusChanged'
       | 'goal.notified'
       | 'goal.uiRequested'

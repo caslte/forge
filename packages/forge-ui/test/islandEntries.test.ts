@@ -215,3 +215,23 @@ test('buildIslandRows：未传 owner 时目标行/任务行回退为 π', () => 
   // 无行时不渲染（头像随之消失）
   assert.equal(rows.length, 2);
 });
+
+test('buildIslandRows：taskOwner 只覆盖任务行，目标行仍用 owner（P4b 契约 §4）', () => {
+  const admin = { id: 'bot-admin', label: '管理员', working: false };
+  const member = { id: 'bot-m', label: '阿岚', working: true };
+  const rows = buildIslandRows({
+    askRequest: null,
+    goalRequest: null,
+    goals: [{ id: 'g-1', statusText: 'active 3m', goal: null }],
+    taskSnapshot: {
+      tasks: [{ id: 1, subject: '第一步', status: 'in_progress', description: '' }],
+      version: 1,
+    },
+    owner: admin,
+    taskOwner: member,
+  });
+  const goal = rows.find((r) => r.kind === 'goal');
+  const task = rows.find((r) => r.kind === 'task');
+  assert.deepEqual(rowOwner(goal!), admin);
+  assert.deepEqual(rowOwner(task!), member);
+});

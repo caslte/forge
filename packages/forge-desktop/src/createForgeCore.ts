@@ -933,11 +933,20 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       const prevError = conversationService.getLastError(sessionId);
       const prevErrorInfo = conversationService.getLastErrorInfo(sessionId);
       conversationService.setStatus(sessionId, 'streaming');
-      const injected = await conversationAdapter.sendCustomMessage(
-        sessionId,
-        { customType: req.customType, content: req.content, display: req.display, details: req.details },
-        { triggerTurn: true },
-      );
+      // P4b（P4a 留项）：回灌起的 custom 轮同样布防主轮看门狗。
+      // 只在注入期间布防/撤防，普通 sendMessage 的布防路径（RPC 入口）行为不变；
+      // 注入轮若无任何事件活动且仍 streaming，看门狗照旧真中断并置 canceled。
+      armMainTurnWatchdog(sessionId);
+      let injected: boolean;
+      try {
+        injected = await conversationAdapter.sendCustomMessage(
+          sessionId,
+          { customType: req.customType, content: req.content, display: req.display, details: req.details },
+          { triggerTurn: true },
+        );
+      } finally {
+        disarmMainTurnWatchdog(sessionId);
+      }
       if (!injected) {
         // 失败回滚到调用前的原状态（error/canceled 也不能被写成 done）
         conversationService.setStatus(

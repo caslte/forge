@@ -9,8 +9,8 @@
  * 群话题归档是终态（契约 §8.5）：不提供取消归档，只读态由 topic.state 或会话
  * archivedAt 判定；「完成并归档」只做入口占位（P5），不得静默假归档。
  */
-import { ref, computed, onMounted, onUnmounted, type PropType } from 'vue';
-import { subscribe } from '../bridge';
+import { ref, computed, watch, onMounted, onUnmounted, type PropType } from 'vue';
+import { subscribe, call } from '../bridge';
 import { useI18n } from '../i18n/index.ts';
 import ConversationView from './ConversationView.vue';
 import BotSettingsPanel from './BotSettingsPanel.vue';
@@ -18,6 +18,13 @@ import GroupCreateDialog from './GroupCreateDialog.vue';
 import GroupPage from './GroupPage.vue';
 import TopicHeader from './TopicHeader.vue';
 import RightSidebar from './RightSidebar.vue';
+import {
+  useTopicMembers,
+  registerTopicSession,
+  seedTopicMembersFromRecords,
+  type TopicMemberStatus,
+} from '../composables/topicMemberStore.ts';
+import type { IslandAvatar } from '../utils/islandEntries.ts';
 import {
   listBots,
   listGroups,
@@ -71,6 +78,84 @@ const topicArchived = computed(() => {
 });
 const groupName = computed(() => currentGroup.value?.name ?? '');
 
+// ===== P4b：成员运行状态（右栏 / 话题头 / 岛 owner 共用一份模块级状态） =====
+const topicIdRef = computed(() => currentTopic.value?.topicId ?? null);
+const { latestByBot, latestRunning } = useTopicMembers(() => topicIdRef.value);
+
+/** 子代理事件只带 sessionId：登记当前「会话 → 话题」供归属（切走时解除） */
+watch(
+  () => [currentTopic.value?.sessionId ?? null, currentTopic.value?.topicId ?? null] as const,
+  ([sessionId, topicId]) => registerTopicSession(sessionId, topicId),
+  { immediate: true },
+);
+
+/** 管理员 Bot（群记录里的 adminBotId） */
+const adminBot = computed<BotRecord | null>(
+  () => bots.value.find((b) => b.botId === currentGroup.value?.adminBotId) ?? null,
+);
+
+/** Bot 记录 → 岛头像（名字即标签，颜色沿用 Bot 色） */
+function toAvatar(bot: BotRecord | null, working: boolean): IslandAvatar | undefined {
+  if (bot === null) return undefined;
+  return { id: bot.botId, label: bot.name, ...(bot.color ? { color: bot.color } : {}), working };
+}
+
+/** 目标行 owner：群话题 = 管理员（话题会话持目标者，契约 §4） */
+const islandOwner = computed<IslandAvatar | undefined>(() => toAvatar(adminBot.value, false));
+
+/** 任务行 owner：最新 running 成员；无 running 立即回退管理员（契约 §4） */
+const islandTaskOwner = computed<IslandAvatar | undefined>(() => {
+  const run = latestRunning.value;
+  const member = run === null ? null : (bots.value.find((b) => b.botId === run.botId) ?? null);
+  if (member !== null) return toAvatar(member, true);
+  return toAvatar(adminBot.value, false);
+});
+
+/** @ 候选：本话题 participants ∩ 当前群成员，不含管理员自己 */
+const mentionCandidates = computed<Array<{ botId: string; name: string }>>(() => {
+  const topic = currentTopic.value;
+  const group = currentGroup.value;
+  if (topic === null || group === null) return [];
+  const memberIds = new Set(currentGroupMembers.value.map((m) => m.botId));
+  const list: Array<{ botId: string; name: string }> = [];
+  for (const id of topic.participants) {
+    if (id === group.adminBotId || !memberIds.has(id)) continue;
+    const bot = bots.value.find((b) => b.botId === id);
+    if (bot !== undefined) list.push({ botId: bot.botId, name: bot.name });
+  }
+  return list;
+});
+
+/** 每个 Bot 的最新运行状态（右栏/话题头展示） */
+const memberStatuses = computed<Record<string, { status: TopicMemberStatus; description?: string }>>(() => {
+  const out: Record<string, { status: TopicMemberStatus; description?: string }> = {};
+  for (const [botId, run] of latestByBot.value) {
+    out[botId] = {
+      status: run.status,
+      ...(run.description !== undefined ? { description: run.description } : {}),
+    };
+  }
+  return out;
+});
+
+/**
+ * 首屏/切回恢复在跑成员：subagent/queryList 以管理员会话为范围。
+ * 失败不阻塞话题页（事件流仍会增量更新）。
+ */
+async function seedMemberRecovery(): Promise<void> {
+  const topic = currentTopic.value;
+  if (topic === null) return;
+  try {
+    const res = await call<{ subagents: Array<{ agentId: string; agentType: string; status: string; description: string }> }>(
+      'subagent/queryList',
+      { sessionId: topic.sessionId },
+    );
+    seedTopicMembersFromRecords(topic.topicId, res.subagents ?? []);
+  } catch {
+    // 恢复失败：保持事件驱动的现状
+  }
+}
+
 async function loadBots(): Promise<void> {
   const res = await listBots();
   if (res.ok) {
@@ -114,6 +199,8 @@ async function openTopic(topic: TopicRecord): Promise<void> {
   const fresh = list.ok ? list.data.topics.find((x) => x.topicId === topic.topicId) : undefined;
   currentTopic.value = fresh ?? topic;
   view.value = 'topic';
+  // 首屏恢复在跑成员（切回同一话题时由事件增量补齐）
+  void seedMemberRecovery();
 }
 
 /** 事件刷新：群列表 + 当前群成员 + 当前话题状态（话题归档/会话归档都能把只读态刷出来） */
@@ -155,7 +242,11 @@ onMounted(() => {
     subscribe('session.unarchived', () => void refreshCurrent()),
   ];
 });
-onUnmounted(() => { unsubs.forEach((u) => u()); unsubs = []; });
+onUnmounted(() => {
+  unsubs.forEach((u) => u());
+  unsubs = [];
+  registerTopicSession(currentTopic.value?.sessionId ?? null, null);
+});
 </script>
 
 <template>
@@ -206,6 +297,8 @@ onUnmounted(() => { unsubs.forEach((u) => u()); unsubs = []; });
         :group-name="groupName"
         :sidebar-open="sidebarOpen"
         :read-only="topicArchived"
+        :members="currentGroupMembers"
+        :member-statuses="memberStatuses"
         @toggle-sidebar="toggleSidebar"
         @toast="emit('toast', $event)"
       />
@@ -217,6 +310,11 @@ onUnmounted(() => { unsubs.forEach((u) => u()); unsubs = []; });
             :model-options="[]"
             :current-provider-id="null"
             :read-only="topicArchived"
+            :topic-id="currentTopic.topicId"
+            :mention-candidates="mentionCandidates"
+            :topic-bots="currentGroupMembers"
+            :island-owner="islandOwner"
+            :island-task-owner="islandTaskOwner"
           />
         </div>
         <RightSidebar
@@ -227,6 +325,7 @@ onUnmounted(() => { unsubs.forEach((u) => u()); unsubs = []; });
           :group="currentGroup"
           :topic="currentTopic"
           :members="currentGroupMembers"
+          :member-statuses="memberStatuses"
           @open-bot-settings="selectedBotId = $event; showBots()"
           @collapse="toggleSidebar"
         />

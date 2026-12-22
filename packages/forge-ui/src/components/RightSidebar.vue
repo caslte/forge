@@ -39,6 +39,11 @@ const props = defineProps({
   group: { type: Object as PropType<GroupRecord | null>, default: null },
   topic: { type: Object as PropType<TopicRecord | null>, default: null },
   members: { type: Array as PropType<BotRecord[]>, default: () => [] },
+  /** 成员最新运行状态（P4b：botId → status）；缺省 = 待命 */
+  memberStatuses: {
+    type: Object as PropType<Record<string, { status: 'queued' | 'running' | 'completed' | 'failed' | 'stopped'; description?: string }>>,
+    default: () => ({}),
+  },
   projectName: { type: String, default: '' },
   engineLabel: { type: String, default: '' },
 });
@@ -72,6 +77,12 @@ const memoryCount = computed(() => {
   const text = memoryText.value.trim();
   return text ? text.split('\n').filter((l) => l.trim()).length : 0;
 });
+/** 成员状态词（P4b）：无运行记录 = 待命；管理员固定「管理员」由模板处理 */
+function memberState(botId: string): string {
+  const run = props.memberStatuses[botId];
+  if (run === undefined) return t('botOrg.side.standby');
+  return t(`botOrg.member.${run.status}`);
+}
 const usagePercent = computed(() => {
   if (usage.value?.percent == null) return null;
   return Math.round(usage.value.percent * 10) / 10;
@@ -166,11 +177,21 @@ defineExpose({ reload: loadMemory });
     <template v-if="kind === 'group-topic'">
       <div class="side-sh">{{ t('botOrg.side.members') }}<span class="cnt">{{ members.length }}</span></div>
       <div class="member-list" data-test="side-members">
-        <div v-for="m in members" :key="m.botId" class="member-row">
+        <div
+          v-for="m in members"
+          :key="m.botId"
+          class="member-row"
+          :data-test="`side-member-${m.botId}`"
+          :data-status="m.botId === group?.adminBotId ? 'admin' : (memberStatuses[m.botId]?.status ?? 'standby')"
+        >
           <span class="avatar" :style="m.color ? { background: m.color } : undefined">{{ m.name.slice(0, 1) }}</span>
           <span class="mname">{{ m.name }}</span>
-          <span class="mstate" :class="{ admin: m.botId === group?.adminBotId }">
-            {{ m.botId === group?.adminBotId ? t('botOrg.side.admin') : t('botOrg.side.standby') }}
+          <span
+            class="mstate"
+            :class="{ admin: m.botId === group?.adminBotId, [`st-${memberStatuses[m.botId]?.status ?? 'standby'}`]: true }"
+            :data-status="m.botId === group?.adminBotId ? 'admin' : (memberStatuses[m.botId]?.status ?? 'standby')"
+          >
+            {{ m.botId === group?.adminBotId ? t('botOrg.side.admin') : memberState(m.botId) }}
           </span>
         </div>
       </div>
@@ -270,6 +291,10 @@ defineExpose({ reload: loadMemory });
 .mname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mstate { margin-left: auto; color: var(--muted-foreground); font-size: 10px; flex: none; }
 .mstate.admin { color: var(--brand-accent); }
+.mstate.st-running { color: var(--brand-accent); }
+.mstate.st-queued { color: #d97706; }
+.mstate.st-completed { color: #16a34a; }
+.mstate.st-failed { color: var(--destructive); }
 .kv { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; }
 .kv span { color: var(--muted-foreground); flex: none; }
 .kv b { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

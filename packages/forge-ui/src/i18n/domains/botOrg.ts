@@ -58,6 +58,19 @@ export const zhBotOrg = {
   'botOrg.topic.archivePlaceholder': '归档确认流程将在 P5 接入，本轮不执行归档',
   'botOrg.topic.alreadyArchived': '该话题已归档，只读',
 
+  // P4b：成员运行状态与话题流
+  'botOrg.member.queued': '排队',
+  'botOrg.member.running': '在跑',
+  'botOrg.member.completed': '完成',
+  'botOrg.member.failed': '失败',
+  'botOrg.member.stopped': '已停止',
+  'botOrg.stream.you': '你',
+  'botOrg.stream.admin': '管理员',
+  'botOrg.stream.deletedMember': '已删除成员',
+  'botOrg.stream.systemSummary': '系统汇总',
+  'botOrg.stream.empty': '还没有消息',
+  'botOrg.stream.loadMore': '加载更多',
+
   'botOrg.group.back': '返回',
   'botOrg.group.loading': '加载中…',
   'botOrg.group.memberCount': '{count} 位成员',
@@ -184,6 +197,19 @@ export const enBotOrg: Record<string, string> = {
   'botOrg.topic.archive': 'Complete & archive',
   'botOrg.topic.archivePlaceholder': 'Archive confirmation lands in P5; nothing is archived this round',
   'botOrg.topic.alreadyArchived': 'This topic is archived and read-only',
+
+  // P4b: member run states and topic stream
+  'botOrg.member.queued': 'Queued',
+  'botOrg.member.running': 'Running',
+  'botOrg.member.completed': 'Done',
+  'botOrg.member.failed': 'Failed',
+  'botOrg.member.stopped': 'Stopped',
+  'botOrg.stream.you': 'You',
+  'botOrg.stream.admin': 'Admin',
+  'botOrg.stream.deletedMember': 'Deleted member',
+  'botOrg.stream.systemSummary': 'System summary',
+  'botOrg.stream.empty': 'No messages yet',
+  'botOrg.stream.loadMore': 'Load more',
 
   'botOrg.group.back': 'Back',
   'botOrg.group.loading': 'Loading…',

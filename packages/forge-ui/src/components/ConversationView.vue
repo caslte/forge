@@ -6,15 +6,17 @@ import InstructionInput from './InstructionInput.vue';
 import SuggestionChips from './SuggestionChips.vue';
 import GoalIsland from './GoalIsland.vue';
 import MessageListItem from './MessageListItem.vue';
+import TopicStream from './TopicStream.vue';
 import ConversationTimelineRail from './ConversationTimelineRail.vue';
 import ConversationHistoryPopover from './ConversationHistoryPopover.vue';
 import { useCompactBanner } from '../composables/useCompactBanner';
 import { goalRemainingOf, goalRequestOf, replyGoalUi, goalStatusOf, goalStepsEpochOf, consumeGoalStepsPreserve, goalIdOf, setGoalId } from '../composables/useGoalState';import { useShellHealth } from '../composables/useShellHealth';
 import { usePreferences } from '../composables/usePreferences';
 import { useSessionConversation } from '../composables/useSessionConversation';
+import { useTopicStream } from '../composables/useTopicStream.ts';
 import { buildRoundSnapshot, type RoundSnapshot } from '../utils/conversationTimeline';
 import { decideGoalStepOwnership, mergeGoalTodoSnapshots } from '../utils/goalTodoTracker';
-import { defaultIslandOwner, goalRowVisible, type IslandGoalItem } from '../utils/islandEntries.ts';
+import { defaultIslandOwner, goalRowVisible, type IslandGoalItem, type IslandAvatar } from '../utils/islandEntries.ts';
 import type { TodoSnapshot } from '../utils/todoPanel';
 import type { GoalStatusSnapshot } from '@forge/core';
 import { solvePopoverPosition, type Rect } from '../utils/popoverPosition';
@@ -69,6 +71,23 @@ const props = defineProps<{
    * 群话题归档是终态（契约 §8.5），由上层传 false，不渲染该按钮。
    */
   unarchiveEnabled?: boolean;
+  /**
+   * 群话题 ID（P4b）：传入时消息区以话题日志为唯一显示源
+   * （topic/getMessages 历史 + topic.message 实时按 seq 去重）；
+   * 普通会话与 Bot 单聊不传，保持 pi 消息流。
+   */
+  topicId?: string | null;
+  /** 群话题：@ 成员候选（participants ∩ 群成员、不含管理员）；不传则 @ 走文件补全 */
+  mentionCandidates?: Array<{ botId: string; name: string }>;
+  /** 群话题：日志里成员行解析名字/头像色的 Bot 表 */
+  topicBots?: Array<{ botId: string; name: string; color?: string | null }>;
+  /**
+   * 岛任务行执行者（P4b）：群话题 = 最新 running 成员，无 running 由上层回退管理员；
+   * 不传回退当前引擎（普通会话/Bot 单聊行为不变）。目标行仍用 islandOwner（契约 §4）。
+   */
+  islandOwner?: IslandAvatar | null;
+  /** 岛任务行执行者覆盖（P4b 群话题成员）；不传 = 与 islandOwner 相同 */
+  islandTaskOwner?: IslandAvatar | null;
 }>();
 
 const emit = defineEmits<{
@@ -404,10 +423,21 @@ function openGoalTracker(): void {
 /**
  * 岛内目标行/任务行的执行者（2026-12-21 用户裁定：归属挂在行上，不做岛顶一排头像）。
  *
- * 当前 Forge 只有 pi 一个引擎，故回退为 1 枚「π」；Bot 单聊传该 Bot、
- * 群话题传正在干活的成员，等 MVP 的 Bot 实体落地后在这里替换即可（岛只负责渲染）。
+ * 普通会话/Bot 单聊回退为 1 枚「π」；群话题由上层传「最新 running 成员，
+ * 无 running 回退管理员」（P4b，设计稿 §6.5）。岛只负责渲染，不解析成员。
  */
-const islandOwner = computed(() => defaultIslandOwner());
+const islandOwner = computed<IslandAvatar>(() => props.islandOwner ?? defaultIslandOwner());
+
+/**
+ * 群话题消息流（P4b）：topicId 存在时以话题日志为唯一显示源。
+ * 历史 afterSeq 增量 + 实时事件按 seq 去重（readSeq 防旧响应，见 useTopicStream）。
+ */
+const {
+  entries: topicEntries,
+  loading: topicLoading,
+  hasMore: topicHasMore,
+  loadMore: loadMoreTopicMessages,
+} = useTopicStream(() => props.topicId ?? null);
 
 /** 岛展开目标行 → 补拉目标快照（全文/已运行只在该卡展示，快照可能尚未就绪） */
 function onIslandRequestGoalSnapshot(): void {
@@ -1372,9 +1402,9 @@ onMounted(() => {
     </div>
     <!-- 左缘时间线 + 消息区：横向并排（CV-S06）；无 user 消息时整体不渲染（AC-CV-017）。
          v6.37 起不再有「结果视图」互斥态：子 agent 是消息流里的行，消息区始终在场 -->
-    <div class="conv-main-row" :class="{ 'has-rail': hasTimeline }">
+    <div class="conv-main-row" :class="{ 'has-rail': hasTimeline && !props.topicId }">
       <ConversationTimelineRail
-        v-if="hasTimeline"
+        v-if="hasTimeline && !props.topicId"
         :messages="messages"
         :active-index="reviewTargetIndex"
         @select="onTimelineSelect"
@@ -1394,6 +1424,7 @@ onMounted(() => {
         :goals="islandGoals"
         :task-snapshot="trackerTodo"
         :owner="islandOwner"
+        :task-owner="props.islandTaskOwner ?? undefined"
         :goal-fetched-at-ms="trackerGoalFetchedAtMs"
         :top-offset-px="islandTopOffsetPx"
         :left-inset-px="islandLeftInsetPx"
@@ -1413,8 +1444,8 @@ onMounted(() => {
         :style="{ paddingTop: islandPadTop }"
       >
         <div class="conv-messages-inner">
-          <!-- 加载态 -->
-          <div v-if="loadingHistory" class="conv-loading">
+          <!-- 加载态（群话题以话题日志为显示源，不等 pi 历史） -->
+          <div v-if="loadingHistory && !props.topicId" class="conv-loading">
             <span class="loading-dot"></span>
             <span class="loading-dot"></span>
             <span class="loading-dot"></span>
@@ -1423,18 +1454,32 @@ onMounted(() => {
           <!-- 消息流：连续 ≥2 的 tool 聚为可折叠组。每个展示项独立组件 + 稳定 key，
                流式聚合边界变化（单条 ↔ 组）只在组件内部切换形态，避免 patch 错位 -->
           <template v-else>
-            <MessageListItem
-              v-for="item in windowedItems"
-              :key="item.key"
-              :item="item"
-              :streaming="item.kind === 'message' && isMessageStreaming(item.idx)"
-              :session-id="props.sessionId ?? createdSessionId ?? ''"
-              :project-path="props.session?.projectPath ?? ''"
-              :show-diff="showDiff"
-              @toggle-group="toggleGroup"
-              @toggle-agent="toggleAgentRow"
-              @stop-agent="onSubagentStopRequest"
-            />
+            <!-- 群话题（P4b）：话题日志为唯一显示源（历史 afterSeq 增量 + 实时 seq 去重） -->
+            <template v-if="props.topicId">
+              <TopicStream :entries="topicEntries" :bots="props.topicBots ?? []" />
+              <button
+                v-if="topicHasMore"
+                class="topic-load-more"
+                data-test="topic-load-more"
+                :disabled="topicLoading"
+                @click="loadMoreTopicMessages"
+              >{{ t('botOrg.stream.loadMore') }}</button>
+            </template>
+            <!-- 普通会话 / Bot 单聊：pi 消息流 -->
+            <template v-else>
+              <MessageListItem
+                v-for="item in windowedItems"
+                :key="item.key"
+                :item="item"
+                :streaming="item.kind === 'message' && isMessageStreaming(item.idx)"
+                :session-id="props.sessionId ?? createdSessionId ?? ''"
+                :project-path="props.session?.projectPath ?? ''"
+                :show-diff="showDiff"
+                @toggle-group="toggleGroup"
+                @toggle-agent="toggleAgentRow"
+                @stop-agent="onSubagentStopRequest"
+              />
+            </template>
             <!-- 流式思考指示器（流式期间始终显示）带 Codex 银色流光。
                  收尾帧随 v-if 卸载会连同所在 flex gap 一帧消失 ~55px（实测主要跳动来源），
                  用 JS 钩子把高度/透明度渐变收拢、负外边距抵消将消失的 gap（v3.85.0）。
@@ -1450,13 +1495,13 @@ onMounted(() => {
             </Transition>
             <!-- 下一步建议芯片：锚定消息流末尾、仅当前轮（契约 I1 v2，key=该建议消息，换轮复位已点态） -->
             <SuggestionChips
-              v-if="turnSuggestion"
+              v-if="!props.topicId && turnSuggestion"
               :key="turnSuggestion.toolEventId ?? turnSuggestion.ts"
               :msg="turnSuggestion"
               @pick="onSend"
             />
             <!-- 主动打断提示（同款分隔线横幅形态）：说明这一轮是手动停的，非模型/网络原因 -->
-            <div v-if="stoppedNotice" class="conv-switch-banner">
+            <div v-if="!props.topicId && stoppedNotice" class="conv-switch-banner">
               <span class="csb-line"></span>
               <span class="csb-text">{{ t('chat.stoppedNotice') }}</span>
               <span class="csb-line"></span>
@@ -1605,6 +1650,7 @@ onMounted(() => {
         :git-project-path="props.projectPicker?.currentPath ?? props.project?.path"
         :commit-entry="!isEmpty"
         :archived-readonly="props.readOnly"
+        :mention-candidates="props.mentionCandidates"
         @send="onSend"
         @cancel="onCancelTurn"
         @queue-send-now="sendQueuedNow"
@@ -1765,6 +1811,19 @@ onMounted(() => {
 }
 
 /* 加载态 */
+/* 群话题日志分页（P4b）：hasMore 时的手动续读入口 */
+.topic-load-more {
+  align-self: center;
+  margin: 6px 0 2px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  border-radius: var(--radius-sm);
+  padding: 3px 12px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.topic-load-more:disabled { opacity: 0.5; cursor: not-allowed; }
 /* 上下文压缩横幅：切换模型同款横线分隔款式；压缩中文字走微光动画 */
 .compact-banner {
   display: flex;

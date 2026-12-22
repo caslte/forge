@@ -9,6 +9,8 @@ import { useTheme } from './composables/useTheme';
 import { usePreferences, codeLayoutDegraded } from './composables/usePreferences';
 import { useCodeExplorer } from './composables/useCodeExplorer';
 import { useToast } from './composables/useToast';
+import { useTopicMembers } from './composables/topicMemberStore.ts';
+import type { IslandAvatar } from './utils/islandEntries.ts';
 import { startGoalCountdown, useGoalEvents } from './composables/useGoalState';
 import { useI18n } from './i18n/index.ts';
 import type { MessageKey } from './i18n/index.ts';
@@ -667,6 +669,19 @@ const currentSidebarBot = computed<BotRecord | null>(() => {
 });
 /** 已归档会话 id 集（BotOrgShell 判定群话题只读：topic.state 或 session.archivedAt） */
 const archivedSessionIds = computed(() => sessions.value.filter((s) => s.archivedAt != null).map((s) => s.sessionId));
+
+/**
+ * 群话题成员状态（P4b）：会话列表里点开的群话题会话同样能显示岛任务行 owner。
+ * 话题上下文（participants/群公告）只在 BotOrgShell 话题页可取，这里只做 owner。
+ */
+const { latestRunning: appLatestRunning } = useTopicMembers(() => currentSession.value?.topicId ?? null);
+const appIslandTaskOwner = computed<IslandAvatar | undefined>(() => {
+  const run = appLatestRunning.value;
+  if (run === null) return undefined;
+  const bot = sidebarBots.value.find((b) => b.botId === run.botId);
+  if (bot === undefined) return undefined;
+  return { id: bot.botId, label: bot.name, ...(bot.color ? { color: bot.color } : {}), working: true };
+});
 
 /**
  * Bot 单聊右栏的 Bot 信息按需补取：启动期取过一次，若当时没有 Bot 或取数失败，
@@ -1929,6 +1944,9 @@ onUnmounted(() => {
                 :auto-send-text="freeBootText"
                 :read-only="sessionReadonly"
                 :unarchive-enabled="sessionReadonly && rightSidebarKind !== 'group-topic'"
+                :topic-id="currentSession?.topicId ?? null"
+                :topic-bots="sidebarBots"
+                :island-task-owner="appIslandTaskOwner"
                 @unarchive="unarchiveCurrentSession"
                 @model-change="onModelChange"
                 @session-created="onSessionCreated"

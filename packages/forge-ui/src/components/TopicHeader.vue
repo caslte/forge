@@ -7,7 +7,8 @@
  */
 import type { PropType } from 'vue';
 import { useI18n } from '../i18n/index.ts';
-import type { TopicRecord } from '../botOrgApi';
+import type { BotRecord, TopicRecord } from '../botOrgApi';
+import type { TopicMemberStatus } from '../composables/topicMemberStore.ts';
 
 const { t } = useI18n();
 
@@ -17,12 +18,28 @@ const props = defineProps({
   sidebarOpen: { type: Boolean, default: true },
   /** 壳层的只读判定（topic.state==='archived' 或对应会话已归档）——头与正文只读条必须一致 */
   readOnly: { type: Boolean, default: false },
+  /** 群成员（右栏同一份数据；话题头成员条） */
+  members: { type: Array as PropType<BotRecord[]>, default: () => [] },
+  /** 成员最新运行状态（botId → status）；缺省 = 待命 */
+  memberStatuses: {
+    type: Object as PropType<Record<string, { status: TopicMemberStatus }>>,
+    default: () => ({}),
+  },
 });
 const emit = defineEmits<{
   (e: 'toggle-sidebar'): void;
   (e: 'archive'): void;
   (e: 'toast', message: string): void;
 }>();
+
+/** 成员状态词：无运行记录显示待命 */
+function stateOf(botId: string): TopicMemberStatus | 'standby' {
+  return props.memberStatuses[botId]?.status ?? 'standby';
+}
+function stateText(botId: string): string {
+  const state = stateOf(botId);
+  return state === 'standby' ? t('botOrg.side.standby') : t(`botOrg.member.${state}`);
+}
 
 const archived = () => props.readOnly || props.topic.state === 'archived';
 
@@ -53,6 +70,20 @@ function onArchive(): void {
       <button class="archive-btn" data-test="topic-archive" @click="onArchive">{{ t('botOrg.topic.archive') }}</button>
     </div>
     <div class="obj">{{ t('botOrg.topic.objective') }}<b>{{ topic.objective }}</b></div>
+    <!-- 成员条（P4b）：状态随 topic.memberStatus 实时更新，queued（无 agentId）也显示 -->
+    <div v-if="members.length" class="member-strip" data-test="topic-members">
+      <span
+        v-for="m in members"
+        :key="m.botId"
+        class="member-chip"
+        :data-status="stateOf(m.botId)"
+        :data-test="`topic-member-${m.botId}`"
+      >
+        <span class="dot" :class="stateOf(m.botId)"></span>
+        <span class="chip-name">{{ m.name }}</span>
+        <span class="chip-state">{{ stateText(m.botId) }}</span>
+      </span>
+    </div>
   </div>
 </template>
 
@@ -68,4 +99,19 @@ function onArchive(): void {
 .side-toggle.on { color: var(--brand); border-color: var(--brand); }
 .obj { font-size: 11px; color: var(--muted-foreground); margin-top: 4px; }
 .obj b { color: var(--foreground); font-weight: 500; }
+.member-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.member-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 1px 8px 1px 6px; font-size: 10.5px; background: var(--card);
+}
+.member-chip .chip-name { color: var(--foreground); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-chip .chip-state { color: var(--muted-foreground); }
+.member-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); flex: none; }
+.member-chip .dot.running { background: var(--brand-accent); animation: chip-pulse 1.2s ease-in-out infinite; }
+.member-chip .dot.queued { background: #d97706; }
+.member-chip .dot.completed { background: #16a34a; }
+.member-chip .dot.failed { background: var(--destructive); }
+.member-chip .dot.stopped { background: var(--muted-foreground); }
+@keyframes chip-pulse { 50% { opacity: 0.35; } }
 </style>

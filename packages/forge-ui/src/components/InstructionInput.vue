@@ -19,7 +19,7 @@ import {
   SOURCE_LABELS,
 } from '../utils/slashCommand';
 import { baseName, isImagePath } from '../attachmentText';
-import { detectAtContext, filterAtFiles } from '../utils/atCompletion';
+import { detectAtContext, filterAtFiles, detectMentionContext, filterMentionCandidates } from '../utils/atCompletion';
 import { shouldConvertPasteToFile } from '../utils/pasteText';
 import { draftKeyOf, loadDraft, saveDraft } from '../utils/composerDrafts';
 import { prependQueuedText } from '../utils/prependQueuedText';
@@ -68,6 +68,11 @@ const props = defineProps<{
   commitEntry?: boolean;
   /** 归档只读（P3b）：归档会话禁用输入与发送，服务端 1007 兜底 */
   archivedReadonly?: boolean;
+  /**
+   * @ 成员候选（P4b，群话题）：participants ∩ 群成员、不含管理员。
+   * 传入时 @ 浮窗列出成员（选中插入 `@名字`）；不传走原有 @ 文件补全。
+   */
+  mentionCandidates?: Array<{ botId: string; name: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -473,6 +478,7 @@ function onInput(): void {
   }
   void refreshSlashPanel(true);
   void refreshAtPanel(true);
+  refreshMentionPanel(true);
 }
 
 // ===== CV-S08：斜杠命令浮窗逻辑 =====
@@ -533,6 +539,7 @@ async function refreshSlashPanel(resetIndex: boolean): Promise<void> {
 function onCursorMove(): void {
   if (commandPanelOpen.value) void refreshSlashPanel(false);
   if (atPanelOpen.value) void refreshAtPanel(false);
+  if (mentionPanelOpen.value) refreshMentionPanel(false);
 }
 
 /** ↑↓ 高亮循环导航（首↔末） */
@@ -594,6 +601,7 @@ function onBlur(): void {
   focused.value = false;
   commandPanelOpen.value = false;
   atPanelOpen.value = false;
+  mentionPanelOpen.value = false;
 }
 
 // ===== @ 弹文件补全（CV-S01 扩展 v3.30：与附件 @路径行协议闭环） =====
@@ -694,6 +702,64 @@ function atItemParts(p: string): { name: string; dir: string } {
   return { name, dir };
 }
 
+// ===== @ 成员候选（P4b 群话题：与文件补全共用浮窗样式，互斥显示） =====
+/** 成员浮窗开关 */
+const mentionPanelOpen = ref(false);
+/** 过滤后的成员候选 */
+const mentionFiltered = ref<Array<{ botId: string; name: string }>>([]);
+/** 当前高亮索引 */
+const mentionHighlight = ref(0);
+
+/** 按光标处 @ 上下文刷新成员浮窗（有候选才触发；全角 ＠ 同样识别） */
+function refreshMentionPanel(resetIndex: boolean): void {
+  const candidates = props.mentionCandidates;
+  if (candidates === undefined || candidates.length === 0) {
+    mentionPanelOpen.value = false;
+    return;
+  }
+  const el = textareaRef.value;
+  const caret = el ? el.selectionStart : text.value.length;
+  const ctx = detectMentionContext(text.value, caret);
+  if (!ctx.active) {
+    mentionPanelOpen.value = false;
+    return;
+  }
+  commandPanelOpen.value = false;
+  atPanelOpen.value = false;
+  mentionPanelOpen.value = true;
+  mentionFiltered.value = filterMentionCandidates(candidates, ctx.filter);
+  if (resetIndex) {
+    mentionHighlight.value = 0;
+  } else if (mentionHighlight.value >= mentionFiltered.value.length) {
+    mentionHighlight.value = Math.max(0, mentionFiltered.value.length - 1);
+  }
+}
+
+function moveMentionHighlight(dir: number): void {
+  const n = mentionFiltered.value.length;
+  if (n === 0) return;
+  mentionHighlight.value = (mentionHighlight.value + dir + n) % n;
+}
+
+/** 选中成员：把 [atStart, caret) 的 @token 替换成 `@名字 `（继续打字不粘连） */
+function applyMention(item: { botId: string; name: string }): void {
+  const el = textareaRef.value;
+  const caret = el ? el.selectionStart : text.value.length;
+  const ctx = detectMentionContext(text.value, caret);
+  const atStart = ctx.active ? ctx.atStart : caret;
+  const insertion = `@${item.name} `;
+  text.value = text.value.slice(0, atStart) + insertion + text.value.slice(caret);
+  mentionPanelOpen.value = false;
+  autoGrow();
+  nextTick(() => {
+    const pos = atStart + insertion.length;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    }
+  });
+}
+
 // ===== 上边沿拖拽调整输入框高度（单窗口 / 多窗口通用） =====
 // 上限：避免把消息区挤没 / 输入框挤出屏幕
 const RESIZE_MAX = 320;
@@ -761,6 +827,30 @@ watch(
 );
 
 function onKeydown(ev: KeyboardEvent): void {
+  if (!ev.isComposing && mentionPanelOpen.value) {
+    // 成员 @ 浮窗打开期间消费导航/选择/关闭键（与文件 @ 浮窗互斥）
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      moveMentionHighlight(1);
+      return;
+    }
+    if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      moveMentionHighlight(-1);
+      return;
+    }
+    if (ev.key === 'Enter' || ev.key === 'Tab') {
+      ev.preventDefault();
+      const item = mentionFiltered.value[mentionHighlight.value];
+      if (item) applyMention(item);
+      return;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      mentionPanelOpen.value = false;
+      return;
+    }
+  }
   if (!ev.isComposing && atPanelOpen.value) {
     // @ 浮窗打开期间消费导航/选择/关闭键，避免误触发消息发送
     if (ev.key === 'ArrowDown') {
@@ -1896,6 +1986,31 @@ watch(
           </span>
           <span class="at-name">{{ atItemParts(p).name }}</span>
           <span v-if="atItemParts(p).dir" class="at-dir">{{ atItemParts(p).dir }}</span>
+        </span>
+      </button>
+    </div>
+
+    <!-- @ 成员候选浮窗（P4b 群话题）：只列 participants ∩ 群成员、不含管理员；
+         选中插入 @名字，发送仍走 conversation/sendMessage（不调 topic/dispatch） -->
+    <div
+      v-if="mentionPanelOpen"
+      class="slash-menu at-menu mention-menu"
+      data-test="mention-menu"
+      @mousedown.prevent
+    >
+      <div v-if="mentionFiltered.length === 0" class="slash-empty">{{ t('input.at.noMatch') }}</div>
+      <button
+        v-for="(m, i) in mentionFiltered"
+        :key="m.botId"
+        class="slash-item at-item"
+        :class="{ highlighted: i === mentionHighlight }"
+        type="button"
+        :data-test="`mention-item-${m.botId}`"
+        @click="applyMention(m)"
+      >
+        <span class="slash-main">
+          <span class="mention-avatar" aria-hidden="true">{{ m.name.slice(0, 1) }}</span>
+          <span class="at-name">{{ m.name }}</span>
         </span>
       </button>
     </div>
@@ -3055,6 +3170,24 @@ watch(
 /* @ 文件补全条目：图标 + 文件名 + 去项目前缀的目录提示（复用 slash-menu 容器样式） */
 .at-item .slash-main {
   align-items: baseline;
+}
+/* @ 成员候选：头像与名字垂直居中对齐 */
+.mention-menu .slash-main {
+  align-items: center;
+  gap: 7px;
+}
+/* @ 成员候选：小圆头像（首字） */
+.mention-avatar {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .at-icon {
   display: inline-flex;

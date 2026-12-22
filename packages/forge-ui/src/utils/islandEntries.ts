@@ -47,15 +47,21 @@ export function buildIslandRows(input: {
   taskSnapshot: TodoSnapshot | null;
   /** 目标行/任务行的执行者；不传回退为当前引擎 1 枚（defaultIslandOwner） */
   owner?: IslandAvatar;
+  /**
+   * 任务行执行者覆盖（P4b 群话题）：宿主按会话活跃成员注入。
+   * 不传 = 与 owner 相同（普通会话 / Bot 单聊行为不变）。目标行不受它影响（契约 §4）。
+   */
+  taskOwner?: IslandAvatar;
 }): IslandRow[] {
   const owner = input.owner ?? defaultIslandOwner();
+  const taskOwner = input.taskOwner ?? owner;
   const rows: IslandRow[] = [];
   if (input.askRequest !== null) rows.push({ key: `ask:${input.askRequest.requestId}`, kind: 'ask' });
   if (input.goalRequest !== null) {
     rows.push({ key: `goal-request:${input.goalRequest.requestId}`, kind: 'goal-request' });
   }
   for (const goal of input.goals) rows.push({ key: `goal:${goal.id ?? 'null'}`, kind: 'goal', goal, owner });
-  if (summarizeIslandTasks(input.taskSnapshot).visible) rows.push({ key: 'task', kind: 'task', owner });
+  if (summarizeIslandTasks(input.taskSnapshot).visible) rows.push({ key: 'task', kind: 'task', owner: taskOwner });
   return rows;
 }
 
