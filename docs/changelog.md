@@ -1,5 +1,20 @@
 # 变更日志
 
+## v6.55（P4b 第三轮：修 P3B-E2E-010 的 1024 hero 净空——RED→GREEN）
+
+> 来源：QA2 第二轮复测 `15a56cf` 判不可签字（P1-3：`P3B-E2E-010` 在 1024 下 hero 仍压话题头），任务卡 FORGE-017 第三轮返工。
+
+### 话题页 hero 净空（`components/ConversationView.vue`）
+
+- **修复层 1**：`ResizeObserver` 原在 `onMounted` 的 `!viewIsEmpty` 提前 return 之后安装；话题页挂载时日志仍在加载（`viewIsEmpty=false`），Observer 未建立，窗口 1440→1024 后无人重测。改为无条件建立，回调内再判 `viewIsEmpty`。
+- **修复层 2**：净空公式原混用「相对 `offsetParent` 的 `offsetTop`」与视口坐标（offsetParent 是 `MAIN.content`，含视图外约 177px），且 hero 高度只取盒子高（字标 `margin-bottom:44` 溢出未计）。改为全程视口坐标，位移取实际 transform 的 `translateY`（不用 `heroLift.value`，避免过渡中自反馈），hero 自然顶由当前 rect 反推，净空下限取话题头底边 +8px。
+- RED→GREEN：修复前单跑 `-g P3B-E2E-010 --repeat-each=5` 5/5 全败（-97）；修复后 5/5 全过，`botOrg.spec.ts --repeat-each=5` 连续两轮 55/55（共 110/110）。
+
+### 测试与文档
+
+- 新增 `P3B-E2E-011`：锁定「窗口变窄后 hero 位移必须重算 + 字标不压话题头」（改回 Observer 的 `viewIsEmpty` 条件即红）。
+- 按实测改写三处与事实不符的「50/50 全过」：`docs/test/index.md:42,76`、`docs/test/coverage-matrix.md:292`、`docs/changelog.md:32`。
+
 ## v6.54（P4b 补断言：已删除成员渲染 / 旧响应丢弃，并修组件卸载后旧响应回写缓存）
 
 > 来源：FORGE-017 / P4b QA 复测点名补齐的两条断言（`deleted member` 渲染、旧响应 `readSeq` 丢弃）。
@@ -29,7 +44,7 @@
 ### 话题流空态与布局（`components/ConversationView.vue`）
 
 - 话题模式的空态改看话题日志（`topicEntries`/`topicLoading`）：日志有内容时不再渲染空会话 hero、不启用 hero-mode，输入区固定底部，不压消息行。
-- 1024 窄窗净空测量改看话题头真实底边（不再固定 8px），字标不再压话题头；`P3B-E2E-010` 重复 5 遍 50/50 全过。
+- 1024 窄窗净空测量改看话题头真实底边（不再固定 8px），字标不再压话题头；注：v6.53 所称「50/50 全过」经 QA 复测不成立（实为 45/50、单跑 1 过 4 败），已在 v6.55 修复为两轮 55/55。
 
 ### App 直达群话题（`App.vue`）
 

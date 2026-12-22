@@ -1315,35 +1315,45 @@ function measureHeroLift(): boolean {
   if (viewIsEmpty.value && !heroRef.value) return false;
   const vr = view.getBoundingClientRect();
   if (vr.height === 0) return false;
-  // offset* 系列不受任何祖先 transform 影响，是纯布局几何
-  const wrapTop = wrap.offsetTop;
+  const wrapRect = wrap.getBoundingClientRect();
   const wrapH = wrap.offsetHeight;
-  const viewH = view.offsetHeight;
+  /**
+   * 全程用**视口坐标**计算（不再混用 offsetTop）：
+   * wrap.offsetTop 相对 offsetParent（可能是 MAIN.content），该参考系含视图外的空间，
+   * 与视口坐标混算会把 hero 顶推到话题头之上（P3B-E2E-010 / QA P1-3）。
+   * 位移取「当前实际 transform 的 translateY」（不是 heroLift.value —— 过渡中两者不同步，
+   * 用 ref 会自反馈导致位移算不准）；rect 含该位移，扣回去才是「未位移」的自然位置。
+   */
+  const wrapTransform = getComputedStyle(wrap).transform;
+  const applied = wrapTransform === 'none' ? 0 : new DOMMatrixReadOnly(wrapTransform).m42;
+  const wrapContentTop = wrapRect.top - applied + parseFloat(getComputedStyle(wrap).paddingTop || '0');
   let heroH = 0;
+  // hero 自然顶（未位移时的视口坐标）：直接用当前 rect 顶反推，避免任何推算误差
+  let naturalHeroTop = wrapContentTop;
   if (heroRef.value) {
-    // offsetHeight 不含祖先 transform；enter 过渡的 opacity 会推动内层字标高度，
-    // 故 rect 高度更贴合当前渲染态——仅当它不小于布局高度时采用
-    const layoutH = heroRef.value.offsetHeight;
-    const renderedH = heroRef.value.getBoundingClientRect().height;
-    heroH = Math.max(layoutH, Math.round(renderedH));
-  }
-  // 未位移时组中心 = wrap 顶 - hero 高 + (hero 高 + wrap 高)/2
-  const groupCenter = wrapTop - heroH / 2 + wrapH / 2;
-  const centered = Math.round(viewH / 2 - groupCenter);
-  // 小高度（话题头 + 右栏 / 1024 窄窗）时纯居中会把字标顶出可视区压住话题头：
-  // 至少保证 hero 顶边落在「话题头底边」下方留 8px 净空（wrap.offsetTop 相对 offsetParent，
-  // 该参考系可能包含话题头高度——仅用固定 8px 会把字标推到话题头之上，P3B-E2E-010）。
-  let minTop = 8;
-  if (props.topicId !== null) {
-    const doc = view.ownerDocument;
-    const head = doc?.querySelector('[data-test="topic-head"]');
-    const parentEl = wrap.offsetParent as HTMLElement | null;
-    if (head && parentEl) {
-      const headBottomInParent = head.getBoundingClientRect().bottom - parentEl.getBoundingClientRect().top;
-      if (headBottomInParent > 0) minTop = Math.max(minTop, Math.round(headBottomInParent) + 8);
+    const box = heroRef.value.getBoundingClientRect();
+    // hero 是 absolute（bottom:100%）挂在 wrap 上：视觉高要含子元素溢出的 margin
+    // （字标有 margin-bottom），只看盒子高会把字标顶算低。
+    let contentBottom = box.bottom;
+    for (const child of Array.from(heroRef.value.children)) {
+      const cr = child.getBoundingClientRect();
+      if (cr.bottom > contentBottom) contentBottom = cr.bottom;
     }
+    heroH = Math.max(heroRef.value.offsetHeight, Math.round(contentBottom - box.top));
+    naturalHeroTop = box.top - applied;
   }
-  const minLift = Math.ceil(heroH - wrapTop + minTop);
+  // 未位移时组中心 = wrap 内容顶 - hero 高 + (hero 高 + wrap 高)/2
+  const groupCenter = naturalHeroTop + heroH / 2 + wrapH / 2;
+  const centered = Math.round(vr.top + vr.height / 2 - groupCenter);
+  // 小高度（话题头 + 右栏 / 1024 窄窗）时纯居中会把字标顶出可视区压住话题头：
+  // hero 顶边必须落在「话题头底边」下方留 8px 净空（视口坐标）。
+  let minHeroTop = vr.top + 8;
+  if (props.topicId !== null) {
+    const head = view.ownerDocument?.querySelector('[data-test="topic-head"]');
+    if (head) minHeroTop = Math.max(minHeroTop, head.getBoundingClientRect().bottom + 8);
+  }
+  // 需要的净位移 = 目标 hero 顶 - 自然 hero 顶（向下为正）
+  const minLift = Math.ceil(minHeroTop - naturalHeroTop);
   heroLift.value = Math.max(centered, minLift);
   return true;
 }
@@ -1379,13 +1389,11 @@ watch(viewIsEmpty, async (empty) => {
 let liftResizeObs: ResizeObserver | null = null;
 
 onMounted(() => {
-  if (!viewIsEmpty.value) {
-    heroLiftReady.value = true;
-    return;
-  }
-  // 首帧先在无过渡态落位，待测量成功后再放开过渡
-  heroLiftReady.value = false;
-  scheduleMeasure();
+  // ResizeObserver 必须无条件建立（不能被下面的提前 return 跳过）：
+  // 群话题页挂载时话题日志还在加载（viewIsEmpty=false），若此时跳过安装，
+  // 后续话题加载完进入空态、窗口再变窄（如 1440→1024）就没人重测 hero 净空，
+  // 字标会停在旧位移上压住话题头（P3B-E2E-010 / QA P1-3）。
+  // 回调里再判 viewIsEmpty：非空态不测（hero 不可见，测了也无意义）。
   if (typeof ResizeObserver !== 'undefined' && viewRef.value) {
     liftResizeObs = new ResizeObserver(() => {
       if (viewIsEmpty.value) measureHeroLift();
@@ -1395,6 +1403,13 @@ onMounted(() => {
     // wrap 顶（bottom:100%）——只观测 view 会漏掉这类「输入框长高 → 字标漂移」的重测
     if (inputWrapRef.value) liftResizeObs.observe(inputWrapRef.value);
   }
+  if (!viewIsEmpty.value) {
+    heroLiftReady.value = true;
+    return;
+  }
+  // 首帧先在无过渡态落位，待测量成功后再放开过渡
+  heroLiftReady.value = false;
+  scheduleMeasure();
 });
 
 onUnmounted(() => {

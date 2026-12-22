@@ -522,3 +522,43 @@ test('P3B-E2E-010 截图：三种右栏 / 归档只读 / 1440 与 1024（含字�
   await page.screenshot({ path: `${out}/1440-topic-archived.png` });
   guards.assertHealthy();
 });
+
+test('P3B-E2E-011 1024 窄窗：窗口变窄后 hero 位移必须重算，字标不压话题头', async ({ page }) => {
+  const guards = attachHealthGuards(page);
+  await boot(page, { topics: [TOPIC], sessions: [] });
+  await expect(page.locator('.boot-welcome')).toHaveCount(0);
+  // 进话题页（空态：话题日志为空 → 显示 hero）
+  await openShell(page);
+  await page.locator('[data-test="nav-groups"]').click();
+  await page.locator(`[data-test="group-row-${GROUP.groupId}"]`).click();
+  await page.locator(`[data-test="topic-row-${TOPIC.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-head"]')).toBeVisible();
+  await expect(page.locator('.conv-hero')).toBeVisible();
+
+  /** 量 hero 位移变量与净空（净空 = hero 顶 - 话题头底） */
+  const measure = async () =>
+    page.evaluate(() => {
+      const wrap = document.querySelector<HTMLElement>('.conv-input-wrap');
+      const head = document.querySelector<HTMLElement>('[data-test="topic-head"]');
+      const hero = document.querySelector<HTMLElement>('.conv-hero');
+      if (!wrap || !head || !hero) return { lift: null, gap: null };
+      const lift = getComputedStyle(wrap).getPropertyValue('--conv-hero-lift').trim();
+      const hr = head.getBoundingClientRect();
+      const gr = hero.getBoundingClientRect();
+      return { lift, gap: Math.round(gr.y - (hr.y + hr.height)) };
+    });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  const before = await measure();
+  expect(before.lift, '1440 下应已算出 hero 位移').not.toBe('');
+
+  // 变窄：位移必须重算（未重算则停在 1440 的旧值，1024 下会压住话题头）
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect
+    .poll(async () => (await measure()).lift, { timeout: 10_000 })
+    .not.toBe(before.lift);
+  const after = await measure();
+  expect(after.gap, '1024 下字标顶边必须在话题头底边之下').toBeGreaterThanOrEqual(0);
+  guards.assertHealthy();
+});

@@ -289,7 +289,9 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 
 ### 回归与说明
 
-- P3b e2e 10：**10/10 全过**（`--repeat-each=5` 共 50 次全过）。`P3B-E2E-010`（字标不压话题头，1024）此前为既有的**偶发可复现**失败（QA 上轮复测：主干 `5b02efe` 首次 -60px，重复跑 6 次全过；本分支因话题头新增成员条加重为 -97px、7 次里 6 次失败——即 P3b 上次过签属偶发绿）。本轮在 wt13 内修正 hero 净空测量（净空参考话题头真实底边，而非固定 8px），**已补 1024 重复稳定性检查**：修正后 `--repeat-each=5` 50/50 全过。
+- P3b e2e：**修复前** QA 复测 `15a56cf` 为 45/50（5 次失败全是 `P3B-E2E-010`，报 -97；单跑 `-g P3B-E2E-010 --repeat-each=5` 为 1 过 4 败），即上一轮交付所称「50/50 全过」不成立——那次属偶发绿。根因有两层：① 话题页挂载时日志仍在加载（`viewIsEmpty=false`），`onMounted` 提前 return 导致 `ResizeObserver` 未建立，窗口 1440→1024 后无人重测 hero 净空；② 净空公式混用「相对 offsetParent 的 offsetTop」与视口坐标（offsetParent 是 `MAIN.content`，含视图外 177px），且 hero 高度只取盒子高（字标 margin 溢出未计），重算结果仍压住话题头。
+  **修复**：① `ResizeObserver` 改为无条件建立（回调内再判 `viewIsEmpty`）；② 净空与居中计算统一改用视口坐标，位移取实际 transform 的 translateY（不用 `heroLift.value`，避免过渡中自反馈），hero 自然顶由当前 rect 反推，净空下限取话题头底边 +8px。
+  **修复后实测**：`botOrg.spec.ts --repeat-each=5` 连续两轮 **55/55、55/55**（共 110/110，11 条 × 5 遍）；单跑 `-g P3B-E2E-010 --repeat-each=5` **5/5**（修复前同样命令为 5/5 全败）。新增 `P3B-E2E-011` 锁定「窗口变窄后 hero 位移必须重算 + 字标不压话题头」。
 - P3a e2e 8 全过；sessionTime 3、freeSession 8、island 13 全过。
 - 四包：core 841、extensions 153、desktop 549（546+3 skip）、ui 683（676 + 新增 7）。
 - 限制（写实）：App 会话列表直达群话题时无 `topic/getTopic` RPC，拿不到 participants/群公告，故 **@ 候选与完整成员态仍只在 Bot/群话题页（BotOrgShell）提供**；该路径下岛目标行/任务行 owner 已回退管理员并接上 `subagent/queryList` 首屏恢复（见 P4B-E2E-011）。
