@@ -219,6 +219,9 @@ export class TopicService {
    * 结论正文（契约 §3.6.4）：写群记忆前把换行折叠为空格、连续空白压成一个并 trim，
    * 成为一条单行记忆；`topics.conclusion` 仍保存用户原文（含换行）。折叠后 >300 字
    * 返回 1008 且话题保持 open、不写盘；memoryStore 的错误码原样透传。
+   *
+   * 落盘异常（`saveTopic`/`saveSession` 抛错）向上抛，由 RPC 层转 5000 信封
+   * （`topicMethods.archiveTopic`）：UI 不能收到 reject，否则会卡在「归档中」。
    */
   async archive(topicId: string, conclusion: string): Promise<TopicResult<ArchiveTopicData>> {
     const id = this.normalizeId(topicId);
@@ -248,40 +251,40 @@ export class TopicService {
     // 原文（可含换行）保存进 topics.conclusion；记忆正文折叠成单行
     const original = typeof conclusion === 'string' ? conclusion : '';
     const oneLine = original.replace(/\r\n|\r|\n/g, ' ').replace(/\s+/g, ' ').trim();
+    // 300 字按正文口径计：与 memoryStore 的 createEntry 一致，先剥行首 `- ` 再判长
+    // （落盘时 memoryStore 会补回 `- `，用户结论本身带 `- ` 不应占额度）
+    const body = oneLine.startsWith('- ') ? oneLine.slice(2) : oneLine;
+    if (body.length > 300) {
+      return {
+        ok: false,
+        code: 1008,
+        message: '参数错误：归档结论折叠为单行后超过 300 字，请缩短结论',
+        data: { reason: 'conclusion-too-long' },
+      };
+    }
+    // 半归档对账（P5a）：上次可能已写记忆却没落盘归档，命中就不再追加。
+    // memoryAppended 口径 =「归档后群记忆里存在该话题的 archive 条目」（设计 v2 §5），
+    // 所以空结论也要对账：此前失败尝试已写入时仍算写了记忆。
     let memoryAppended = false;
-    if (oneLine !== '') {
-      // 300 字按正文口径计：与 memoryStore 的 createEntry 一致，先剥行首 `- ` 再判长
-      // （落盘时 memoryStore 会补回 `- `，用户结论本身带 `- ` 不应占额度）
-      const body = oneLine.startsWith('- ') ? oneLine.slice(2) : oneLine;
-      if (body.length > 300) {
+    if (await this.hasArchiveEntry(topic)) {
+      memoryAppended = true;
+    } else if (oneLine !== '') {
+      const appended = await this.memory.appendSession(topic.sessionId, {
+        text: oneLine,
+        source: 'archive',
+        topic: topic.topicId,
+      });
+      if (!appended.ok) {
+        // memoryStore 的错误码（1001/1008/1009…）原样透传，不改码；
+        // 1008 分两类：正文已 ≤300，这里只可能是容量，标 memory-full
         return {
           ok: false,
-          code: 1008,
-          message: '参数错误：归档结论折叠为单行后超过 300 字，请缩短结论',
-          data: { reason: 'conclusion-too-long' },
+          code: appended.code,
+          message: appended.message,
+          ...(appended.code === 1008 ? { data: { reason: 'memory-full' as const } } : {}),
         };
       }
-      // 半归档对账（P5a）：上次可能已写记忆却没落盘归档，命中就不再追加
-      if (await this.hasArchiveEntry(topic)) {
-        memoryAppended = true;
-      } else {
-        const appended = await this.memory.appendSession(topic.sessionId, {
-          text: oneLine,
-          source: 'archive',
-          topic: topic.topicId,
-        });
-        if (!appended.ok) {
-          // memoryStore 的错误码（1001/1008/1009…）原样透传，不改码；
-          // 1008 分两类：正文已 ≤300，这里只可能是容量，标 memory-full
-          return {
-            ok: false,
-            code: appended.code,
-            message: appended.message,
-            ...(appended.code === 1008 ? { data: { reason: 'memory-full' as const } } : {}),
-          };
-        }
-        memoryAppended = true;
-      }
+      memoryAppended = true;
     }
 
     const nowIso = this.now().toISOString();
@@ -295,11 +298,14 @@ export class TopicService {
         console.warn(`[TopicService] beforeArchive hook failed: ${topic.topicId}`, err);
       }
     }
+    // 钩子可能释放认领（runtime.beforeArchive 会改 topic.claims）：
+    // 落盘前重读一次，别用旧快照把释放覆盖回去
+    const afterHook = this.store.getTopic(id) ?? topic;
     const archived: TopicRecord = {
-      ...topic,
+      ...afterHook,
       state: 'archived',
       archivedAt: nowIso,
-      conclusion: original === '' ? topic.conclusion : original,
+      conclusion: original === '' ? afterHook.conclusion : original,
     };
     this.store.saveTopic(archived);
     const session = this.store.getSession(topic.sessionId);

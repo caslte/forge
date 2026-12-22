@@ -251,7 +251,7 @@ test('P3B-E2E-003 群页 → 话题页：右栏成员=群成员（非全量 Bot�
   guards.assertHealthy();
 });
 
-test('P3B-E2E-004 「完成并归档」只做入口占位：点击提示 P5，不静默假归档', async ({ page }) => {
+test('P3B-E2E-004 「完成并归档」打开真入口对话框：确认前不调用归档', async ({ page }) => {
   const guards = attachHealthGuards(page);
   await boot(page);
   await page.evaluate(() => {
@@ -262,7 +262,9 @@ test('P3B-E2E-004 「完成并归档」只做入口占位：点击提示 P5，�
   });
   await openTopic(page, TOPIC.topicId);
   await page.locator('[data-test="topic-archive"]').click();
-  await expect(page.locator('.toast')).toContainText('P5');
+  // P5a：入口接成真对话框（不再是 P5 占位提示）
+  await expect(page.locator('[data-test="archive-dialog"]')).toBeVisible();
+  await expect(page.locator('[data-test="archive-conclusion"]')).toBeVisible();
   await expect(page.locator('[data-test="topic-state"]')).toContainText('进行中');
   expect(await page.evaluate(() => Boolean((window as unknown as { __archived?: boolean }).__archived))).toBe(false);
   guards.assertHealthy();

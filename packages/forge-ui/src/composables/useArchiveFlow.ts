@@ -46,6 +46,8 @@ export interface ArchiveFlow {
   notice: Ref<string>;
   /** 失败后建议回群页（1002） */
   backToGroup: Ref<boolean>;
+  /** 5000 后需要重拉话题校正（设计 v2 §3：5000 → 行内 + 重拉） */
+  needsRefresh: Ref<boolean>;
   /** 成功时结论是否写入群记忆（渲染完成文案用） */
   doneMemory: Ref<boolean>;
   open(topicId: string, initial?: string): void;
@@ -76,6 +78,7 @@ export function useArchiveFlow(deps: ArchiveFlowDeps): ArchiveFlow {
   const errorMessage = ref('');
   const notice = ref('');
   const backToGroup = ref(false);
+  const needsRefresh = ref(false);
   const doneMemory = ref(false);
 
   let topicId: string | null = null;
@@ -101,6 +104,7 @@ export function useArchiveFlow(deps: ArchiveFlowDeps): ArchiveFlow {
     errorMessage.value = '';
     notice.value = '';
     backToGroup.value = false;
+    needsRefresh.value = false;
     doneMemory.value = false;
     state.value = 'ready';
   }
@@ -124,6 +128,7 @@ export function useArchiveFlow(deps: ArchiveFlowDeps): ArchiveFlow {
     errorReason.value = null;
     errorMessage.value = '';
     slow.value = false;
+    needsRefresh.value = false;
     slowTimer = setTimer(() => {
       slowTimer = undefined;
       if (gen === generation) slow.value = true;
@@ -145,11 +150,13 @@ export function useArchiveFlow(deps: ArchiveFlowDeps): ArchiveFlow {
       return;
     }
     backToGroup.value = outcome.code === 1002;
+    // 5000（落盘异常）：行内错误 + 重拉话题校正（真实状态以重拉为准）
+    needsRefresh.value = outcome.code === 5000;
     errorCode.value = outcome.code ?? null;
     errorReason.value = outcome.reason ?? null;
     errorMessage.value = outcome.message ?? '';
     state.value = 'error';
   }
 
-  return { state, conclusion, slow, errorCode, errorReason, errorMessage, notice, backToGroup, doneMemory, open, close, confirm };
+  return { state, conclusion, slow, errorCode, errorReason, errorMessage, notice, backToGroup, needsRefresh, doneMemory, open, close, confirm };
 }

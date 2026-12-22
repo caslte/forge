@@ -6,6 +6,7 @@
  * - P5-E2E-003 归档失败不假归档、可重试
  * - P5-E2E-004 别处已归档（1007）→ 关闭 + 提示 + 刷新为只读
  * - P5-E2E-005 1024 窄窗：归档结论行不压话题头
+ * - P5-E2E-006 5000 落盘异常：行内错误 + 重拉校正（不卡在「归档中」）
  *
  * 群记忆单行由 core 的 P5-INT-001（真 store）断言；mock 不写真实 MEMORY.md。
  */
@@ -58,7 +59,9 @@ function mkSession(id: string, alias: string, over: Record<string, unknown> = {}
 interface P5State {
   topic: Record<string, unknown> & { topicId: string; sessionId: string; state: string; conclusion?: string | null };
   archiveCalls: Array<{ topicId: string; conclusion?: string }>;
-  archiveMode: 'ok' | '1008' | 'fail' | '1007';
+  archiveMode: 'ok' | '1008' | 'fail' | '1007' | '5000';
+  /** topic/listTopics 被拉的次数（用于断言 5000 后重拉校正） */
+  listCalls: number;
 }
 
 /** 打开应用 → 种子数据 → 安装 Bot/群/话题/日志/归档 mock（状态在 window.__p5 里可变）。 */
@@ -85,6 +88,7 @@ async function setupArchiveApp(
         },
         archiveCalls: [],
         archiveMode: 'ok',
+        listCalls: 0,
       };
       (window as unknown as { __p5: P5State }).__p5 = state;
       mock.seed('agent/queryAgentList', () =>
@@ -96,7 +100,10 @@ async function setupArchiveApp(
       mock.seed('group/getMemory', () => ok({ text: '', mtime: null, chars: 0, cap: 12000 }));
       mock.seed('memory/read', () => ok({ text: '', mtime: null }));
       mock.seed('subagent/queryList', () => ok({ subagents: [] }));
-      mock.seed('topic/listTopics', () => ok({ topics: [{ ...state.topic }] }));
+      mock.seed('topic/listTopics', () => {
+        state.listCalls += 1;
+        return ok({ topics: [{ ...state.topic }] });
+      });
       mock.seed('topic/getMessages', (p: Record<string, unknown>) => {
         const all = (opts.log ?? []) as Array<{ seq: number }>;
         const after = Number(p.afterSeq ?? 0);
@@ -115,6 +122,7 @@ async function setupArchiveApp(
         const mode = state.archiveMode;
         if (mode === '1008') return { code: 1008, message: '超长', data: { reason: 'conclusion-too-long' } };
         if (mode === 'fail') return { code: 1009, message: '文件已被改过，请重读后再保存' };
+        if (mode === '5000') return { code: 5000, message: '归档失败：disk full' };
         if (mode === '1007') {
           state.topic.state = 'archived';
           state.topic.archivedAt = new Date().toISOString();
@@ -165,16 +173,22 @@ test('P5-E2E-001 完成并归档：手填结论 → 确认 → 只读 → 回群
   await expect(page.locator('[data-test="archive-done"]')).toBeVisible();
   const calls = await archiveCalls(page);
   expect(calls).toEqual([{ topicId: TOPIC.topicId, conclusion: '结论一\n补充一句' }]);
+  // 继续新话题：回群页并直接打开建话题框（不自动新建、不预填）
+  await page.locator('[data-test="archive-next"]').click();
+  await expect(page.locator('[data-test="group-page"]')).toBeVisible();
+  await expect(page.locator('[data-test="topic-title"]')).toBeVisible();
+  await expect(page.locator('[data-test="topic-title"]')).toHaveValue('');
+  await page.locator('.overlay .dialog-close').click();
   // 回群页：话题进「已归档」列表
-  await page.locator('[data-test="archive-close"]').click();
   await expect(page.locator(`[data-test="topic-row-archived-${TOPIC.topicId}"]`)).toBeVisible();
   // 已归档话题只读 + 结论可回看
   await page.locator(`[data-test="topic-row-archived-${TOPIC.topicId}"]`).click();
   await expect(page.locator('[data-test="topic-state"]')).toContainText('已归档');
   await expect(page.locator('[data-test="topic-conclusion"]')).toContainText('结论一');
   await expect(page.locator('[data-test="topic-archive"]')).toHaveAttribute('aria-disabled', 'true');
-  // 返回群页后「继续新话题」直接打开建话题框
-  await page.locator('[data-test="bot-org-entry"]').click();
+  // 只读态：输入禁用 + 只读条
+  await expect(page.locator('[data-test="readonly-banner"]')).toBeVisible();
+  await expect(page.locator('[data-test="instruction-input"]')).toBeDisabled();
   guards.assertHealthy();
 });
 
@@ -243,5 +257,25 @@ test('P5-E2E-005 1024 窄窗：归档结论行不压话题头', async ({ page })
   expect(gap, '1024 下字标顶边必须在话题头底边之下').not.toBeNull();
   expect(gap!).toBeGreaterThanOrEqual(0);
   await page.screenshot({ path: 'test-results/p5-archive-1024.png' });
+  guards.assertHealthy();
+});
+
+test('P5-E2E-006 5000 落盘异常：行内错误 + 重拉校正（不卡在「归档中」）', async ({ page }) => {
+  const guards = attachHealthGuards(page);
+  await setupArchiveApp(page);
+  await openTopicPage(page);
+  await page.locator('[data-test="topic-archive"]').click();
+  await setArchiveMode(page, '5000');
+  const before = await page.evaluate(() => (window as unknown as { __p5: P5State }).__p5.listCalls);
+  await page.locator('[data-test="archive-conclusion"]').fill('结论');
+  await page.locator('[data-test="archive-confirm"]').click();
+  // 行内错误，不是卡死
+  await expect(page.locator('[data-test="archive-error"]')).toBeVisible();
+  await expect(page.locator('[data-test="archive-archiving"]')).toHaveCount(0);
+  await expect(page.locator('[data-test="topic-state"]')).toContainText('进行中');
+  // 重拉话题校正：listTopics 被再拉一次
+  await expect
+    .poll(async () => (await page.evaluate(() => (window as unknown as { __p5: P5State }).__p5.listCalls)) > before)
+    .toBe(true);
   guards.assertHealthy();
 });

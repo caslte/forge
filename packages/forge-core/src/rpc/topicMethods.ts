@@ -123,7 +123,15 @@ export class TopicApi {
       return fail(1001, '参数错误：topicId 必须为非空字符串');
     }
     const conclusion = optionalString(params, 'conclusion') ?? '';
-    const result = await this.service.archive(topicId, conclusion);
+    let result: Awaited<ReturnType<TopicService['archive']>>;
+    try {
+      result = await this.service.archive(topicId, conclusion);
+    } catch (err) {
+      // 落盘异常（saveTopic/saveSession 抛错）不能穿到 IPC：UI 会卡在「归档中」。
+      // 按设计 v2 §5 转 5000（行内错误 + 重拉校正），话题是否已归档以重拉结果为准。
+      const detail = err instanceof Error ? err.message : String(err);
+      return fail(5000, `归档失败：${detail}`);
+    }
     // 失败带上结构化 data（1008 两类 reason，P5a）
     if (!result.ok) return fail(result.code, result.message, result.data ?? null);
     this.events.emit('topic.archived', { topic: result.data.topic });

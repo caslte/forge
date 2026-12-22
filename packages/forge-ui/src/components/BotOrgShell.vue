@@ -370,6 +370,7 @@ onUnmounted(() => {
       @archived="refreshCurrent()"
       @next-topic="onArchiveNext"
       @toast="emit('toast', $event)"
+      @refresh="refreshCurrent()"
     />
 
     <GroupCreateDialog

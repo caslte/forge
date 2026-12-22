@@ -22,16 +22,23 @@ const emit = defineEmits<{
   (e: 'archived', topicId: string): void;
   (e: 'next-topic'): void;
   (e: 'toast', message: string): void;
+  (e: 'refresh'): void;
 }>();
 
 const { t } = useI18n();
 
 const flow = useArchiveFlow({
   archive: async (topicId, conclusion) => {
-    const res = await archiveTopic(topicId, conclusion);
-    if (res.ok) return { ok: true, memoryAppended: res.data.memoryAppended };
-    const data = res.data as { reason?: string } | undefined;
-    return { ok: false, code: res.code, message: res.message, reason: data?.reason };
+    try {
+      const res = await archiveTopic(topicId, conclusion);
+      if (res.ok) return { ok: true, memoryAppended: res.data.memoryAppended };
+      const data = res.data as { reason?: string } | undefined;
+      return { ok: false, code: res.code, message: res.message, reason: data?.reason };
+    } catch (err) {
+      // 传输层异常（IPC reject 等）：转 5000，行内提示 + 重拉，不把对话框卡在「归档中」
+      const detail = err instanceof Error ? err.message : String(err);
+      return { ok: false, code: 5000, message: `归档失败：${detail}` };
+    }
   },
 });
 const { state, conclusion, slow, errorCode, errorReason, errorMessage, backToGroup, doneMemory } = flow;
@@ -61,6 +68,10 @@ watch(flow.notice, (n) => {
   if (n !== 'archived-elsewhere') return;
   emit('toast', t('botOrg.archive.movedElsewhere'));
   emit('close');
+});
+// 5000（落盘异常）：行内错误 + 重拉话题校正——真实归档状态以重拉结果为准
+watch(flow.needsRefresh, (need) => {
+  if (need) emit('refresh');
 });
 
 function onCancel(): void {

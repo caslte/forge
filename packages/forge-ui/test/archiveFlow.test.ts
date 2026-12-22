@@ -1,8 +1,8 @@
 /**
  * 「完成并归档」对话框状态机单测（FORGE-019 / P5a，设计 v2 §8）。
  *
- * U-P5-FLOW-004/005/006/007/010/011：防重复、1008 保持、1007 收敛、
- * 成功完成、1002 回群页、60s 兜底与迟到响应丢弃。
+ * U-P5-FLOW-004/005/006/007/010/011/012：防重复、1008 保持、1007 收敛、
+ * 成功完成、1002 回群页、60s 兜底与迟到响应丢弃、5000 行内 + 重拉校正。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -76,6 +76,7 @@ test('U-P5-FLOW-005 1008：保持 error、文本保留、带 reason', async () =
   assert.equal(flow.errorCode.value, 1008);
   assert.equal(flow.errorReason.value, 'conclusion-too-long');
   assert.equal(flow.conclusion.value, '我的结论');
+  assert.equal(flow.needsRefresh.value, false, '1008 不需要重拉');
 });
 
 test('U-P5-FLOW-006 1007：收敛为关闭并给一次性提示', async () => {
@@ -124,4 +125,16 @@ test('U-P5-FLOW-011 60s 兜底：未到不可关，到点可关且迟到响应�
 
 test('countConclusion：单行化并剥行首 `- `', () => {
   assert.equal(countConclusion('  - 第一行\n第二行  '), '第一行 第二行'.length);
+});
+
+test('U-P5-FLOW-012 5000：行内错误 + 请求重拉话题校正', async () => {
+  const flow = useArchiveFlow({
+    archive: async () => ({ ok: false, code: 5000, message: '归档失败：disk full' }),
+  });
+  flow.open('topic-1');
+  await flow.confirm();
+  assert.equal(flow.state.value, 'error', '不得停在 archiving');
+  assert.equal(flow.errorCode.value, 5000);
+  assert.equal(flow.errorMessage.value, '归档失败：disk full');
+  assert.equal(flow.needsRefresh.value, true, '5000 必须触发重拉校正');
 });

@@ -68,7 +68,7 @@
 |---|---|---|---|
 | `topic/createTopic` | `groupId`, `title`, `objective?`, `participants?` | `{ topic, sessionId }` | 1001 / 1002 |
 | `topic/listTopics` | `groupId` | `{ topics }` | 1001 / 1002 |
-| `topic/archiveTopic` | `topicId`, `conclusion?` | `{ topic, sessionId, memoryAppended }` | 1001 / 1002 / 1007 / 1008（记忆错误码原样透传） |
+| `topic/archiveTopic` | `topicId`, `conclusion?` | `{ topic, sessionId, memoryAppended }` | 1001 / 1002 / 1007 / 1008（记忆错误码原样透传）/ 5000（落盘异常） |
 | `topic/dispatch` | `sessionId`, `botIds[]`, `text`, `claims?` | `{ agentIds, claims }` | 1001 / 1002 / 1007 / 1010 |
 | `topic/getMessages` | `topicId`, `afterSeq?`, `limit?` | `{ entries, nextSeq, hasMore }` | 1001 / 1002 |
 
@@ -98,7 +98,11 @@
   不写），并发两次归档只 1 成功 1×1007、群记忆恰 1 条；写记忆前按 `source: archive` + `topic: <id>`
   对账，命中则跳过 append 直接补归档（修复「记忆已写、saveTopic 失败」的半状态，重试不双写）；
   `saveTopic` 成功但 `saveSession` 失败时，后续归档在 1007 分支 best-effort 补 `session.archivedAt`。
-  `memoryAppended` = 归档后群记忆含该话题的 archive 条目（空结论恒 false；对账命中算 true）。
+  `memoryAppended` = 归档后群记忆含该话题的 archive 条目（**幂等口径**：对账命中算 true，
+  空结论但群记忆里已有该话题的 archive 条目也算 true；空结论且无条目才是 false）。
+- **落盘异常 → 5000（P5a）**：`saveTopic`/`saveSession` 抛错时 RPC 层捕获并返回 **5000** 信封
+  （不把异常穿到 IPC，否则 UI 会卡在「归档中」）；此时话题是否已归档以**重拉结果**为准
+  （UI 收到 5000 后行内提示 + 重拉话题校正）。
 - 随后话题 `state='archived'`、`archivedAt=now`、`conclusion=结论原文`；会话 `archivedAt=now`。
 - `conclusion` 为空串/纯空白：不写记忆（`memoryAppended=false`），仍完成归档。
 - **归档前先停成员**（P4a）：话题内有 queued/running 成员时，先停全部已 spawn 成员、清 Forge 队列、释放认领、批次标 summarized、删 runtime 文件，再归档；归档后到达的成员回执/终态/汇总注入一律丢弃。
