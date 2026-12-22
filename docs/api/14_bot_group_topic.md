@@ -157,3 +157,21 @@ UI 契约要点：
 - **群话题归档是终态（契约 §8.5）**：不提供「取消归档」，只读态以 `topic.state==='archived'` 或 `session.archivedAt` 判定，重开仍只读；`session/unarchiveSession` 对 `kind='group-topic'` 由后端返回 1007（前端不调用）。普通会话与 Bot 单聊保留「取消归档」→ `session/unarchiveSession`，成功后重拉会话列表恢复可写。
 - `topic/archiveTopic` 本轮不由 UI 调用（「完成并归档」为 P5 入口占位）。
 - **空数据防护**：列表型方法（`bot/listBots`、`group/listGroups`、`topic/listTopics`、`agent/queryAgentList`）在后端返回 `data:null` 时按空列表处理，UI 不因单次取数失败而崩页。
+
+## 7. P4b UI 消费（FORGE-017）
+
+群话题页只读消费 P4a 的日志与事件，不新增 RPC/事件。
+
+| 用途 | 调用/事件 | UI 口径 |
+|---|---|---|
+| 话题流历史 | `topic/getMessages { topicId, afterSeq?, limit? }` → `{ entries, nextSeq, hasMore }` | 首屏 `afterSeq=0`；切回按已读历史游标增量；`limit` 默认 100（上限 500），`hasMore` 时给「加载更多」；并发请求带序号，旧响应丢弃 |
+| 话题流实时 | `topic.message` | 按 `seq` 去重合并（历史页与实时事件会重叠），不整表重渲染 |
+| 成员状态 | `topic.memberStatus` | `runId` 为主键；同 runId 单调覆盖（queued→running→终态）；每个 Bot 展示最新 run，旧 run 迟到事件不抢位；`agentId:null` 的 queued 照常显示 |
+| 首屏恢复 | `subagent/queryList { sessionId }` | 只收 `agentType='bot-<botId>'` 的记录合并为恢复行；真实 `topic.memberStatus` 到达后按 `agentId` 收编，不重复建行 |
+| 岛任务行 owner | `topic.memberStatus` + `subagent.updated` | 只算 running 成员，取最新；无 running 立即回退管理员 |
+
+边界：
+
+- 产品路径的 @ 派活由主进程 `conversation/sendMessage` 内部完成；UI **不调用** `topic/dispatch`（E2E 断言无该调用）。
+- `injected:true` 行只做「系统汇总」标注，不改变日志时序。
+- 话题流只读，不提供本地伪造成员状态或日志行的入口。

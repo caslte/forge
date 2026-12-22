@@ -1,5 +1,29 @@
 # 变更日志
 
+## v6.52（群话题 UI 接入：话题流 / @ 候选 / 成员状态 / 岛 owner / 注入轮 watchdog：P4b）
+
+> 来源：P4 设计稿 v2 §6.5/§8/§10，任务卡 FORGE-017；只读消费 P4a 的日志与事件，不新增 RPC/事件。
+
+### 话题流（`components/TopicStream.vue`、`composables/useTopicStream.ts`）
+
+- 群话题页以话题日志为唯一显示源：`topic/getMessages`（`afterSeq` 增量 + `limit`/`hasMore`）+ `topic.message` 实时按 `seq` 去重；模块级缓存让切回只拉增量，请求序号防旧响应回写。
+- role 三态渲染：成员 Bot 头像 + 名字（找不到显示「已删除成员」）、管理员、用户；`injected:true` 行标「系统汇总」；分页有「加载更多」。
+
+### @ 候选与成员状态（`InstructionInput.vue`、`composables/topicMemberStore.ts`）
+
+- 群话题输入 `@`/`＠` 弹成员候选：只列 participants ∩ 群成员、不含管理员；选中插入 `@名字`；发送仍只走 `conversation/sendMessage`（UI 不调 `topic/dispatch`）。
+- 右栏成员区与话题头成员条订阅 `topic.memberStatus`：queued（agentId 可空）→ running → completed/failed/stopped；同 runId 单调覆盖、旧 run 不抢新 run；首屏用 `subagent/queryList` 恢复，按 agentId 收编不重复。
+
+### 岛 owner 与 watchdog（`utils/islandEntries.ts`、`GoalIsland.vue`、`createForgeCore.ts`）
+
+- `buildIslandRows` 新增可选 `taskOwner`：任务行 owner = 最新 running 成员，无 running 回退管理员；目标行仍用 `owner`（契约 §4）。
+- 回灌起的 custom 轮在 `injectAdmin` 期间布防主轮看门狗（无活动且仍 streaming 时真中断并复位），普通 `sendMessage` 路径不变。
+
+### 测试与文档
+
+- UI unit 676 → 683（@ 成员解析/过滤 6 条 + island taskOwner 1 条）；P4B-E2E-001~006 新增（mock-backend，5 条做过改坏→红→还原→绿）。
+- 文档：PRD 15 §7（AC-BG-027~032）、API 14 §7、测试矩阵 P4b 段、test/index、本 changelog。
+
 ## v6.51（群话题运行时：派活 / @ 路由 / 成员子代理 / 话题日志与批次汇总 / 群共享注入 / 归档停成员 / 重启恢复：P4a）
 
 > 来源：P4 设计稿 v2（`P4-design-20261222.md`）与 P0 契约冻结修订（§2.1、§2.4、§3.1、§3.3、§3.4、§6-1、§6-4）。
