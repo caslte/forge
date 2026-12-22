@@ -548,6 +548,21 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
         `[createForgeCore] main turn watchdog fired (session=${sessionId}, timeoutMs=${mainTurnWatchdogMs})`,
       );
       void conversationService.cancelStream(sessionId); // 真中断：abort pi run + 状态置 canceled
+      // P4b（P2-2）：看门狗真中断时，在话题流写一条可见的超时提示行，不再只有 console.warn。
+      // 仅群话题会话有 topicId；普通会话无 topicId 自然跳过——普通 sendMessage 的看门狗行为不变。
+      const topicId = topicIdOfSession(sessionId);
+      if (topicId !== null) {
+        void topicLog
+          .append(topicId, {
+            role: 'admin',
+            injected: true,
+            text: '[系统] 本轮长时间无响应，已自动停止。',
+            sourceSessionId: sessionId,
+          })
+          .then((res) => {
+            if (res.ok) eventBus.emit('topic.message', { topicId, sessionId, ...res.entry });
+          });
+      }
     }, tickMs);
     mainTurnWatchdogs.set(sessionId, timer);
   };

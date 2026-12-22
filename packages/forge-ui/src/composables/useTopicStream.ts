@@ -104,7 +104,10 @@ export function useTopicStream(getTopicId: () => string | null): {
       entries.value = mergeEntries(entries.value, list);
       hasMore.value = res.hasMore === true;
       error.value = null;
-      const cursor = entries.value.reduce((max, e) => (e.seq > max ? e.seq : max), afterSeq);
+      // 历史游标只由**本页分页**推进：nextSeq 是本次返回页最后一条的 seq。
+      // 不能用合并后的 entries 取最大 seq —— 实时事件（如 seq150）会把它推过
+      // 尚未读取的历史页（101..149），loadMore 于是从 150 续读，造成永久漏条。
+      const cursor = Math.max(afterSeq, res.nextSeq ?? afterSeq);
       cache.set(topicId, { entries: entries.value, historyCursor: cursor, hasMore: hasMore.value });
     } catch (e) {
       if (mine !== loadSeq) return;

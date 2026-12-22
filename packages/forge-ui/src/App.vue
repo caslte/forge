@@ -9,7 +9,7 @@ import { useTheme } from './composables/useTheme';
 import { usePreferences, codeLayoutDegraded } from './composables/usePreferences';
 import { useCodeExplorer } from './composables/useCodeExplorer';
 import { useToast } from './composables/useToast';
-import { useTopicMembers } from './composables/topicMemberStore.ts';
+import { useTopicMembers, registerTopicSession, seedTopicMembersFromRecords } from './composables/topicMemberStore.ts';
 import type { IslandAvatar } from './utils/islandEntries.ts';
 import { startGoalCountdown, useGoalEvents } from './composables/useGoalState';
 import { useI18n } from './i18n/index.ts';
@@ -671,17 +671,63 @@ const currentSidebarBot = computed<BotRecord | null>(() => {
 const archivedSessionIds = computed(() => sessions.value.filter((s) => s.archivedAt != null).map((s) => s.sessionId));
 
 /**
- * 群话题成员状态（P4b）：会话列表里点开的群话题会话同样能显示岛任务行 owner。
- * 话题上下文（participants/群公告）只在 BotOrgShell 话题页可取，这里只做 owner。
+ * 群话题岛归属（P4b）：会话列表直达群话题时同样按契约 §4 显示——
+ * 目标行 owner = 群管理员；任务行 owner = 最新 running 成员，无 running 回退管理员。
+ * @ 候选与完整成员态仍只在 BotOrgShell 话题页提供（范围限制，矩阵写实）。
  */
-const { latestRunning: appLatestRunning } = useTopicMembers(() => currentSession.value?.topicId ?? null);
+const appTopicId = computed<string | null>(() => currentSession.value?.topicId ?? null);
+const { latestRunning: appLatestRunning } = useTopicMembers(() => appTopicId.value);
+const appAdminBot = computed<BotRecord | null>(() => {
+  const topicId = appTopicId.value;
+  if (topicId === null) return null;
+  const group = botOrgGroups.value.find((g) =>
+    (botOrgTopics.value[g.groupId] ?? []).some((t) => t.topicId === topicId),
+  );
+  if (group === undefined) return null;
+  return (
+    botOrgBots.value.find((b) => b.botId === group.adminBotId)
+    ?? sidebarBots.value.find((b) => b.botId === group.adminBotId)
+    ?? null
+  );
+});
+function toAppAvatar(bot: BotRecord | null, working: boolean): IslandAvatar | undefined {
+  if (bot === null) return undefined;
+  return { id: bot.botId, label: bot.name, ...(bot.color ? { color: bot.color } : {}), working };
+}
+const appIslandOwner = computed<IslandAvatar | undefined>(() => toAppAvatar(appAdminBot.value, false));
 const appIslandTaskOwner = computed<IslandAvatar | undefined>(() => {
   const run = appLatestRunning.value;
-  if (run === null) return undefined;
-  const bot = sidebarBots.value.find((b) => b.botId === run.botId);
-  if (bot === undefined) return undefined;
-  return { id: bot.botId, label: bot.name, ...(bot.color ? { color: bot.color } : {}), working: true };
+  if (run !== null) {
+    const member =
+      botOrgBots.value.find((b) => b.botId === run.botId)
+      ?? sidebarBots.value.find((b) => b.botId === run.botId)
+      ?? null;
+    if (member !== null) return toAppAvatar(member, true);
+  }
+  return toAppAvatar(appAdminBot.value, false);
 });
+
+/** 直达群话题：登记 会话→话题，供只带 sessionId 的子代理事件归属。 */
+watch(
+  [currentSessionId, appTopicId],
+  ([sid, tid]) => registerTopicSession(sid, tid),
+  { immediate: true },
+);
+
+/** 直达群话题：首屏/切回用 subagent/queryList 恢复在跑成员（失败保持事件驱动）。 */
+watch(appTopicId, async (topicId) => {
+  if (topicId === null) return;
+  const sessionId = currentSessionId.value;
+  if (sessionId === null) return;
+  try {
+    const res = await call<{
+      subagents: Array<{ agentId?: unknown; agentType?: unknown; status?: unknown; description?: unknown }>;
+    }>('subagent/queryList', { sessionId });
+    seedTopicMembersFromRecords(topicId, res.subagents ?? []);
+  } catch {
+    // 恢复失败不阻塞话题流（实时事件仍会增量更新）
+  }
+}, { immediate: true });
 
 /**
  * Bot 单聊右栏的 Bot 信息按需补取：启动期取过一次，若当时没有 Bot 或取数失败，
@@ -1946,6 +1992,7 @@ onUnmounted(() => {
                 :unarchive-enabled="sessionReadonly && rightSidebarKind !== 'group-topic'"
                 :topic-id="currentSession?.topicId ?? null"
                 :topic-bots="sidebarBots"
+                :island-owner="appIslandOwner"
                 :island-task-owner="appIslandTaskOwner"
                 @unarchive="unarchiveCurrentSession"
                 @model-change="onModelChange"

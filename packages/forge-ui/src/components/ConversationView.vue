@@ -439,6 +439,17 @@ const {
   loadMore: loadMoreTopicMessages,
 } = useTopicStream(() => props.topicId ?? null);
 
+/**
+ * 首屏空态判定（P4b）：话题模式只看话题日志——日志有内容或仍在加载时都不算空，
+ * 否则 FORGE 字标会盖在消息行上、输入框浮在消息区中间。
+ * 普通会话 / Bot 单聊沿用 pi 会话的 isEmpty，行为不变。
+ */
+const viewIsEmpty = computed<boolean>(() =>
+  props.topicId !== null
+    ? topicEntries.value.length === 0 && !topicLoading.value
+    : isEmpty.value,
+);
+
 /** 岛展开目标行 → 补拉目标快照（全文/已运行只在该卡展示，快照可能尚未就绪） */
 function onIslandRequestGoalSnapshot(): void {
   if (trackerGoal.value !== null) return;
@@ -1301,7 +1312,7 @@ function measureHeroLift(): boolean {
   const wrap = inputWrapRef.value;
   if (!view || !wrap) return false;
   // hero 尚未挂载（Transition 首帧可能延迟）或父级尚未布局时，先不测
-  if (isEmpty.value && !heroRef.value) return false;
+  if (viewIsEmpty.value && !heroRef.value) return false;
   const vr = view.getBoundingClientRect();
   if (vr.height === 0) return false;
   // offset* 系列不受任何祖先 transform 影响，是纯布局几何
@@ -1320,15 +1331,26 @@ function measureHeroLift(): boolean {
   const groupCenter = wrapTop - heroH / 2 + wrapH / 2;
   const centered = Math.round(viewH / 2 - groupCenter);
   // 小高度（话题头 + 右栏 / 1024 窄窗）时纯居中会把字标顶出可视区压住话题头：
-  // 至少保证 hero 顶边在视图内留 8px 净空（hero 顶 = wrapTop - heroH + lift）。
-  const minLift = Math.ceil(heroH - wrapTop + 8);
+  // 至少保证 hero 顶边落在「话题头底边」下方留 8px 净空（wrap.offsetTop 相对 offsetParent，
+  // 该参考系可能包含话题头高度——仅用固定 8px 会把字标推到话题头之上，P3B-E2E-010）。
+  let minTop = 8;
+  if (props.topicId !== null) {
+    const doc = view.ownerDocument;
+    const head = doc?.querySelector('[data-test="topic-head"]');
+    const parentEl = wrap.offsetParent as HTMLElement | null;
+    if (head && parentEl) {
+      const headBottomInParent = head.getBoundingClientRect().bottom - parentEl.getBoundingClientRect().top;
+      if (headBottomInParent > 0) minTop = Math.max(minTop, Math.round(headBottomInParent) + 8);
+    }
+  }
+  const minLift = Math.ceil(heroH - wrapTop + minTop);
   heroLift.value = Math.max(centered, minLift);
   return true;
 }
 
 /** 等首帧绘制（layout 就绪）后测量，必要时逐帧重试，直到 hero 就位。 */
 function scheduleMeasure(): void {
-  if (!isEmpty.value) return;
+  if (!viewIsEmpty.value) return;
   let tries = 0;
   const step = () => {
     if (measureHeroLift()) {
@@ -1345,7 +1367,7 @@ function scheduleMeasure(): void {
   requestAnimationFrame(step);
 }
 
-watch(isEmpty, async (empty) => {
+watch(viewIsEmpty, async (empty) => {
   if (!empty) {
     heroLift.value = 0;
     return;
@@ -1357,7 +1379,7 @@ watch(isEmpty, async (empty) => {
 let liftResizeObs: ResizeObserver | null = null;
 
 onMounted(() => {
-  if (!isEmpty.value) {
+  if (!viewIsEmpty.value) {
     heroLiftReady.value = true;
     return;
   }
@@ -1366,7 +1388,7 @@ onMounted(() => {
   scheduleMeasure();
   if (typeof ResizeObserver !== 'undefined' && viewRef.value) {
     liftResizeObs = new ResizeObserver(() => {
-      if (isEmpty.value) measureHeroLift();
+      if (viewIsEmpty.value) measureHeroLift();
     });
     liftResizeObs.observe(viewRef.value);
     // v3.85.2：wrap 自身高度也会被 models 异步回填/状态行内容推动，而 hero 锚在
@@ -1623,7 +1645,7 @@ onMounted(() => {
     <div
       ref="inputWrapRef"
       class="conv-input-wrap"
-      :class="{ 'hero-mode': isEmpty, 'hero-priming': !heroLiftReady || loadingHistory }"
+      :class="{ 'hero-mode': viewIsEmpty, 'hero-priming': !heroLiftReady || loadingHistory }"
       :style="{ '--conv-hero-lift': heroLift + 'px' }"
     >
       <!-- 目标/任务/请求面板已统一由顶部灵动岛承接（生产实现③）；旧挂载移除，组件文件保留 -->
@@ -1633,7 +1655,7 @@ onMounted(() => {
            直接移除，不走 260ms 离场淡出——否则淡出残影会与「加载历史消息」同屏。
            正常发送首条消息时 loadingHistory 为 false，过渡保留 -->
       <Transition name="conv-hero" :css="!loadingHistory">
-        <div v-if="isEmpty" ref="heroRef" class="conv-hero" :aria-label="t('chat.heroAriaLabel')">
+        <div v-if="viewIsEmpty" ref="heroRef" class="conv-hero" :aria-label="t('chat.heroAriaLabel')">
           <img class="conv-hero-wordmark wm-dark" :src="logoWordmarkDark" alt="FORGE" width="320" height="42" aria-hidden="true" draggable="false" />
           <img class="conv-hero-wordmark wm-light" :src="logoWordmarkLight" alt="FORGE" width="320" height="42" aria-hidden="true" draggable="false" />
         </div>
@@ -1648,7 +1670,7 @@ onMounted(() => {
         :project-path="props.project?.path"
         :queue-items="queueItems"
         :git-project-path="props.projectPicker?.currentPath ?? props.project?.path"
-        :commit-entry="!isEmpty"
+        :commit-entry="!viewIsEmpty"
         :archived-readonly="props.readOnly"
         :mention-candidates="props.mentionCandidates"
         @send="onSend"

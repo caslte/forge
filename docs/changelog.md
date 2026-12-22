@@ -1,5 +1,31 @@
 # 变更日志
 
+## v6.53（P4b QA 返工：历史游标竞态 / 话题流空态 / App 直达群话题 owner / 看门狗提示行 / 1024 布局稳定）
+
+> 来源：QA2 对 `d2f48d9` 的复测结论（2 条 P1 + 2 条 P2 + `P3B-E2E-010`），任务卡 FORGE-017 返工。
+
+### 话题流历史游标（`composables/useTopicStream.ts`）
+
+- 修复漏条：历史游标改用响应里的 `nextSeq`（本页最后一条的 seq），不再从合并后的 entries 取最大 seq——实时事件（如 seq150）不再把游标推过未读页，`loadMore` 不会跳过 seq101~149。
+
+### 话题流空态与布局（`components/ConversationView.vue`）
+
+- 话题模式的空态改看话题日志（`topicEntries`/`topicLoading`）：日志有内容时不再渲染空会话 hero、不启用 hero-mode，输入区固定底部，不压消息行。
+- 1024 窄窗净空测量改看话题头真实底边（不再固定 8px），字标不再压话题头；`P3B-E2E-010` 重复 5 遍 50/50 全过。
+
+### App 直达群话题（`App.vue`）
+
+- 会话列表直达群话题时补传岛目标行 owner（群管理员），任务行无 running 也回退管理员；并登记「会话→话题」、接 `subagent/queryList` 首屏恢复在跑成员。@ 候选与完整成员态仍只在 Bot/群话题页提供。
+
+### 注入轮看门狗（`createForgeCore.ts`）
+
+- 看门狗真中断回灌轮时，在话题日志写一条 `injected:true` 的可见提示行（说明本轮无响应已自动停止），不再只留控制台日志；普通会话无话题日志，行为不变。
+
+### 测试与文档
+
+- E2E P4B-E2E-001~006 → 001~011（新增竞态、hasMore 续读、切回乱序、空态、App 直达 owner 五条）；integration 新增 P4-CORE-006（watchdog 超时真中断 + 可见提示行）。
+- 文档：PRD 15 §7（AC-BG-027/030/031 修订）、API 14 §7、测试矩阵 P4b 段与反向验证（5 → 7 条）、test/index（含本轮测试用例变更说明）、本 changelog。
+
 ## v6.52（群话题 UI 接入：话题流 / @ 候选 / 成员状态 / 岛 owner / 注入轮 watchdog：P4b）
 
 > 来源：P4 设计稿 v2 §6.5/§8/§10，任务卡 FORGE-017；只读消费 P4a 的日志与事件，不新增 RPC/事件。

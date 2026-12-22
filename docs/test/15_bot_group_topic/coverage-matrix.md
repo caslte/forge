@@ -255,11 +255,17 @@
 | P4B-E2E-004 | 岛任务行 owner：无 running=管理员 → 最新 running → 回退 → 全终态立即回退管理员 | AC-BG-030 | E2E |
 | P4B-E2E-005 | 切回话题按 afterSeq 增量恢复（[0,3]），实时条目与历史页去重无重复行 | AC-BG-027 | E2E |
 | P4B-E2E-006 | 已归档话题：话题流只读可回看、输入禁用、只读条与归档徽标 | AC-BG-032 | E2E |
+| P4B-E2E-007 | 历史游标不被实时超前事件推过未读页（延迟首屏 + seq150 实时 + loadMore → afterSeq=100、150 行无缺口） | AC-BG-027 | E2E |
+| P4B-E2E-008 | hasMore 续读：afterSeq 按每页最后 seq 推进（[0,100,200]），翻到读完无重复行 | AC-BG-027 | E2E |
+| P4B-E2E-009 | 切回乱序：在途旧响应不得覆盖新话题（readSeq 防串台） | AC-BG-027 | E2E |
+| P4B-E2E-010 | 话题日志非空时无空态 hero、输入固定底部且不压消息行 | AC-BG-027 | E2E |
+| P4B-E2E-011 | App 会话列表直达群话题：目标行/任务行 owner 回退管理员（不回退 π）+ 实时 running 转成员 + `subagent/queryList` 首屏恢复 | AC-BG-030 | E2E |
+| P4-CORE-006 | 注入轮看门狗：回灌 custom 轮挂起 → 超时 canceled 恰一次 + abort 真中断 + 话题流可见提示行 | AC-BG-031 | integration |
 | U-P4B-AT-001~006 | detectMentionContext：半角/全角、中文紧邻、邮箱负向、空白/越界；filterMentionCandidates：排序/空串/无匹配/limit | AC-BG-028 | unit |
 | U-P4B-ISL-001 | buildIslandRows taskOwner 只覆盖任务行，目标行仍用 owner | AC-BG-030 | unit |
 
-计数：设计覆盖 6/6（P4b E2E 全自动化）；unit 新增 7 条（atCompletion 6 + islandEntries 1）。
-AC-BG-031（注入轮 watchdog）无独立 E2E：接入点在 desktop `injectAdmin`（布防/撤防），普通 sendMessage 的 watchdog 路径不变，由既有回归覆盖；真实注入轮在 mock 下无稳定断言，记为「已实现、未自动化」。
+计数：设计覆盖 11/11（P4b E2E 全自动化）；integration 新增 1 条（P4-CORE-006）；unit 新增 7 条（atCompletion 6 + islandEntries 1）。
+AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createForgeCore` 装配（desktop `test/topicCoreIntegration.test.ts`），断言看门狗超时真中断（canceled 恰一次 + abort ≥1）+ 话题流出现可见提示行；普通 `sendMessage` 的 watchdog 路径由 `createForgeCore.test.ts` 既有 35 条回归覆盖，未受影响。
 
 ### 反向验证（改坏→红→还原→绿）
 
@@ -270,12 +276,15 @@ AC-BG-031（注入轮 watchdog）无独立 E2E：接入点在 desktop `injectAdm
 | 3 | buildIslandRows 任务行忽略 taskOwner | P4B-E2E-004（owner 期望 阿岚 实得 管理员） | 红 → 还原 → 绿 |
 | 4 | useTopicStream 切回时用增量页替换缓存 | P4B-E2E-005（行数期望 4 实得 1） | 红 → 还原 → 绿 |
 | 5 | 话题页 ConversationView 不传只读 | P4B-E2E-006（只读条不可见） | 红 → 还原 → 绿 |
+| 6 | useTopicStream 用合并后 entries 的最大 seq 当历史游标 | P4B-E2E-007（行数期望 150 实得 101，afterSeq 期望 100 实得 150） | 红 → 还原 → 绿 |
+| 7 | App 直连群话题不传 `island-owner` | P4B-E2E-011（目标行 owner 期望 管理员 实得 π） | 红 → 还原 → 绿 |
 
 变异 1 首次未红：TOPIC_A 的 participants 未含管理员，断言空转；把管理员加入 participants 后变异必红，证明断言有效。
+变异 7 首次未红：当时目标行未渲染（缺 `goal.statusChanged` 事件），断言空转；补事件让目标行在场后变异必红（期望 管理员 实得 π）。
 
 ### 回归与说明
 
-- P3b e2e 10：9 过 1 败。`P3B-E2E-010`（字标不压话题头，1024）为**既有问题**：主干 `5b02efe` 独立复跑同样失败（hero 与话题头重叠 -60px）；本分支因话题头新增成员条略增到 -97px，同一断言、非 P4b 引入。
+- P3b e2e 10：**10/10 全过**（`--repeat-each=5` 共 50 次全过）。`P3B-E2E-010`（字标不压话题头，1024）此前为既有的**偶发可复现**失败（QA 上轮复测：主干 `5b02efe` 首次 -60px，重复跑 6 次全过；本分支因话题头新增成员条加重为 -97px、7 次里 6 次失败——即 P3b 上次过签属偶发绿）。本轮在 wt13 内修正 hero 净空测量（净空参考话题头真实底边，而非固定 8px），**已补 1024 重复稳定性检查**：修正后 `--repeat-each=5` 50/50 全过。
 - P3a e2e 8 全过；sessionTime 3、freeSession 8、island 13 全过。
 - 四包：core 841、extensions 153、desktop 549（546+3 skip）、ui 683（676 + 新增 7）。
-- 限制：AC-BG-031 watchdog 未自动化；App 会话列表直达群话题时无 `topic/getTopic` RPC，拿不到 participants/群公告（@ 候选与成员完整状态只在 Bot/群话题页提供），岛任务行 owner 仍可用。
+- 限制（写实）：App 会话列表直达群话题时无 `topic/getTopic` RPC，拿不到 participants/群公告，故 **@ 候选与完整成员态仍只在 Bot/群话题页（BotOrgShell）提供**；该路径下岛目标行/任务行 owner 已回退管理员并接上 `subagent/queryList` 首屏恢复（见 P4B-E2E-011）。

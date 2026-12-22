@@ -102,11 +102,11 @@
 
 | AC ID | 功能点 | 验收标准 |
 |---|---|---|
-| AC-BG-027 | 话题流显示源 | 群话题页以话题日志为唯一显示源：首屏/切回 `topic/getMessages`（`afterSeq` 增量、`limit` 分页、`hasMore` 可续读），实时 `topic.message` 按 `seq` 去重追加；并发请求带序号，旧响应不回写；`role` 三态渲染（成员=Bot 头像+名字，找不到 Bot 显示「已删除成员」），`injected:true` 行标「系统汇总」 |
+| AC-BG-027 | 话题流显示源 | 群话题页以话题日志为唯一显示源：首屏/切回 `topic/getMessages`（`afterSeq` 增量、`limit` 分页、`hasMore` 可续读），实时 `topic.message` 按 `seq` 去重追加；并发请求带序号，旧响应不回写；**历史游标只由历史分页的 `nextSeq` 推进，实时事件不得推进（否则超前 seq 会让 `loadMore` 跳过未读页）**；`role` 三态渲染（成员=Bot 头像+名字，找不到 Bot 显示「已删除成员」），`injected:true` 行标「系统汇总」；**话题日志非空时不得渲染空会话 hero，输入框固定底部、不压消息行** |
 | AC-BG-028 | @ 候选 | 输入框在群话题里输入 `@`/`＠` 弹出成员候选：只列「本话题 participants ∩ 当前群成员」且不含管理员；选中插入 `@名字`；发送只走 `conversation/sendMessage`，UI **不调用** `topic/dispatch` |
 | AC-BG-029 | 成员状态 | 订阅 `topic.memberStatus`（`runId` 主键、`agentId` 可空）更新右栏成员区与话题头成员条：queued（含 agentId:null）→ running → completed/failed/stopped；同 runId 单调覆盖，旧 run 的迟到事件不覆盖新 run；首屏/切回用 `subagent/queryList` 恢复在跑成员 |
-| AC-BG-030 | 岛任务行 owner | 任务行 owner = 最新 running 成员（按 startedAt 后插入序）；无 running 立即回退管理员 Bot；目标行 owner 仍为管理员（契约 §4）；普通会话/Bot 单聊回退引擎默认 |
-| AC-BG-031 | 注入轮 watchdog | 回灌起的 custom 轮同样布防主轮看门狗（无活动且仍 streaming 时真中断并复位状态）；普通 `sendMessage` 的 watchdog 行为不变 |
+| AC-BG-030 | 岛任务行 owner | 任务行 owner = 最新 running 成员（按 startedAt 后插入序）；无 running 立即回退管理员 Bot；目标行 owner 仍为管理员（契约 §4）；普通会话/Bot 单聊回退引擎默认；**App 会话列表直达群话题（不经 BotOrgShell）时同样回退管理员，并接 `subagent/queryList` 首屏恢复在跑成员**；此路径的 @ 候选与完整成员态仍只在 BotOrgShell 话题页提供 |
+| AC-BG-031 | 注入轮 watchdog | 回灌起的 custom 轮同样布防主轮看门狗（无活动且仍 streaming 时真中断并复位状态）；普通 `sendMessage` 的 watchdog 行为不变；**看门狗真中断时在话题流写一条可见提示行**（`injected:true`，说明本轮无响应已自动停止），不只留控制台日志 |
 | AC-BG-032 | 归档回看 | 已归档话题仍可回看话题流（只读），输入禁用并显示只读条；不提供「取消归档」 |
 
 UI 约定：`[系统汇总]` 采用渲染标注（按 `injected:true`），不改 P4a 的日志时序与状态机。

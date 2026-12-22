@@ -68,6 +68,7 @@ class FakeSession implements MinimalPiSession {
   promptCalls: string[] = [];
   custom: Array<{ payload: Record<string, unknown>; options?: Record<string, unknown> }> = [];
   stopCalls: string[] = [];
+  abortCalls = 0;
   isStreaming = false;
   /** 可选的 prompt 阻塞门：模拟管理员轮次进行中 */
   promptGate: Promise<void> | null = null;
@@ -102,7 +103,9 @@ class FakeSession implements MinimalPiSession {
     }
     this.isStreaming = false;
   }
-  async abort(): Promise<void> {}
+  async abort(): Promise<void> {
+    this.abortCalls += 1;
+  }
   /** 可选的注入阻塞门：模拟真实 pi「sendCustomMessage 在整轮结束后才 resolve」 */
   customDelay: Promise<void> | null = null;
   async sendCustomMessage(payload: Record<string, unknown>, options?: Record<string, unknown>): Promise<void> {
@@ -127,7 +130,7 @@ class FakeSession implements MinimalPiSession {
   }
 }
 
-async function makeHarness(): Promise<Harness> {
+async function makeHarness(deps: Partial<Parameters<typeof createForgeCore>[1]> = {}): Promise<Harness> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-p4-core-'));
   const storeFile = path.join(root, 'forge-store.json');
   const piAgentDir = path.join(root, 'agent');
@@ -164,6 +167,7 @@ async function makeHarness(): Promise<Harness> {
         },
       },
     }),
+    ...deps,
   });
 
   const admin = await invoke(methodTable, 'bot/createBot', { name: '管理员', engine: 'pi' });
@@ -305,6 +309,46 @@ test('P4-CORE-003 两批串行：第二批的汇总注入等第一批轮次结�
   release();
   await settle(10);
   assert.equal(h.session.custom.length, 2, '第一批结束后第二批注入');
+});
+
+test('P4-CORE-006 注入轮看门狗：回灌 custom 轮挂起 → 超时 canceled 恰一次 + abort 真中断 + 话题流可见提示行', async () => {
+  const h = await makeHarness({ subagentMainTurnTimeoutMs: 120 });
+  try {
+    const statuses: Array<{ sessionId: string; status: string }> = [];
+    h.eventBus.on('conversation.statusChanged', (p: unknown) =>
+      statuses.push(p as { sessionId: string; status: string }),
+    );
+    // 回灌轮挂起：sendCustomMessage 永不 resolve（模拟 pi 侧 triggerTurn 轮信号丢失）
+    h.session.customDelay = new Promise<void>(() => undefined);
+    // 触发一批成员结果完成 → 批次汇总注入（injectAdmin → sendCustomMessage 挂起）
+    await invoke(h.methodTable, 'conversation/sendMessage', {
+      sessionId: h.topicSessionId,
+      content: `@${h.memberName} 干活`,
+    });
+    await settle();
+    const ag = h.bus.spawnedIds[0]!;
+    h.bus.emit('subagents:started', { id: ag, type: `bot-${h.memberBotId}` });
+    h.bus.emit('subagents:completed', { id: ag, type: `bot-${h.memberBotId}`, result: '成员结果\n未决项：无' });
+    await settle();
+    assert.ok(h.session.custom.length >= 1, '回灌注入已发出并挂起');
+
+    // 等看门狗窗口（120ms 布防 + tick）：期间无任何会话事件活动
+    await new Promise((r) => setTimeout(r, 600));
+    const cancelEvents = statuses.filter((e) => e.sessionId === h.topicSessionId && e.status === 'canceled');
+    assert.equal(cancelEvents.length, 1, `看门狗应真中断恰好一次，实际: ${JSON.stringify(statuses)}`);
+    assert.ok(h.session.abortCalls >= 1, '看门狗必须真 abort pi 侧 run（不留僵尸轮）');
+    const hint = h.topicEvents.find((e) => e.injected === true && /看门狗|无响应|自动停止/.test(String(e.text)));
+    assert.ok(hint, `话题流应有可见的超时提示行，实际: ${JSON.stringify(h.topicEvents)}`);
+
+    // 迟到的 sendCustomMessage 返回也不得重复 canceled
+    assert.equal(
+      statuses.filter((e) => e.sessionId === h.topicSessionId && e.status === 'canceled').length,
+      1,
+      '迟到返回不得重复置 canceled',
+    );
+  } finally {
+    fs.rmSync(h.root, { recursive: true, force: true });
+  }
 });
 
 test('P4-CORE-004 session/archiveSession（群话题）：停成员 → stopped → 认领释放 → runtime 删除', async () => {

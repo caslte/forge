@@ -386,6 +386,256 @@ test('P4B-E2E-005 切回话题：topic/getMessages 按 afterSeq 增量恢复且�
   health.assertHealthy();
 });
 
+test('P4B-E2E-007 历史游标不得被实时超前事件推过未读页（延迟首屏 + seq150 实时 + loadMore）', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  const all = Array.from({ length: 150 }, (_, i) => mkEntry(i + 1, 'user', `消息 ${i + 1}`));
+  await setupTopicApp(page, {
+    topics: [TOPIC_A],
+    sessions: [mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId })],
+    logs: { [TOPIC_A.topicId]: all },
+  });
+  // 首屏 getMessages 挂在门上；放行前先来一条实时 seq150（超前于历史页 1..100）
+  await page.evaluate(() => {
+    const mock = window.__forgeMock!;
+    const ok = (data: unknown) => ({ code: 0, message: 'success', data });
+    const w = window as unknown as {
+      __logs: Record<string, LogEntry[]>;
+      __afterSeqs: Array<{ topicId: string; afterSeq: number }>;
+      __gate: Promise<void>;
+      __releaseFirst: () => void;
+    };
+    let first = true;
+    w.__gate = new Promise<void>((resolve) => {
+      w.__releaseFirst = resolve;
+    });
+    mock.seed('topic/getMessages', async (p: Record<string, unknown>) => {
+      const topicId = String(p.topicId ?? '');
+      const afterSeq = Number(p.afterSeq ?? 0);
+      w.__afterSeqs.push({ topicId, afterSeq });
+      const entries = w.__logs[topicId] ?? [];
+      if (first) {
+        first = false;
+        await w.__gate;
+      }
+      const pageItems = entries.filter((e) => e.seq > afterSeq).slice(0, 100);
+      return ok({
+        entries: pageItems,
+        nextSeq: pageItems.length > 0 ? pageItems[pageItems.length - 1]!.seq : afterSeq,
+        hasMore: entries.filter((e) => e.seq > afterSeq).length > pageItems.length,
+      });
+    });
+  });
+  await openTopicPage(page, TOPIC_A.topicId);
+  await emitMock(page, 'topic.message', {
+    topicId: TOPIC_A.topicId,
+    sessionId: TOPIC_A.sessionId,
+    ...mkEntry(150, 'member', '超前的实时消息', { botId: M1.botId, agentId: 'ag-150' }),
+  });
+  await expect(page.locator('[data-test="topic-msg-150"]')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __releaseFirst: () => void }).__releaseFirst());
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(101);
+  await expect(page.locator('[data-test="topic-load-more"]')).toBeVisible();
+  await page.locator('[data-test="topic-load-more"]').click();
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(150);
+  const calls = await page.evaluate(
+    () => (window as unknown as { __afterSeqs: Array<{ topicId: string; afterSeq: number }> }).__afterSeqs,
+  );
+  // 关键断言：历史游标只由历史页推进，实时 seq150 不得把它推到 150（漏掉 101..149）
+  expect(calls.map((c) => c.afterSeq)).toEqual([0, 100]);
+  for (const seq of [1, 50, 100, 101, 149, 150]) {
+    await expect(page.locator(`[data-test="topic-msg-${seq}"]`), `seq ${seq} 不得缺口`).toHaveCount(1);
+  }
+  health.assertHealthy();
+});
+
+test('P4B-E2E-008 hasMore 续读：afterSeq 按每页最后 seq 推进，翻到读完无重复行', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  const all = Array.from({ length: 250 }, (_, i) => mkEntry(i + 1, 'user', `翻页 ${i + 1}`));
+  await setupTopicApp(page, {
+    topics: [TOPIC_A],
+    sessions: [mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId })],
+    logs: { [TOPIC_A.topicId]: all },
+  });
+  await openTopicPage(page, TOPIC_A.topicId);
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(100);
+  for (const count of [200, 250]) {
+    await page.locator('[data-test="topic-load-more"]').click();
+    await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(count);
+  }
+  await expect(page.locator('[data-test="topic-load-more"]')).toHaveCount(0);
+  await expect(page.locator('[data-test="topic-msg-250"]')).toHaveCount(1);
+  const calls = await page.evaluate(
+    () => (window as unknown as { __afterSeqs: Array<{ topicId: string; afterSeq: number }> }).__afterSeqs,
+  );
+  expect(calls.map((c) => c.afterSeq)).toEqual([0, 100, 200]);
+  health.assertHealthy();
+});
+
+test('P4B-E2E-009 切回乱序：在途旧响应不得覆盖新话题（readSeq 防串台）', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupTopicApp(page, {
+    topics: [TOPIC_A, TOPIC_B],
+    sessions: [
+      mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId }),
+      mkSession(TOPIC_B.sessionId, TOPIC_B.title, { topicId: TOPIC_B.topicId }),
+    ],
+    logs: {
+      [TOPIC_A.topicId]: [mkEntry(1, 'user', 'A 的旧消息'), mkEntry(2, 'admin', 'A 的旧回答'), mkEntry(3, 'user', 'A 的第三条')],
+      [TOPIC_B.topicId]: [mkEntry(1, 'user', 'B 的消息'), mkEntry(2, 'admin', 'B 的回答')],
+    },
+  });
+  // A 首屏请求挂门：离开关话题后再放行，迟到的 A 响应不得写进 B
+  await page.evaluate(() => {
+    const mock = window.__forgeMock!;
+    const ok = (data: unknown) => ({ code: 0, message: 'success', data });
+    const w = window as unknown as {
+      __logs: Record<string, LogEntry[]>;
+      __gate: Promise<void>;
+      __releaseFirst: () => void;
+    };
+    let first = true;
+    w.__gate = new Promise<void>((resolve) => {
+      w.__releaseFirst = resolve;
+    });
+    mock.seed('topic/getMessages', async (p: Record<string, unknown>) => {
+      const topicId = String(p.topicId ?? '');
+      const afterSeq = Number(p.afterSeq ?? 0);
+      const entries = (w.__logs[topicId] ?? []).filter((e) => e.seq > afterSeq).slice(0, 100);
+      if (first) {
+        first = false;
+        await w.__gate;
+      }
+      return ok({ entries, nextSeq: entries.length ? entries[entries.length - 1]!.seq : afterSeq, hasMore: false });
+    });
+  });
+  await openTopicPage(page, TOPIC_A.topicId);
+  // A 首屏未落地就切到 B
+  await page.locator('[data-test="nav-groups"]').click();
+  await page.locator(`[data-test="group-row-${GROUP.groupId}"]`).click();
+  await page.locator(`[data-test="topic-row-${TOPIC_B.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-head"]')).toContainText('话题 B');
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2);
+  // 放行迟到的 A 响应
+  await page.evaluate(() => (window as unknown as { __releaseFirst: () => void }).__releaseFirst());
+  await page.waitForTimeout(150);
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2, '迟到的 A 响应不得覆盖 B');
+  await expect(page.locator('[data-test="topic-msg-1"]')).toHaveText(/B 的消息/);
+  // 切回 A：重新读到 A 的三条，不串 B
+  await page.locator('[data-test="nav-groups"]').click();
+  await page.locator(`[data-test="group-row-${GROUP.groupId}"]`).click();
+  await page.locator(`[data-test="topic-row-${TOPIC_A.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(3);
+  await expect(page.locator('[data-test="topic-msg-1"]')).toHaveText(/A 的旧消息/);
+  health.assertHealthy();
+});
+
+test('P4B-E2E-010 话题日志非空时不得渲染空态 hero，输入框固定底部且不压消息行', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupTopicApp(page, {
+    topics: [TOPIC_A],
+    sessions: [mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId })],
+    logs: {
+      [TOPIC_A.topicId]: [
+        mkEntry(1, 'user', '话题第一条'),
+        mkEntry(2, 'admin', '话题第二条'),
+        mkEntry(3, 'member', '话题第三条', { botId: M1.botId, agentId: 'ag-1' }),
+      ],
+    },
+  });
+  await openTopicPage(page, TOPIC_A.topicId);
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(3);
+  // 话题日志有内容 → 不得有空会话字标，也不得启用 hero 收窄居中
+  await expect(page.locator('.conv-hero')).toHaveCount(0, '话题流有内容时不得渲染空态 hero');
+  await expect(page.locator('.conv-input-wrap.hero-mode')).toHaveCount(0, '话题流有内容时不得启用 hero-mode');
+  const geo = await page.evaluate(() => {
+    const wrap = document.querySelector<HTMLElement>('.conv-input-wrap')!;
+    const view = document.querySelector<HTMLElement>('.conv-view')!;
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-test="topic-stream"] .ts-row')];
+    const wr = wrap.getBoundingClientRect();
+    const vr = view.getBoundingClientRect();
+    const last = rows[rows.length - 1]!.getBoundingClientRect();
+    return {
+      inputBottomGap: Math.round(vr.bottom - wr.bottom),
+      lift: getComputedStyle(wrap).transform,
+      lastMsgBottom: Math.round(last.bottom),
+      inputTop: Math.round(wr.top),
+    };
+  });
+  expect(geo.inputBottomGap, '输入框应固定在视图底部').toBeLessThanOrEqual(40);
+  expect(geo.lastMsgBottom, '最后一条消息不得被输入框压住').toBeLessThanOrEqual(geo.inputTop + 1);
+  health.assertHealthy();
+});
+
+test('P4B-E2E-011 App 会话列表直达群话题：目标行/任务行 owner 回退管理员 + 首屏恢复在跑成员', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupTopicApp(page, {
+    topics: [TOPIC_A, TOPIC_B],
+    sessions: [
+      mkSession(TOPIC_A.sessionId, TOPIC_A.title, { topicId: TOPIC_A.topicId }),
+      mkSession(TOPIC_B.sessionId, TOPIC_B.title, { topicId: TOPIC_B.topicId }),
+    ],
+    logs: {
+      [TOPIC_A.topicId]: [mkEntry(1, 'user', '第一问'), mkEntry(2, 'admin', '第一答')],
+      [TOPIC_B.topicId]: [mkEntry(1, 'user', '第二问')],
+    },
+  });
+  // 岛两行可见：注入进行中的 todo 快照（任务行）+ goal 快照（目标行）
+  await page.evaluate(() => {
+    const mock = window.__forgeMock!;
+    mock.seed('conversation/getTodoSnapshot', () => ({
+      code: 0,
+      message: 'success',
+      data: { snapshot: { tasks: [{ id: 1, subject: '步骤', status: 'in_progress', description: '' }], version: 1 } },
+    }));
+    mock.seed('goal/status', () => ({
+      code: 0,
+      message: 'ok',
+      data: {
+        goal: {
+          text: '群话题目标', status: 'active', id: 'g-app', iteration: 1,
+          automaticModelTurns: 3, tokenBudget: 100000, tokensUsed: 1000, timeUsedSeconds: 10, toolFreeRepeatCount: 0,
+        },
+      },
+    }));
+  });
+  // 不经 BotOrgShell：侧栏群视角展开群 → 点话题行（emit select-session → App 直达会话）
+  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
+  await page.locator(`[data-testid="topic-row-${TOPIC_A.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2);
+  // 目标行需要 goal.statusChanged 事件（非空状态串）才渲染
+  await emitMock(page, 'goal.statusChanged', { sessionId: TOPIC_A.sessionId, text: 'active 3m · automatic 3/25' });
+  const goalOwner = page.locator('.island .irow[data-kind="goal"] .iowner .oname');
+  const taskOwner = page.locator('.island .irow[data-kind="task"] .iowner .oname');
+  await expect(goalOwner).toHaveCount(1);
+  await expect(taskOwner).toHaveCount(1);
+  // 无 running：目标行、任务行都应是管理员，不得回退 π（AC-BG-030）
+  await expect(goalOwner).toHaveText('管理员');
+  await expect(taskOwner).toHaveText('管理员');
+  // 实时在跑成员 → 任务行转成员，目标行仍是管理员；终态立即回退管理员
+  await emitMock(page, 'topic.memberStatus', {
+    topicId: TOPIC_A.topicId, botId: M1.botId, runId: 'run-app-1', agentId: 'ag-app', status: 'running',
+  });
+  await expect(taskOwner).toHaveText('阿岚');
+  await expect(goalOwner).toHaveText('管理员');
+  await emitMock(page, 'topic.memberStatus', {
+    topicId: TOPIC_A.topicId, botId: M1.botId, runId: 'run-app-1', agentId: 'ag-app', status: 'completed',
+  });
+  await expect(taskOwner).toHaveText('管理员');
+  // 首屏恢复：换个话题会话，queryList 带回在跑成员 → 任务行直接显示成员（不等新事件）
+  await page.evaluate((memberBotId) => {
+    window.__forgeMock!.seed('subagent/queryList', () => ({
+      code: 0,
+      message: 'success',
+      data: { subagents: [{ agentId: 'ag-b', agentType: `bot-${memberBotId}`, status: 'running', description: '在跑' }] },
+    }));
+  }, M1.botId);
+  await page.locator(`[data-testid="topic-row-${TOPIC_B.topicId}"]`).click();
+  await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(1);
+  await expect(taskOwner).toHaveText('阿岚');
+  health.assertHealthy();
+});
+
 test('P4B-E2E-006 已归档话题：话题流只读可回看、输入禁用', async ({ page }) => {
   const health = attachHealthGuards(page);
   const archivedAt = new Date().toISOString();
