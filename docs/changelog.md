@@ -6,8 +6,8 @@
 
 ### 话题页 hero 净空（`components/ConversationView.vue`）
 
-- **修复层 1**：`ResizeObserver` 原在 `onMounted` 的 `!viewIsEmpty` 提前 return 之后安装；话题页挂载时日志仍在加载（`viewIsEmpty=false`），Observer 未建立，窗口 1440→1024 后无人重测。改为无条件建立，回调内再判 `viewIsEmpty`。
-- **修复层 2**：净空公式原混用「相对 `offsetParent` 的 `offsetTop`」与视口坐标（offsetParent 是 `MAIN.content`，含视图外约 177px），且 hero 高度只取盒子高（字标 `margin-bottom:44` 溢出未计）。改为全程视口坐标，位移取实际 transform 的 `translateY`（不用 `heroLift.value`，避免过渡中自反馈），hero 自然顶由当前 rect 反推，净空下限取话题头底边 +8px。
+- **修复（阻断根因）**：`ResizeObserver` 原在 `onMounted` 的 `!viewIsEmpty` 提前 return 之后安装；话题页挂载时日志仍在加载（`viewIsEmpty=false`），Observer 未建立，窗口 1440→1024 后无人重测。改为无条件建立，回调内再判 `viewIsEmpty`。QA2 反向验证：改回旧写法后 `P3B-E2E-011` 立即变红，还原后变绿——这是本轮阻断项的根因。
+- **顺带加固（非必需）**：净空公式原混用「相对 `offsetParent` 的 `offsetTop`」与视口坐标（offsetParent 是 `MAIN.content`，含视图外约 177px），且 hero 高度只取盒子高（字标 `margin-bottom:44` 溢出未计）。改为全程视口坐标，位移取实际 transform 的 `translateY`（不用 `heroLift.value`，避免过渡中自反馈），hero 自然顶由当前 rect 反推，净空下限取话题头底边 +8px。**QA2 实测：把旧公式配新 Observer 跑 5 次也全过（5/5），说明这一步不是修阻断项所必需，只是让测量口径更严谨；新公式本身全量通过。**
 - RED→GREEN：修复前单跑 `-g P3B-E2E-010 --repeat-each=5` 5/5 全败（-97）；修复后 5/5 全过，`botOrg.spec.ts --repeat-each=5` 连续两轮 55/55（共 110/110）。
 
 ### 测试与文档
