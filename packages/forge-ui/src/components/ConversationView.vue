@@ -10,13 +10,13 @@ import TopicStream from './TopicStream.vue';
 import ConversationTimelineRail from './ConversationTimelineRail.vue';
 import ConversationHistoryPopover from './ConversationHistoryPopover.vue';
 import { useCompactBanner } from '../composables/useCompactBanner';
-import { goalRemainingOf, goalRequestOf, replyGoalUi, goalStatusOf, goalStepsEpochOf, consumeGoalStepsPreserve, goalIdOf, setGoalId } from '../composables/useGoalState';import { useShellHealth } from '../composables/useShellHealth';
+import { goalRemainingOf, goalRequestOf, replyGoalUi, goalStatusOf, goalSuppressedOf, goalStepsEpochOf, consumeGoalStepsPreserve, goalIdOf, setGoalId } from '../composables/useGoalState';import { useShellHealth } from '../composables/useShellHealth';
 import { usePreferences } from '../composables/usePreferences';
 import { useSessionConversation } from '../composables/useSessionConversation';
 import { useTopicStream } from '../composables/useTopicStream.ts';
 import { buildRoundSnapshot, type RoundSnapshot } from '../utils/conversationTimeline';
 import { decideGoalStepOwnership, mergeGoalTodoSnapshots } from '../utils/goalTodoTracker';
-import { defaultIslandOwner, goalRowVisible, type IslandGoalItem, type IslandAvatar } from '../utils/islandEntries.ts';
+import { defaultIslandOwner, goalRowVisible, goalStatusTextFromSnapshot, type IslandGoalItem, type IslandAvatar } from '../utils/islandEntries.ts';
 import type { TodoSnapshot } from '../utils/todoPanel';
 import type { GoalStatusSnapshot } from '@forge/core';
 import { solvePopoverPosition, type Rect } from '../utils/popoverPosition';
@@ -567,9 +567,18 @@ function onIslandHeightChange(h: number): void {
   });
 }
 
-/** 岛的目标行（目前 0 或 1 条）：仅在状态串可见（非完成/非空）时放入 */
+/**
+ * 岛的目标行（目前 0 或 1 条）：仅在状态串可见（非完成/非空）时放入。
+ *
+ * 状态串优先用实时 `goal.statusChanged`；打开已有会话时不会再收到该事件，用
+ * 已取回的 `goal/status` 快照兜底（B-12/E-06，FORGE-025）。
+ */
 const islandGoals = computed<IslandGoalItem[]>(() => {
-  const text = goalStatusText.value;
+  // 清除抑制期（AC-CV-061）不兜底：旧快照还可能是 active，不能把已清除的目标行复活。
+  const fallback = goalSuppressedOf(activeSessionId.value)
+    ? null
+    : goalStatusTextFromSnapshot(trackerGoal.value?.status);
+  const text = goalStatusText.value ?? fallback;
   if (text === null || !goalRowVisible(text)) return [];
   return [{ id: trackerGoal.value?.id ?? null, statusText: text, goal: trackerGoal.value }];
 });

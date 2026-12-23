@@ -101,6 +101,22 @@ export function goalRowVisible(statusText: string | null): boolean {
 }
 
 /**
+ * goal/status 快照 → 岛目标行的状态串（B-12/E-06，FORGE-025）。
+ *
+ * 目标行原先只读 `goal.statusChanged` 的实时状态串：打开已有会话时 pi-goal 不会
+ * 再推一次状态，而宿主已经从转录读到了 `goal/status` 快照。没有快照兜底，本地
+ * 转录里有目标、岛却只剩任务行。带下划线的终局映射成 `parseGoalStatus` 认得的
+ * head 前缀；空状态返回 null（不造假目标行）。
+ */
+export function goalStatusTextFromSnapshot(status: string | null | undefined): string | null {
+  const raw = typeof status === 'string' ? status.trim() : '';
+  if (raw === '') return null;
+  if (raw === 'usage_limited') return 'usage';
+  if (raw === 'budget_limited') return 'budget';
+  return raw;
+}
+
+/**
  * 已运行时长格式化（与 v8 原型一致，只显示到分/秒；≥1h 省秒）。
  * 与 utils/formatElapsed.ts 的区别：后者是流式读秒（会显示 1h2m28s），
  * 岛上的「已运行」口径是 ≤1h 显示 m/s、≥1h 只显示 h/m（对齐原型台词 1m15s / 1h15m）。

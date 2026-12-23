@@ -206,6 +206,8 @@ function onProjDelete(path: string): void {
 const commands = ref<SlashCommand[]>([]);
 /** 浮窗开关 */
 const commandPanelOpen = ref(false);
+/** 命令清单加载中（首次查询要扫磁盘资源，浮窗先开、清单后到） */
+const slashLoading = ref(false);
 /** 当前高亮索引（默认 0） */
 const highlightIndex = ref(0);
 /** 按过滤串过滤后的可见命令 */
@@ -486,6 +488,7 @@ function onInput(): void {
 async function fetchCommands(): Promise<void> {
   if (commands.value.length > 0 || slashFetching) return;
   slashFetching = true;
+  slashLoading.value = true;
   const gen = ++slashLoadGen;
   try {
     const res = await call<GetSlashCommandsResult>('conversation/getSlashCommands', {
@@ -499,6 +502,7 @@ async function fetchCommands(): Promise<void> {
     commands.value = [];
   } finally {
     slashFetching = false;
+    slashLoading.value = false;
   }
 }
 
@@ -517,7 +521,9 @@ async function refreshSlashPanel(resetIndex: boolean): Promise<void> {
     commandPanelOpen.value = false;
     return;
   }
-  // 清单为空先拉取（异步），拉完用最新光标位再判定一次，避免竞态
+  // 先开浮窗再拉清单（B-07，FORGE-025）：首次查询要扫磁盘资源，冷启动可能几十秒，
+  // 不能把浮窗卡在 await 之后。清单返回后用同一光标位刷新过滤结果。
+  commandPanelOpen.value = true;
   if (commands.value.length === 0) {
     await fetchCommands();
     ctx = detect();
@@ -526,7 +532,6 @@ async function refreshSlashPanel(resetIndex: boolean): Promise<void> {
       return;
     }
   }
-  commandPanelOpen.value = true;
   filteredCommands.value = filterCommands(commands.value, ctx.filter);
   if (resetIndex) {
     highlightIndex.value = 0;
@@ -1936,7 +1941,9 @@ watch(
       class="slash-menu"
       @mousedown.prevent
     >
-      <div v-if="commands.length === 0" class="slash-empty">{{ t('input.slash.empty') }}</div>
+      <div v-if="commands.length === 0" class="slash-empty">
+        {{ slashLoading ? t('input.slash.loading') : t('input.slash.empty') }}
+      </div>
       <template v-else>
         <button
           v-for="(item, i) in filteredCommands"

@@ -1,5 +1,26 @@
 # 变更日志
 
+## v6.62（会话输入与灵动岛复验缺陷，FORGE-025）
+
+> 来源：FORGE-025（中风险），基线 `b3795a8`，分支 `dev-v0.3.0-wt20`。阶段 3 真实浏览器复验确认：B-07 切会话后首次输入 `/` 不弹命令浮窗；B-12/E-06 本地 transcript 里 goal/status 正常但灵动岛不显示目标行。
+
+### 斜杠命令浮窗不等 RPC（`InstructionInput.vue`）
+
+- 根因：首个 `/` 会 `await conversation/getSlashCommands`，该资源扫描冷启动实测可耗 41–61 秒，浮窗被卡在 await 之后才出现（复验 10 秒等待内为空）。
+- 修复：检测到斜杠上下文先开浮窗，再异步拉清单；返回后用同一光标位刷新过滤结果。清单加载中显示「正在加载命令…」（新增 `input.slash.loading` 中英文案），不再误报「无可用命令」。
+
+### 灵动岛目标行由快照兜底（`ConversationView.vue` / `islandEntries.ts` / `useGoalState.ts`）
+
+- 根因：`islandGoals` 只读实时 `goal.statusChanged`；打开已有会话时 pi-goal 不会再推一次状态，而宿主已经从转录读到 `goal/status` 快照 → 岛只剩任务行。
+- 修复：新增纯函数 `goalStatusTextFromSnapshot`（`usage_limited`→`usage`、`budget_limited`→`budget`，空值→null），实时状态串缺失时用已取回的快照状态兜底；**清除抑制期（AC-CV-061）不兜底**，新增 `goalSuppressedOf` 防止旧快照把已清除的目标行复活。
+
+### 测试与文档
+
+- 新增：ui unit `goalStatusTextFromSnapshot`（islandEntries）、E2E `TSC-E2E-006`（getSlashCommands 延迟 2.5s：浮窗 ≤1s 出现 + 加载中 + 返回后可选中回填）、`ISLAND-E2E-011`（只种 goal/status + todo 快照、不发 goal.statusChanged：目标行/任务行并存且可展开目标全文）。
+- 反向验证 2 组红→绿：去掉快照兜底 → ISLAND-E2E-011 红；把开浮窗移回 await 之后 → TSC-E2E-006 红。
+- 同步 `docs/test/03_conversation/e2e.md`（TSC-E2E-006、ISLAND-E2E-011 行）。
+- 证据：四包 typecheck exit 0；单测 core 856 / ext 153 / desktop 549+3skip / ui 700 / scripts 9；全量 E2E 329 passed / 2 skipped，剩余 3 条为既有环境/偶发（E-CE-17 字体环境基线红，E-CE-29、E-CA-006 单跑通过）；ISLAND-E2E-004 曾因兜底复活被挂红，修后连跑 3 次全过。
+
 ## v6.61（主区「新会话」按钮改开新建浮层，FORGE-023）
 
 > 来源：FORGE-023（低风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt18`。用户 2026-12-23 真实浏览器验收记录 A-02：主区顶部「新会话」只弹 tooltip，不开浮层。
