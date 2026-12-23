@@ -5,12 +5,16 @@
  * 交互照原型 `prototypes/bot-org-v2.html` 六段旅程 ①⑤⑥，视觉复用现有 dialog 样式；
  * 三个页签同屏可切，不切整窗模式。只调既有 RPC（botOrgApi），校验走服务端，
  * 失败一律中文提示，不弹裸错误码。
+ *
+ * FORGE-022：群话题页在「无群」时就地建群（NewGroupInline）——选管理员＋成员＋
+ * 第一句话一次提交，不跳群管理页、不被群名/工作目录挡住。
  */
 import { computed, ref, watch } from 'vue';
 import type { ProjectItem } from '../types';
 import type { BotOption, EngineOption, GroupOption, BotOrgResult, CreatedSession } from '../botOrgApi';
 import { createBotSession, createGroupTopic, createPlainSession } from '../botOrgApi';
 import { useI18n } from '../i18n/index.ts';
+import NewGroupInline from './NewGroupInline.vue';
 
 const { t } = useI18n();
 
@@ -221,12 +225,11 @@ function toggleParticipant(id: string): void {
               {{ t('app.createTopic') }}
             </button>
           </template>
-          <!-- P3b 未合入前用占位；P3b 提供建群入口后替换此按钮 -->
+          <!-- FORGE-022：无群时就地建群（选管理员＋成员＋第一句话，一次提交进群话题）；
+               不再跳群管理页。有群时保持原有「选群 + 建话题」流程。 -->
           <div v-else class="ns-empty" data-testid="ns-empty-groups">
             <span>{{ t('app.noGroup') }}</span>
-            <button type="button" class="ns-secondary" data-testid="ns-go-group" @click="emit('close')">
-              {{ t('app.goCreateGroup') }}
-            </button>
+            <NewGroupInline :bots="bots" :groups="groups" :projects="projects" @created="(sid) => emit('created', sid, 'group')" />
           </div>
         </div>
 

@@ -1,5 +1,21 @@
 # 变更日志
 
+## v6.59（新会话浮层内一步拉群，FORGE-022）
+
+> 来源：FORGE-022（中风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt17`。
+
+### 新会话 → 群话题 → ＋ 新建群（`NewSessionDialog.vue` / 新增 `NewGroupInline.vue`、`newGroupInline.ts`）
+
+- 无群时不再「去新建群」跳群管理页：就地选 pi 管理员 + ≥1 成员 + 第一句话，一次提交 `group/createGroup` → `group/createTopic`（用返回的 groupId）→ 首条消息 → 直接进入群话题。
+- 群名自动生成并去重，公告为空，工作目录默认取第一个项目（仅无项目时要求填写）——群名/工作目录不再挡路。
+- 校验（管理员 / 成员 / 上限 12 / 第一句话 / 工作目录）给中文提示；建话题失败删除刚建的群，不留半建群；已有群仍走原选群建话题流程。
+- 不新增 RPC、不改 `group/createGroup` 校验、不动 `App.vue` 与 core/desktop。
+
+### 测试与文档
+
+- 新增 ui unit U-NSG-001~006（`test/newGroupInline.test.ts`）与 E2E NSG-E2E-001~004（`e2e/newSessionGroup.spec.ts`）；反向验证 3 组红→绿。四包：core 853、extensions 153、desktop 550（547+3skip）、ui 697。
+- 同步 `docs/prd/15`（AC-BG-037）、`docs/test/15_bot_group_topic/coverage-matrix.md`、`docs/test/index.md`。
+
 ## v6.58（左栏三线改回单页分区，FORGE-020）
 
 > 来源：FORGE-020（中风险），基线 `4d8c75b`，分支 `dev-v0.3.0-wt15`。用户反馈左栏被做成「会话 / Bot / 群」三个互斥页签，与原型 `prototypes/bot-org-v2.html` 的单列分区不符，本次改回。
