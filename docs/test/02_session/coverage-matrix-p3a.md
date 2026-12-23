@@ -3,7 +3,7 @@
 > 模块：02 会话管理（FORGE-009 / P3a 增量：新建三线浮层 / 左侧栏三线导航 / 搜索 / 归档折叠 / 多会话并发未读）
 > 来源：P0 契约 `docs/plan/mvp-bot-org-p0-contract.md` §2.1、§2.4、§8.4；`docs/api/02_session.md`、`docs/api/14_bot_group_topic.md`、`docs/api/13_agent.md`；
 > 原型 `prototypes/bot-org-v2.html` 与 `_pm/forge/bot-org-prototype-shots/delivery-v2.md` 六段旅程 ①⑤⑥
-> 状态：已交付待复测（`dev-v0.3.0-wt6`，基于 `5259810`；QA2 首轮判「不可签字」，本表含返工记录，见文末）
+> 状态：FORGE-020（2026-12-23）把左栏由「会话 / Bot / 群」三个互斥页签改回**单页分区**，本表口径随之更新，见文末「FORGE-020 变更记录」
 > **为什么是增补文件**：同 `coverage-matrix-p2b.md`，旧矩阵是 PRD-02 既有 AC 口径的列式矩阵；本轮 UI 增量尚无 PRD 稳定 AC（P3 结束后统一补），单独承载避免搬动未改动 AC。
 > 层级映射：E2E = Playwright（`packages/forge-ui/e2e/botOrgP3a.spec.ts`，mock-backend）；unit = 既有 UI 单测回归 + 问卷共享入口新增单测（本卡无 UI 组件测试设施）
 
@@ -19,7 +19,7 @@
 |---|---|---|---|---|---|
 | `unreadSessions` / `pendingSessions`（`App.vue` ref / computed） | 内存态 | `conversation.statusChanged`（后台 streaming）写 `unreadSessions`；`pendingSessions` 改由**问卷共享表**派生（`pendingAskSessionIds`）；选中会话只清 unread | `BotOrgSidebar` 行徽标、`ProjectTree` 会话行徽标（三类会话行都渲染）；`watch(currentSessionId)` 清 unread | 侧栏 / 项目树会话行 | 刷新或重启清零（v1 口径，卡片明示）；不写 store，不跨窗口同步；待处理徽标跟请求生命周期，不因选中而清 |
 | 问卷共享表（`askQuestionStore.ts` 的 `sharedTables`） | 内存态 | App 层收到 `conversation.askUserQuestionRequested` 写入（按 sessionId）；`tool.completed`（ask_user_question）释放 | 岛（`askRequest` / `askDeadline` / `askAnswered`）、会话视图提交回填、`pendingAskSessionIds` | 岛 + 会话行徽标 | 与既有会话视图共用同一张表 → **后台期间当前岛不显示，切回该会话自动回放**；`session.removed` 清理该会话条目 |
-| `botOrgScope` / `newSessionOpen` / `search` / `sessionSearch` / 折叠集合 | 内存态 | 用户点击 / 输入 | 侧栏与浮层自身 | 侧栏 | 无持久化；`search` 120ms 防抖后只触发 computed 过滤 |
+| `sidebarSearch` / `newSessionOpen` / `showArchived` / `expandedBots` / `expandedGroups` / 折叠集合 | 内存态 | 用户点击 / 输入 | 侧栏与浮层自身 | 侧栏 | 无持久化；`sidebarSearch` 120ms 防抖后统一下发给项目树与 Bot/群区（一个输入框命中三线） |
 | 新建会话 / 话题（真实实体） | 表字段 | **不写**：经 `session/createSession`、`topic/createTopic` 交服务层 | 侧栏列表（`session/querySessionList`、`topic/listTopics`） | 侧栏 / 会话头 | 本模块只调 RPC 并进入返回的 sessionId；校验全在服务端 |
 | `bot.changed` / `group.changed` / `topic.created|archived` / `session.archived|unarchived` | 事件 | **不发射**：订阅刷新列表 | `loadBotOrg` + `loadSessions` | 侧栏 | 事件源在 P2a/P2b；本模块只消费 |
 
@@ -32,8 +32,8 @@
 | P3A-01 普通会话新建 | 浮层 → 选项目/引擎 → 创建 | `session/createSession` 收到 `kind:'single'` + `engine` + `projectPath`；浮层关闭 | 侧栏会话列表（`loadSessions`）；**进入新会话**（列表刷新完成后选中 → 对话视图挂载） | 下游读 | 是（模块 02 既有 e2e） | 无项目时可选「自由会话」（`projectPath:null`）；引擎下拉空时不可选 |
 | P3A-02 Bot 单聊新建 | 浮层 → 选 Bot → 创建；或点 Bot 行 | `kind:'bot'` + `botId`；返回 sessionId 进入 | Bot 历史会话行（`botHistory` 分桶）；未读徽标位 | 共享数据 | 是 | `botId` 为空 → 中文提示不弹码 |
 | P3A-03 群话题新建 | 浮层 → 选群 → 标题/目标 → 创建 | `topic/createTopic` 收到 groupId/title/objective/participants；用返回 sessionId 进入（不再二次 createSession） | 群下话题列表；参与者默认群成员可取消（**显示 Bot 名字**） | 共享数据 | 是 | 无群 → 空态 + 「去新建群」占位（P3b 未合入） |
-| P3A-04 搜索 | 输入关键字 | 三线各自过滤：群按「群名或话题标题/目标命中」、Bot 按「Bot 名或历史会话标题命中」、会话视角按普通会话显示名；空态；清空恢复；防抖 120ms 后生效 | 归档计数（过滤后计数同步变化）；命中话题时群自动展开 | 下游读 | 是 | 不存在的词不冒充命中；空态按实际渲染结果计 |
-| P3A-05 归档折叠 | 点「已归档」标题 | 计数可见且不重复（普通 / Bot / 话题各计一次）；展开见只读标识 | 点归档行打开对应会话 | 共享数据 | 是 | 折叠后计数仍可见 |
+| P3A-04 搜索 | 输入关键字（**左栏唯一输入框**） | 一个查询词同时过滤三线：普通会话按显示名、Bot 按「Bot 名或名下历史会话标题」、群按「群名或任一话题标题/目标」；三线都没命中才出整栏空态；清空恢复；防抖 120ms 后生效 | 归档计数（过滤后计数同步变化）；命中话题时群自动展开 | 下游读 | 是 | 不存在的词不冒充命中；任一段有命中时不出整栏空态 |
+| P3A-05 归档折叠 | 点左栏底部「已归档」标题 | 三类归档（普通会话 / Bot 会话 / 群话题）合并成**同一段折叠**，计数互不重复；展开见只读标识 | 点归档行打开对应会话 | 共享数据 | 是 | 折叠后计数仍可见；话题按 topic 记一条、其会话不另计 |
 | P3A-06 并发未读 | A 流式中切到 B | A 在后台完成（切回可见回复）；A 行徽标；B 的岛无 A 请求；**切回 A 请求回放到岛**；工具返回后徽标与岛行消失 | 灵动岛只认当前会话；`conversation.statusChanged` 事件；问卷共享表 | 共享数据（当前会话） | 是（island e2e） | 后台请求不弹当前岛；徽标不因选中而清 |
 
 ---
@@ -50,7 +50,7 @@
 | 布局完整性 | 适用 | 1440×900 与 1024×768 无横向溢出；1024 下灵动岛与顶栏按钮不重叠（ISLAND-E2E-008 回归） | P0 |
 | 内容正确性 | 适用 | 三线列表、计数、标题、只读标识、空态文案 | P0 |
 | 状态渲染 | 适用 | 徽标出现/清除、折叠展开、当前会话高亮 | P0 |
-| 交互与反馈 | 适用 | 浮层开合、页签切换、创建后进入、错误中文提示 | P0 |
+| 交互与反馈 | 适用 | 浮层开合、左栏分区同屏、群行展开、创建后进入、错误中文提示 | P0 |
 | 表单校验视图 | 适用 | 必填项缺省时的提示（标题/Bot/群） | P1 |
 | 查询/筛选视图 | 适用 | 搜索防抖、空态、清空恢复 | P0 |
 
@@ -79,13 +79,13 @@
 | AC ID | 功能点 | 风险维度 | 场景 | 优先级 | 必测 | Unit ID | API ID | E2E ID | 关联验证 ID | 边界契约 ID | 核心断言 | 备注 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | P3A-01 | 普通会话新建 | 正常流程 | 浮层默认页签 → 选项目/引擎 → 创建 | P0 | 是 | — | — | P3A-E2E-001 | P3A-02 / P3A-04 | BC-P3A-01 | 浮层关闭；mock 会话表 +1 且 `kind='single'`；**对话视图可见且 attach 到新 sessionId**（真正进入） | 旧「新会话」草稿入口保留（浮层内「快速草稿」+ 顶栏原按钮） |
-| P3A-02 | Bot 单聊新建 | 正常流程 / 数据一致性 | 选 Bot → 创建 | P0 | 是 | — | — | P3A-E2E-002 | P3A-05 | BC-P3A-01 | 新会话 `kind='bot'`；Bot 视角出现该行并**高亮为当前会话** | 点 Bot 行同样开新会话（`onOpenBotSession`） |
+| P3A-02 | Bot 单聊新建 | 正常流程 / 数据一致性 | 选 Bot → 创建 | P0 | 是 | — | — | P3A-E2E-002 | P3A-05 | BC-P3A-01 | 新会话 `kind='bot'`；**Bot 单聊区**出现该行并**高亮为当前会话** | 点 Bot 行同样开新会话（`onOpenBotSession`） |
 | P3A-03 | 群话题新建 | 正常流程 | 选群 → 标题/目标 → 创建 | P0 | 是 | — | — | P3A-E2E-003 | P3A-05 | BC-P3A-01 | 用 `topic/createTopic` 返回的 sessionId 进入；话题挂群下并**高亮为当前会话** | 参与者默认群成员，显示 Bot 名字 |
 | P3A-03 | 群话题新建 | 异常失败 | 无群时的空态 | P1 | 是 | — | — | （同 003 分支；P3b 建群入口合入后补 e2e） | P3A-03 | — | 显示「还没有群」+「去新建群」占位 | **未自动化**：P3b 未合入，本轮只有组件分支 + 人工核对（e2e 未覆盖，故 P1 覆盖率不计入此行） |
-| P3A-04 | 搜索 | 查询/筛选视图 | 三线关键字 / 不存在 / 清空 | P0 | 是 | — | — | P3A-E2E-004、P3A-E2E-007 | P3A-05 | — | 话题标题命中、Bot 历史会话别名命中、普通会话名命中各一段；空态；清空恢复 | 120ms 防抖；命中话题时群自动展开 |
-| P3A-05 | 归档折叠 | 状态渲染 / 数据一致性 | Bot 会话、话题、普通会话 | P0 | 是 | — | — | P3A-E2E-005、P3A-E2E-007 | P3A-01 / P3A-04 | — | 计数各为 1（不重复）；展开见行与「已归档」 | 普通会话从项目树移入归档组 |
+| P3A-04 | 搜索 | 查询/筛选视图 | 一个输入框 / 三线关键字 / 不存在 / 清空 | P0 | 是 | — | — | P3A-E2E-004、P3A-E2E-007 | P3A-05 | — | 左栏**只有一个**搜索框（`toHaveCount(1)`）；三线分区同屏可见；话题标题命中、Bot 历史会话别名命中、普通会话名命中各一段；三线都没命中才出整栏空态；清空恢复 | 120ms 防抖；命中话题时群自动展开 |
+| P3A-05 | 归档折叠 | 状态渲染 / 数据一致性 | 普通会话 + Bot 会话 + 话题（三类合并一段） | P0 | 是 | — | — | P3A-E2E-005、P3A-E2E-007 | P3A-01 / P3A-04 | — | 计数为 3（三类各一条、互不重复）；展开见三行与「已归档」标识 | 普通会话从项目树移入归档区；话题按 topic 记一条 |
 | P3A-06 | 并发未读 | 状态渲染 / 数据一致性 | A 流式中切 B，A 请求、切回 A、工具返回 | P0 | 是 | — | — | P3A-E2E-006 | P3A-02 | BC-P3A-05 | A 后台完成可见；A 行徽标；B 岛无 A 请求；**切回 A 岛回放请求 + 请求卡可见**；工具返回后徽标与岛行消失 | 未读 v1 只存内存 |
-| P3A-07 | 1024 布局 | 布局完整性 | 浮层 / 三线侧栏 / 搜索 / 归档 | P0 | 是 | — | — | P3A-E2E-007 | P3A-03 / P3A-04 / P3A-05 | BC-P3A-03 | `scrollWidth ≤ clientWidth` 四次；16 张截图 | 1440 截图在 001–005 / 008 |
+| P3A-07 | 1024 布局 | 布局完整性 | 浮层 / 左栏单页分区 / 搜索 / 归档 | P0 | 是 | — | — | P3A-E2E-007 | P3A-03 / P3A-04 / P3A-05 | BC-P3A-03 | `scrollWidth ≤ clientWidth` 四次；Bot 单聊区与群区同屏可见 | 1440 截图在 001–005 / 008 |
 | P3A-08 | 普通会话行徽标 | 状态渲染 | 项目树里普通会话的待处理 / 新消息 | P0 | 是 | — | — | P3A-E2E-008 | P3A-06 | — | 待处理徽标可见；后台 streaming → 新消息徽标；选中清「新消息」；当前会话行不挂「待处理」（请求在岛上显示），切走后徽标仍在 | 与 Bot / 话题行同一套徽标 |
 
 ---
@@ -172,3 +172,46 @@ rebase 到 `5259810`（含 P3b / P3c / FORGE-013）后，`botOrgApi.ts` 与 P3b 
 | ⑥ 矩阵头仍写基于 `d0d8bed`；「tool.completed 才释放」与语义不一致 | 头改 `5259810`；徽标语义统一为「不因选中而清，工具返回才释放；当前会话行不挂徽标」 | 本文件头、P3A-06 / P3A-08 行、`docs/prd/02_session_management.md` |
 
 **冲突适配（非改 P3b 逻辑）**：P3b e2e 的 `selectSession` 助手改为按新导航查找（项目树 → 已归档组 → Bot 视角），断言与用例意图未改；3 条失败用例（P3B-E2E-001/007/010）恢复 10/10。
+
+---
+
+## FORGE-020 变更记录（左栏三线改回单页分区，2026-12-23）
+
+> 基线 `4d8c75b`，分支 `dev-v0.3.0-wt15`。中风险，开发自测 + QA2 定向复跑。
+
+### ① 改了哪些用例
+
+| 用例 | 变更 | 为什么改 |
+|---|---|---|
+| P3A-E2E-001~008（`botOrgP3a.spec.ts`） | 去掉 `botorg-scope-*` 页签点击；`seedBotOrg` 改用 `mock.emitGlobal('bot.changed')` 触发三线重取；截图目录改 `P3a-single-page-20261223` | 左栏不再有页签，三线数据首屏 + 事件刷新 |
+| P3A-E2E-004 | 重写为「左栏只有一个搜索框 + 四段同屏 + 一次命中三线 + 三线都没命中才出整栏空态」；新增 `botorg-search` 仅 1 个、`nav-section-sessions` / `botorg-bots` / `botorg-groups` / `nav-section-archived` 同屏可见断言 | 搜索与分区从三套变一套 |
+| P3A-E2E-005 | 三类归档合并成一个 `nav-archive-toggle` / `nav-archive-count` / `nav-archive-row-*`，断言计数 **3**（普通 1 + Bot 1 + 话题 1） | 归档从三处折叠合并成一段，计数不重复 |
+| P3A-E2E-002 / 003 / 006 / 007 | 去掉切页签；006 的 Bot 会话行不再需要先切 Bot 视角；007 断言 Bot 与群同屏 | 同上 |
+| `botOrg.spec.ts` `selectSession` 助手 | 去掉 `botorg-scope-*` 与 `plain-archive-toggle` / `.plain-archive-row`，统一按项目树 → `nav-archive-toggle` / `.nav-archive-row` → `botorg-session-*` 查找 | 导航助手跟随单页分区，**断言与用例意图不变** |
+| `p4bTopic.spec.ts`（`setupTopicApp` + P4B-E2E-011） | 装完 mock 处理器后补 `emitGlobal('bot.changed')` 触发三线重取；P4B-E2E-011 去掉 `botorg-scope-groups` 点击 | 群区常驻，不再靠切页签刷新 |
+| `tooltip.spec.ts` TOOLTIP-E2E-001/002 | 滚动容器从 `.project-tree` 改为 `.sidebar-sections`（回退 `.project-tree`）；`helpers/index.ts` 的 `expandAllProjects` 同步改为记住/还原**左栏滚动容器**的 scrollTop | 整栏一个滚动区，项目树不再自滚 |
+| `mock-bridge.ts` | `MockControl` 新增 `emitGlobal(event, payload)`（仅 E2E 可编程 mock） | 供测试触发全局 `bot.changed` 刷新链路 |
+
+### ② 哪些是回归项
+
+- 四包单测、typecheck、P3b / P4b / P5a E2E、ISLAND-E2E-008、tooltip 与 1024 布局，全量 E2E 回归。
+- `NewSessionDialog` 内部「普通会话 / Bot 单聊 / 群话题」三页签**未改**（创建表单，不是页面模式）。
+
+### ③ 反向验证
+
+- 故意把 `nav-archive-count` 写死 `0` → `P3A-E2E-005` 报「expected '3', received '0'」红；还原后绿。
+- 故意把 Bot 单聊区 `v-if` 改 `false` → `P3A-E2E-001~008` 全红（seed 阶段 `bot-row` 不可见）；还原后 8/8 绿。
+- 工具函数旧滚动假设（`.project-tree`）→ `TOOLTIP-E2E-001/002` 报 `scrolled=0` 红；改 `.sidebar-sections` 后 2/2 绿。
+- `p4bTopic` 去掉页签刷新后未补 `emitGlobal` → `P4B-E2E-011` 找不到 `group-row` 超时红；补后绿。
+
+### ④ 本轮实测
+
+| 层 | 结果 |
+|---|---|
+| 四包 typecheck | 4 包 exit 0 |
+| `@forge/core` / `@forge/extensions` / `@forge/desktop` / `@forge/ui` | 853/853、153/153、547+3skip（0 fail）、691/691 |
+| P3a E2E | 8/8 |
+| P3b E2E / P4b E2E / P5a E2E | 11/11、13/13、6/6 |
+| tooltip E2E | 2/2 |
+| 全量 E2E | 321 passed / 2 skipped / 2 failed；其中 `E-CE-17`（JetBrains Mono 字体）在基线主干 `4d8c75b` 同样失败（既有环境问题），`E-CE-29`（选区浮窗）单跑通过（既有偶发，矩阵已记） |
+| 截图 | `_pm/forge/evidence/P3a-single-page-20261223/` 15 张（1440×900 / 1024×768，含三线同屏、搜索、归档展开） |

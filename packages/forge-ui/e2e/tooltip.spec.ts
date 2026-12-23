@@ -119,8 +119,10 @@ test('TOOLTIP-E2E-001 @P0 @mock-backend：滚动后 tooltip 贴「更多操作�
   await bootWithOverflowTree(page);
 
   // 把第 3 个项目的 header 滚到视口 y≈220（树列表可视区中部，远离 sidebar-top 遮挡）
+  // FORGE-020：左栏改单页分区后滚动容器是整栏的 .sidebar-sections（项目树不再自滚）
   const scrolled = await page.evaluate(() => {
-    const scroller = document.querySelector('.project-tree') as HTMLElement | null;
+    const scroller = (document.querySelector('.sidebar-sections') ??
+      document.querySelector('.project-tree')) as HTMLElement | null;
     const headers = document.querySelectorAll('.project-more-trigger');
     const header = headers[2] as HTMLElement | null;
     if (!scroller || !header) return -1;
@@ -155,7 +157,8 @@ test('TOOLTIP-E2E-002 @P1 @mock-backend：大幅滚动后 tooltip 贴会话行�
   // 自适应滚动：取视口下缘外的第一个会话行按钮，滚动让它落到 y≈300（可视区中部）
   // （固定 scrollTop=200 会把早期行推进 sidebar-top 工具栏的遮挡区，选点不可靠）
   const scrolled = await page.evaluate(() => {
-    const scroller = document.querySelector('.project-tree') as HTMLElement | null;
+    const scroller = (document.querySelector('.sidebar-sections') ??
+      document.querySelector('.project-tree')) as HTMLElement | null;
     if (!scroller) return -1;
     const target = Array.from(
       document.querySelectorAll<HTMLElement>('.tree-session [data-tooltip]'),

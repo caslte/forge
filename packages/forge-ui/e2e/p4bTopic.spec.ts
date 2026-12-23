@@ -140,6 +140,11 @@ async function setupTopicApp(page: Page, opts: SetupOptions): Promise<void> {
     },
     { bots: BOTS, group: GROUP, topics: opts.topics, logs: opts.logs },
   );
+  // FORGE-020：左栏不再有「群」页签，三线数据靠全局事件触发重取（处理器刚装好）
+  await page.evaluate(() => {
+    window.__forgeMock!.emitGlobal('bot.changed', {});
+  });
+  await expect(page.locator(`[data-testid="group-row-${GROUP.groupId}"]`)).toBeVisible();
 }
 
 /** 从 Bot/群入口进入某话题页。 */
@@ -598,8 +603,7 @@ test('P4B-E2E-011 App 会话列表直达群话题：目标行/任务行 owner �
       },
     }));
   });
-  // 不经 BotOrgShell：侧栏群视角展开群 → 点话题行（emit select-session → App 直达会话）
-  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  // 不经 BotOrgShell：侧栏群区展开群 → 点话题行（emit select-session → App 直达会话）
   await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
   await page.locator(`[data-testid="topic-row-${TOPIC_A.topicId}"]`).click();
   await expect(page.locator('[data-test="topic-stream"] .ts-row')).toHaveCount(2);

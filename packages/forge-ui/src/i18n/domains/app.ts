@@ -18,6 +18,9 @@ export const zhApp = {
   'app.scopeSessions': '会话',
   'app.scopeBots': 'Bot',
   'app.scopeGroups': '群',
+  // FORGE-020 左栏单页分区：分区标题
+  'app.navBotChats': 'Bot 单聊',
+  'app.navEarlierChats': '＋{count} 个更早会话',
   'app.newSessionDialogTitle': '新建',
   'app.tabPlain': '普通会话',
   'app.tabBotChat': 'Bot 单聊',
@@ -92,6 +95,8 @@ export const enApp: Record<string, string> = {
   'app.scopeSessions': 'Sessions',
   'app.scopeBots': 'Bots',
   'app.scopeGroups': 'Groups',
+  'app.navBotChats': 'Bot chats',
+  'app.navEarlierChats': '+{count} earlier chats',
   'app.newSessionDialogTitle': 'New',
   'app.tabPlain': 'Plain chat',
   'app.tabBotChat': 'Bot chat',

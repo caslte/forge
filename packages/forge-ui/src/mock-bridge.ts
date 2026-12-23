@@ -550,6 +550,8 @@ interface MockControl {
       | 'updater.stateChanged',
     payload: Record<string, unknown>,
   ): void;
+  /** 主动发射全局事件（不带会话归属）：如 'bot.changed' 触发侧栏三线列表重取 */
+  emitGlobal(event: string, payload?: Record<string, unknown>): void;
   /** 注入查询会话列表/历史的种子覆盖 */
   setSessions(list: unknown[]): void;
   /** 注入项目列表种子（空数组=零项目落地场景）；reload 保留 */
@@ -2091,6 +2093,10 @@ const mockControl: MockControl = {
       persistSubagents();
     }
     emit(event, { sessionId, ...payload });
+  },
+  emitGlobal(event, payload) {
+    // 全局事件（不带会话归属）：如 'bot.changed' 触发侧栏三线列表重取
+    emit(event, payload ?? {});
   },
   setSessions(list) {
     DB.sessions = [...list] as MockSessionSeed[];

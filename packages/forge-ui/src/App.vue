@@ -276,8 +276,8 @@ const projectTreeRef = ref<InstanceType<typeof ProjectTree> | null>(null);
 /** 项目视角全部项目是否已折叠（收起/展开全部按钮两态，由 ProjectTree 上报） */
 const allCollapsed = ref(false);
 
-/* FORGE-009 / P3a：三线导航（会话 / Bot / 群）+ 新建浮层 + 并发未读（渲染层内存态） */
-const botOrgScope = ref<'sessions' | 'bots' | 'groups'>('sessions');
+/* FORGE-009 / P3a + FORGE-020：三线导航（左栏单页分区，不再是三个互斥页签）
+   + 新建浮层 + 并发未读（渲染层内存态） */
 const newSessionOpen = ref(false);
 const botOrgBots = ref<BotOption[]>([]);
 const botOrgGroups = ref<GroupOption[]>([]);
@@ -299,34 +299,122 @@ const botNames = computed<Record<string, string>>(() =>
 );
 const botOrgSessions = computed<BotOrgSession[]>(() => sessions.value as BotOrgSession[]);
 
-/* 普通会话视角：项目树只收 single 且未归档；归档会话单独折叠（计数不重复）。
-   会话视角搜索与 Bot/群视角同一口径：按会话显示名过滤，空态 / 清空恢复。 */
-const sessionSearch = ref('');
-const sessionQuery = computed(() => sessionSearch.value.trim().toLowerCase());
-const sessionSearchActive = computed(() => sessionQuery.value !== '');
+/* FORGE-020 左栏单页分区：左栏只有一个搜索框，一次命中三线（普通会话 / Bot 单聊 / 群话题）。
+   查询词防抖 120ms 后统一下发：项目树按它过滤普通会话，BotOrgSidebar 按它过滤 Bot / 群。
+   项目树只收 single 且未归档的会话；归档会话统一进底部「已归档」区（计数不重复）。 */
+const sidebarSearch = ref('');
+const sidebarQueryText = ref('');
+let sidebarSearchTimer: ReturnType<typeof setTimeout> | null = null;
+watch(sidebarSearch, (value) => {
+  if (sidebarSearchTimer !== null) clearTimeout(sidebarSearchTimer);
+  sidebarSearchTimer = setTimeout(() => {
+    sidebarQueryText.value = value.trim().toLowerCase();
+  }, 120);
+});
+const sidebarQuery = computed(() => sidebarQueryText.value);
+const sidebarSearchActive = computed(() => sidebarQuery.value !== '');
 function plainSessionMatches(s: SessionItem): boolean {
-  if (!sessionSearchActive.value) return true;
+  if (!sidebarSearchActive.value) return true;
   const name = s.alias || t('project.sessionName', { id: s.sessionId.slice(-6) });
-  return name.toLowerCase().includes(sessionQuery.value);
+  return name.toLowerCase().includes(sidebarQuery.value);
 }
 const plainSessionsForTree = computed<SessionItem[]>(() =>
   sessions.value.filter(
     (s) => (s.kind ?? 'single') === 'single' && !s.archivedAt && plainSessionMatches(s),
   ),
 );
-const archivedPlainSessions = computed<SessionItem[]>(() =>
-  sessions.value.filter(
-    (s) => (s.kind ?? 'single') === 'single' && !!s.archivedAt && plainSessionMatches(s),
-  ),
-);
-const plainSearchHasResults = computed(
-  () => plainSessionsForTree.value.length > 0 || archivedPlainSessions.value.length > 0,
-);
-const showArchivedPlain = ref(false);
 
-/** 进入 Bot / 群视角时重取一次三线数据（新建话题后切走再切回即可看到） */
-watch(botOrgScope, (scope) => {
-  if (scope !== 'sessions') void loadBotOrg();
+/** Bot / 群区是否有命中项（子组件上报）；用于整栏空态判定 */
+const botOrgHasMatch = ref(false);
+
+/** 项目会话区：无搜索时常驻（项目树自己管空态）；搜索时无命中就整段收起 */
+const showSessionsSection = computed(
+  () => !sidebarSearchActive.value || plainSessionsForTree.value.length > 0,
+);
+
+/* 已归档区（FORGE-020）：普通会话 / Bot 会话 / 群话题三类归档合并成一段，计数互不重复
+   ——话题只按 topic 记一条，它对应的会话不另计。 */
+type ArchiveKind = 'plain' | 'bot' | 'topic';
+interface ArchiveItem {
+  id: string;
+  kind: ArchiveKind;
+  title: string;
+  sessionId: string;
+  ts: string;
+}
+
+function archiveTitleOf(s: SessionItem): string {
+  if (s.alias) return s.alias;
+  if (s.kind === 'bot') {
+    return `${botNames.value[s.botId ?? ''] ?? ''} · ${s.sessionId.slice(0, 6)}`.trim();
+  }
+  return s.sessionId.slice(0, 8);
+}
+
+function archiveMatches(title: string, sessionId: string): boolean {
+  if (!sidebarSearchActive.value) return true;
+  const q = sidebarQuery.value;
+  return title.toLowerCase().includes(q) || sessionId.toLowerCase().includes(q);
+}
+
+const archivedItems = computed<ArchiveItem[]>(() => {
+  const out: ArchiveItem[] = [];
+  for (const s of sessions.value) {
+    if (!s.archivedAt) continue;
+    const kind: ArchiveKind = s.kind === 'bot' ? 'bot' : 'plain';
+    if (kind === 'plain' && (s.kind ?? 'single') !== 'single') continue;
+    if (kind === 'bot' && s.kind !== 'bot') continue;
+    const title = archiveTitleOf(s);
+    if (!archiveMatches(title, s.sessionId)) continue;
+    out.push({ id: s.sessionId, kind, title, sessionId: s.sessionId, ts: s.lastActiveAt ?? '' });
+  }
+  for (const list of Object.values(botOrgTopics.value)) {
+    for (const topic of list) {
+      if (topic.state !== 'archived' && !topic.archivedAt) continue;
+      if (!sidebarSearchActive.value || topic.title.toLowerCase().includes(sidebarQuery.value)) {
+        out.push({
+          id: topic.topicId,
+          kind: 'topic',
+          title: topic.title,
+          sessionId: topic.sessionId,
+          ts: topic.createdAt ?? '',
+        });
+      }
+    }
+  }
+  out.sort((a, b) => b.ts.localeCompare(a.ts));
+  return out;
+});
+const showArchived = ref(false);
+
+/** 三线都没命中才出整栏空态（任一段有命中就照常显示该段） */
+const hasAnyMatch = computed(
+  () =>
+    plainSessionsForTree.value.length > 0 ||
+    botOrgHasMatch.value ||
+    archivedItems.value.length > 0,
+);
+const showNoMatch = computed(() => sidebarSearchActive.value && !hasAnyMatch.value);
+
+/** 单页分区滚动区：整栏一个滚动容器（项目树不再自滚，避免双滚动条） */
+const sectionsEl = ref<HTMLElement | null>(null);
+const sectionsInnerEl = ref<HTMLElement | null>(null);
+const sectionsFadeTop = ref(false);
+const sectionsFadeBottom = ref(false);
+function updateSectionsFade(): void {
+  const el = sectionsEl.value;
+  if (!el) return;
+  sectionsFadeTop.value = el.scrollTop > 1;
+  sectionsFadeBottom.value = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+}
+let sectionsRo: ResizeObserver | null = null;
+watch(sectionsInnerEl, (el) => {
+  sectionsRo?.disconnect();
+  sectionsRo = null;
+  if (!el) return;
+  sectionsRo = new ResizeObserver(() => updateSectionsFade());
+  sectionsRo.observe(el);
+  updateSectionsFade();
 });
 
 /** 任何路径选中会话（项目树/侧栏/通知）都清该会话的未读徽标，岛只认当前会话；
@@ -978,6 +1066,11 @@ function onBotOrgSelect(sessionId: string): void {
   void onSelectSession(sessionId);
 }
 
+/** 点「已归档」区的一行：进对应会话（已归档 = 只读） */
+function onOpenArchived(item: ArchiveItem): void {
+  onBotOrgSelect(item.sessionId);
+}
+
 async function onAddProject(path: string): Promise<void> {
   try {
     await call('project/addProject', { path });
@@ -1505,6 +1598,9 @@ onMounted(() => {
       }),
     );
   }
+  // FORGE-020：左栏单页分区常驻显示 Bot / 群两段，首屏就要拉一次三线数据
+  // （此前靠切页签触发 watch(botOrgScope) → loadBotOrg，页签取消后改为首拉 + 事件增量刷新）
+  void loadBotOrg();
   // 后台会话的请求 / 流式状态：请求写进共享问卷表（岛按当前会话读，切回即回放），
   // 流式完成只在会话行打「新消息」徽标，都不弹到当前会话的岛
   unsubBotOrgChanged.push(
@@ -1573,6 +1669,9 @@ onUnmounted(() => {
   unsubBotOrgChanged = [];
   viewSegRo?.disconnect();
   viewSegRo = null;
+  sectionsRo?.disconnect();
+  sectionsRo = null;
+  if (sidebarSearchTimer !== null) clearTimeout(sidebarSearchTimer);
   window.removeEventListener('keydown', onGlobalHotkey);
   window.removeEventListener('keydown', onCodeEscape);
   if (errorTimer !== null) clearTimeout(errorTimer);
@@ -1639,166 +1738,163 @@ onUnmounted(() => {
                display:none 不销毁组件，ref 原样活着，视觉上仍是「整栏替换」，
                但退出代码态时展开态 / 选中项 / 滚动位置一点不差地回来。 -->
           <div class="tree-view" :class="{ 'is-hidden': codeOpenPath !== null }" data-onboarding="treelist">
-          <!-- FORGE-009 / P3a：三线视角（会话 / Bot / 群）。与既有 项目/任务 分段共存，
-               不切整窗模式；三键等宽，窄窗不下压既有控件。 -->
-          <div class="botorg-scope" role="tablist" :aria-label="t('app.sessionListPerspective')" data-testid="botorg-scope">
+          <!-- FORGE-020：左栏单页分区。顶部是唯一的搜索框（一次命中三线）+ 新建入口；
+               下面一个滚动区，四段从上到下：项目会话 → Bot 单聊 → 群 → 已归档。
+               不再用「会话 / Bot / 群」三个互斥页签切模式（原型 v2 navListHTML 就是单列分区）。 -->
+          <div class="sidebar-navhead">
+            <div class="botorg-search session-search">
+              <input
+                v-model="sidebarSearch"
+                type="search"
+                :placeholder="t('app.searchPlaceholder')"
+                :aria-label="t('app.searchLabel')"
+                data-testid="botorg-search"
+              />
+            </div>
+            <!-- 新建入口（浮层）：入口在侧栏，不占顶栏按钮位（1024 宽岛与顶栏按钮有几何约束） -->
             <button
-              v-for="scope in (['sessions', 'bots', 'groups'] as const)"
-              :key="scope"
               type="button"
-              class="botorg-scope-btn"
-              :class="{ active: botOrgScope === scope }"
-              :data-testid="`botorg-scope-${scope}`"
-              role="tab"
-              :aria-selected="botOrgScope === scope"
-              @click="botOrgScope = scope"
-            >{{ t(scope === 'sessions' ? 'app.scopeSessions' : scope === 'bots' ? 'app.scopeBots' : 'app.scopeGroups') }}</button>
-            <!-- 三线新建入口（浮层）：入口在侧栏，不占顶栏按钮位（1024 宽岛与顶栏按钮有几何约束） -->
-            <button
-              type="button"
-              class="botorg-scope-add"
+              class="navhead-add"
               data-testid="new-session-dialog-btn"
               :aria-label="t('app.newSessionDialogTitle')"
               :data-tooltip="t('app.newSessionDialogTitle')"
               @click="newSessionOpen = true"
             >＋</button>
           </div>
-          <!-- 会话视角搜索：与 Bot/群视角同一 testid 口径，过滤项目树里的普通会话。
-               用 v-if（不是 v-show）：BotOrgSidebar 整体是 v-if，两侧不会同时存在，
-               页面里始终只有一个 botorg-search 输入框。 -->
-          <div v-if="botOrgScope === 'sessions'" class="botorg-search session-search">
-            <input
-              v-model="sessionSearch"
-              type="search"
-              :placeholder="t('app.searchPlaceholder')"
-              :aria-label="t('app.searchLabel')"
-              data-testid="botorg-search"
-            />
+          <!-- 三线都没命中才出整栏空态（任一段有命中就照常显示该段） -->
+          <div v-if="showNoMatch" class="botorg-empty" data-testid="botorg-no-match">
+            {{ t('app.noMatch') }}
           </div>
           <div
-            v-if="botOrgScope === 'sessions' && sessionSearchActive && !plainSearchHasResults"
-            class="botorg-empty"
-            data-testid="botorg-no-match"
-          >{{ t('app.noMatch') }}</div>
-          <div class="sidebar-top" v-show="botOrgScope === 'sessions'">
-            <div class="view-seg" :class="{ 'is-task': treeView === 'task' }" ref="viewSegEl" role="tablist" :aria-label="t('app.sessionListPerspective')">
-              <button
-                type="button"
-                class="view-seg-btn"
-                :class="{ active: treeView === 'project' }"
-                @click="switchTreeView('project')"
-              >{{ t('app.viewProject') }}</button>
-              <button
-                type="button"
-                class="view-seg-btn"
-                :class="{ active: treeView === 'task' }"
-                @click="switchTreeView('task')"
-              >{{ t('app.viewTask') }}</button>
-            </div>
-            <div class="sidebar-top-actions">
-              <!-- ponytail: 不用 v-if/v-show——两者在 Vue 里都是 display:none，折叠按钮隐藏时
-                   仍不占布局空间，导致 sidebar-top 高度从 44px 跳到 40px，
-                   view-seg 在 center 对齐下上下跳 2px。用 visibility 保留占位。 -->
-              <button
-                type="button"
-                class="fold-all-btn"
-                :style="{
-                  visibility: treeView === 'project' ? 'visible' : 'hidden',
-                  pointerEvents: treeView === 'project' ? 'auto' : 'none',
-                }"
-                :aria-label="allCollapsed ? t('app.expandAllProjects') : t('app.collapseAllProjects')"
-                :data-tooltip="allCollapsed ? t('app.expandAllProjects') : t('app.collapseAllProjects')"
-                :tabindex="treeView === 'project' ? 0 : -1"
-                @click="onFoldAll"
-              >
-                <svg v-if="allCollapsed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <!-- 展开全部：对角双箭头外扩 -->
-                  <polyline points="15 3 21 3 21 9" />
-                  <polyline points="9 21 3 21 3 15" />
-                  <line x1="21" y1="3" x2="14" y2="10" />
-                  <line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <!-- 收起全部：对角双箭头内收 -->
-                  <polyline points="4 14 10 14 10 20" />
-                  <polyline points="20 10 14 10 14 4" />
-                  <line x1="14" y1="10" x2="21" y2="3" />
-                  <line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          <ProjectTree
-            v-show="botOrgScope === 'sessions' && (!sessionSearchActive || plainSearchHasResults)"
-            ref="projectTreeRef"
-            :view="treeView"
-            :projects="projects"
-            :sessions="plainSessionsForTree"
-            :current-project-path="currentProjectPath"
-            :current-session-id="currentSessionId"
-            :opened-session-ids="openedSessionIds"
-            :code-open-path="codeOpenPath"
-            :pending="pendingSessions"
-            :unread="unreadSessions"
-            @open-code="openCode"
-            @select-project="selectProject"
-            @remove-project="onRemoveProject"
-            @clear-sessions="onClearProjectSessions"
-            @rename-project="onRenameProject"
-            @reorder-project="onReorderProjects"
-            @create-session="onCreateSession"
-            @select-session="onSelectSession"
-            @delete-session="onDeleteSession"
-            @rename-session="onRenameSession"
-            @move-session="onMoveSession"
-            @export-session="onExportSession"
-            @fold-state="allCollapsed = $event"
-          />
-          <!-- 普通会话的已归档折叠：与 Bot/话题各自的归档组不重复计数 -->
-          <div
-            v-show="botOrgScope === 'sessions' && (!sessionSearchActive || plainSearchHasResults)"
-            class="plain-archive"
-            data-testid="plain-archive"
+            v-show="!showNoMatch"
+            class="sidebar-sections"
+            ref="sectionsEl"
+            :class="{ 'fade-t': sectionsFadeTop, 'fade-b': sectionsFadeBottom }"
+            data-testid="sidebar-sections"
+            @scroll="updateSectionsFade"
           >
-            <button
-              v-if="archivedPlainSessions.length > 0"
-              type="button"
-              class="plain-archive-toggle"
-              data-testid="plain-archive-toggle"
-              :aria-expanded="showArchivedPlain"
-              @click="showArchivedPlain = !showArchivedPlain"
-            >
-              <span>{{ t('app.archivedGroup') }}</span>
-              <span data-testid="plain-archive-count">{{ archivedPlainSessions.length }}</span>
-            </button>
-            <template v-if="showArchivedPlain || sessionSearchActive">
-              <button
-                v-for="s in archivedPlainSessions"
-                :key="s.sessionId"
-                type="button"
-                class="plain-archive-row"
-                :data-testid="`plain-archive-row-${s.sessionId}`"
-                @click="onSelectSession(s.sessionId)"
-              >
-                <span class="plain-archive-name">{{ s.alias ?? s.sessionId.slice(0, 8) }}</span>
-                <span class="plain-archive-tag">{{ t('app.archivedGroup') }}</span>
-              </button>
-            </template>
+            <div class="sidebar-sections-inner" ref="sectionsInnerEl">
+              <!-- ① 项目会话区：项目/任务分段 + 项目树（始终挂载，展开/选中/滚动状态不丢） -->
+              <section class="nav-section" data-testid="nav-section-sessions" v-show="showSessionsSection">
+                <div class="sidebar-top">
+                  <div class="view-seg" :class="{ 'is-task': treeView === 'task' }" ref="viewSegEl" role="tablist" :aria-label="t('app.sessionListPerspective')">
+                    <button
+                      type="button"
+                      class="view-seg-btn"
+                      :class="{ active: treeView === 'project' }"
+                      @click="switchTreeView('project')"
+                    >{{ t('app.viewProject') }}</button>
+                    <button
+                      type="button"
+                      class="view-seg-btn"
+                      :class="{ active: treeView === 'task' }"
+                      @click="switchTreeView('task')"
+                    >{{ t('app.viewTask') }}</button>
+                  </div>
+                  <div class="sidebar-top-actions">
+                    <!-- ponytail: 不用 v-if/v-show——两者在 Vue 里都是 display:none，折叠按钮隐藏时
+                         仍不占布局空间，导致 sidebar-top 高度从 44px 跳到 40px，
+                         view-seg 在 center 对齐下上下跳 2px。用 visibility 保留占位。 -->
+                    <button
+                      type="button"
+                      class="fold-all-btn"
+                      :style="{
+                        visibility: treeView === 'project' ? 'visible' : 'hidden',
+                        pointerEvents: treeView === 'project' ? 'auto' : 'none',
+                      }"
+                      :aria-label="allCollapsed ? t('app.expandAllProjects') : t('app.collapseAllProjects')"
+                      :data-tooltip="allCollapsed ? t('app.expandAllProjects') : t('app.collapseAllProjects')"
+                      :tabindex="treeView === 'project' ? 0 : -1"
+                      @click="onFoldAll"
+                    >
+                      <svg v-if="allCollapsed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <!-- 展开全部：对角双箭头外扩 -->
+                        <polyline points="15 3 21 3 21 9" />
+                        <polyline points="9 21 3 21 3 15" />
+                        <line x1="21" y1="3" x2="14" y2="10" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <!-- 收起全部：对角双箭头内收 -->
+                        <polyline points="4 14 10 14 10 20" />
+                        <polyline points="20 10 14 10 14 4" />
+                        <line x1="14" y1="10" x2="21" y2="3" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <ProjectTree
+                  ref="projectTreeRef"
+                  :view="treeView"
+                  :projects="projects"
+                  :sessions="plainSessionsForTree"
+                  :current-project-path="currentProjectPath"
+                  :current-session-id="currentSessionId"
+                  :opened-session-ids="openedSessionIds"
+                  :code-open-path="codeOpenPath"
+                  :pending="pendingSessions"
+                  :unread="unreadSessions"
+                  @open-code="openCode"
+                  @select-project="selectProject"
+                  @remove-project="onRemoveProject"
+                  @clear-sessions="onClearProjectSessions"
+                  @rename-project="onRenameProject"
+                  @reorder-project="onReorderProjects"
+                  @create-session="onCreateSession"
+                  @select-session="onSelectSession"
+                  @delete-session="onDeleteSession"
+                  @rename-session="onRenameSession"
+                  @move-session="onMoveSession"
+                  @export-session="onExportSession"
+                  @fold-state="allCollapsed = $event"
+                />
+              </section>
+
+              <!-- ② Bot 单聊区 + ③ 群区：同栏依次渲染，不再用页签互斥 -->
+              <BotOrgSidebar
+                :bots="botOrgBots"
+                :groups="botOrgGroups"
+                :topics-by-group="botOrgTopics"
+                :sessions="botOrgSessions"
+                :bot-names="botNames"
+                :current-session-id="currentSessionId"
+                :query="sidebarQuery"
+                :unread="unreadSessions"
+                :pending="pendingSessions"
+                @select-session="onBotOrgSelect"
+                @open-bot="(id) => onOpenBotSession(id)"
+                @update:has-match="botOrgHasMatch = $event"
+              />
+
+              <!-- ④ 已归档区：普通会话 / Bot 会话 / 群话题三类归档合并成一段，计数不重复 -->
+              <section class="nav-section nav-archive" data-testid="nav-section-archived">
+                <button
+                  type="button"
+                  class="nav-archive-toggle"
+                  data-testid="nav-archive-toggle"
+                  :aria-expanded="showArchived"
+                  @click="showArchived = !showArchived"
+                >
+                  <span>{{ t('app.archivedGroup') }}</span>
+                  <span class="nav-archive-count" data-testid="nav-archive-count">{{ archivedItems.length }}</span>
+                </button>
+                <template v-if="showArchived || sidebarSearchActive">
+                  <button
+                    v-for="item in archivedItems"
+                    :key="item.id"
+                    type="button"
+                    class="nav-archive-row"
+                    :data-testid="`nav-archive-row-${item.id}`"
+                    @click="onOpenArchived(item)"
+                  >
+                    <span class="nav-archive-name">{{ item.title }}</span>
+                    <span class="nav-archive-tag">{{ t('app.archivedGroup') }}</span>
+                  </button>
+                </template>
+              </section>
+            </div>
           </div>
-          <BotOrgSidebar
-            v-if="botOrgScope !== 'sessions'"
-            :view="botOrgScope === 'bots' ? 'bots' : 'groups'"
-            :bots="botOrgBots"
-            :groups="botOrgGroups"
-            :topics-by-group="botOrgTopics"
-            :sessions="botOrgSessions"
-            :bot-names="botNames"
-            :current-session-id="currentSessionId"
-            :unread="unreadSessions"
-            :pending="pendingSessions"
-            @select-session="onBotOrgSelect"
-            @open-bot="(id) => onOpenBotSession(id)"
-          />
           </div>
 
           <!-- 模块 12：左栏整栏切成代码树。与项目树同一位置的两个视图，不是嵌套关系 -->
@@ -2431,30 +2527,19 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* FORGE-009 / P3a：三线视角分段（会话 / Bot / 群），与下方 项目/任务 分段共存 */
-.botorg-scope {
+/* FORGE-020 左栏单页分区：顶部 = 唯一搜索框 + 新建入口；下面 = 一个滚动区装四段 */
+.sidebar-navhead {
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
   padding: 8px 18px 0;
 }
-.botorg-scope-btn {
+.sidebar-navhead .session-search {
   flex: 1;
   min-width: 0;
-  padding: 6px 4px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  opacity: 0.68;
+  padding: 0;
 }
-.botorg-scope-btn.active {
-  opacity: 1;
-  font-weight: 600;
-  background: var(--surface-hover);
-}
-.botorg-scope-add {
+.navhead-add {
   flex: none;
   width: 26px;
   padding: 6px 0;
@@ -2466,15 +2551,12 @@ onUnmounted(() => {
   cursor: pointer;
   opacity: 0.8;
 }
-.botorg-scope-add:hover {
+.navhead-add:hover {
   opacity: 1;
   background: var(--surface-hover);
 }
 
-/* 会话视角搜索框：与 Bot/群侧栏的搜索同一视觉口径 */
-.session-search {
-  padding: 8px 18px 0;
-}
+/* 左栏搜索框：普通会话 / Bot 单聊 / 群话题三线共用这一个输入框 */
 .session-search input {
   width: 100%;
   box-sizing: border-box;
@@ -2486,11 +2568,65 @@ onUnmounted(() => {
   font-size: 12px;
 }
 
-/* 普通会话的已归档折叠（与 Bot/话题的归档组各自计数，互不重复） */
-.plain-archive {
-  padding: 0 18px 10px;
+/* 单页分区的滚动区：整栏一个滚动容器（项目树不再自滚，避免双滚动条） */
+.sidebar-sections {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  --edge-fade: 28px;
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
 }
-.plain-archive-toggle {
+.sidebar-sections.fade-t {
+  --fade-top: var(--edge-fade);
+}
+.sidebar-sections.fade-b {
+  --fade-bottom: var(--edge-fade);
+}
+.sidebar-sections::-webkit-scrollbar {
+  width: 3px;
+}
+.sidebar-sections::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  border-radius: 999px;
+}
+.sidebar-sections::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+/* 分区之间的间隔：项目会话 / Bot 单聊 / 群 / 已归档 */
+.nav-section + .nav-section,
+.nav-section + .botorg-sidebar,
+.botorg-sidebar + .nav-section {
+  margin-top: 4px;
+}
+
+/* 整栏空态：三线都没命中时出现 */
+.botorg-empty {
+  padding: 12px 18px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+/* 已归档区：普通会话 / Bot 会话 / 群话题三类归档合并成一段，计数不重复 */
+.nav-archive {
+  padding: 0 12px 12px;
+}
+.nav-archive-toggle {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2503,7 +2639,7 @@ onUnmounted(() => {
   font-size: 11px;
   opacity: 0.72;
 }
-.plain-archive-row {
+.nav-archive-row {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -2517,17 +2653,17 @@ onUnmounted(() => {
   text-align: left;
   font-size: 12px;
 }
-.plain-archive-row:hover {
+.nav-archive-row:hover {
   background: var(--surface-hover);
 }
-.plain-archive-name {
+.nav-archive-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.plain-archive-tag {
+.nav-archive-tag {
   flex: none;
   font-size: 10px;
   opacity: 0.55;

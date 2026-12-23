@@ -1,5 +1,7 @@
 /**
- * FORGE-009 / P3a E2E：三线新建浮层 + 三线侧栏 + 搜索/归档折叠 + 并发未读。
+ * FORGE-009 / P3a E2E：三线新建浮层 + 左栏单页分区 + 统一搜索/归档折叠 + 并发未读。
+ * FORGE-020：左栏由「会话 / Bot / 群」三个互斥页签改为单页分区（项目会话 / Bot 单聊 /
+ * 群 / 已归档 四段同屏），搜索一个输入框覆盖三线。
  *
  * 自动化等级：mock-backend（window.__forgeMock.seed / emit；无真实 pi、无真实 RPC）。
  * 覆盖 docs/test/02_session/coverage-matrix-p3a.md 的 P3A-E2E-001~006 六条操作路径。
@@ -10,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { attachHealthGuards, waitForMock, seedSessions, seedProjects, expandAllProjects } from './helpers/index';
 
-const EVIDENCE = 'C:\\works\\ai_work\\_pm\\forge\\evidence\\P3a-20261221';
+const EVIDENCE = 'C:\\works\\ai_work\\_pm\\forge\\evidence\\P3a-single-page-20261223';
 fs.mkdirSync(EVIDENCE, { recursive: true });
 
 const PROJECT = 'C:/works/demo/forge-e2e';
@@ -233,9 +235,11 @@ async function seedBotOrg(
     },
     { bots: [BOT], groups: [GROUP], topics: topics },
   );
-  // 切视角触发 watch(botOrgScope) → loadBotOrg 重取（处理器已就位）
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
-  await page.locator('[data-testid="botorg-scope-sessions"]').click();
+  // 左栏不再有三线页签：三线数据靠全局事件触发重取（对应生产里 bot.changed 的刷新链路）
+  await page.evaluate(() => {
+    window.__forgeMock!.emitGlobal('bot.changed', {});
+  });
+  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
 }
 
 /** 截图：同一路径模式覆盖 1440×900 与 1024×768 */
@@ -282,7 +286,6 @@ test('P3A-E2E-002 Bot 单聊：选 Bot → 创建 → Bot 视角出现该会话�
   await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
   // 进入会话视图（不是只建了行）
   await expect(page.locator('.conv-view')).toBeVisible();
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
   const sessions = await page.evaluate(() => window.__forgeMock!.getSessions());
   const botSession = sessions.find((s) => s.kind === 'bot');
   expect(botSession).toBeTruthy();
@@ -309,9 +312,7 @@ test('P3A-E2E-003 群话题：选群 → 填标题/目标 → 创建 → 话题�
   await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
   // 进入会话视图（不是只建了行）
   await expect(page.locator('.conv-view')).toBeVisible();
-  // 切走再切回：触发 Bot/群列表重取，新话题出现在群下
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
-  await page.locator('[data-testid="botorg-scope-groups"]').click();
+  // 群行下挂新话题（点群行展开）
   await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
   const topicRow = page.locator('[data-testid^="topic-row-"]').first();
   await expect(topicRow).toBeVisible();
@@ -321,7 +322,7 @@ test('P3A-E2E-003 群话题：选群 → 填标题/目标 → 创建 → 话题�
   health.assertHealthy();
 });
 
-test('P3A-E2E-004 搜索：三线过滤 / 空态 / 清空恢复（含 1024 截图）', async ({ page }) => {
+test('P3A-E2E-004 搜索：一个输入框命中三线 / 空态 / 清空恢复（含 1024 截图）', async ({ page }) => {
   const health = attachHealthGuards(page);
   await seedBotOrg(
     page,
@@ -333,35 +334,34 @@ test('P3A-E2E-004 搜索：三线过滤 / 空态 / 清空恢复（含 1024 截�
   );
   await page.setViewportSize({ width: 1024, height: 768 });
 
-  // Bot 线：Bot 名与历史会话别名都能命中
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
-  const botSearch = page.locator('[data-testid="botorg-search"]');
-  await botSearch.fill('小墨');
-  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
-  await botSearch.fill('机器人历史一');
-  await expect(page.locator('[data-testid="botorg-session-sess-bot-history"]')).toBeVisible();
-  await botSearch.fill('不存在的词');
-  await expect(page.locator('[data-testid="botorg-no-match"]')).toBeVisible();
-  await shot(page, '06-search-empty-1024.png');
-  await botSearch.fill('');
-  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
+  // FORGE-020：三线同屏（不再切页签），左栏只有一个搜索输入框
+  await expect(page.locator('[data-testid="nav-section-sessions"]')).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-bots"]')).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-groups"]')).toBeVisible();
+  await expect(page.locator('[data-testid="nav-section-archived"]')).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-search"]')).toHaveCount(1);
 
+  const search = page.locator('[data-testid="botorg-search"]');
+  // Bot 线：Bot 名命中，Bot 行与它的历史会话都保留
+  await search.fill('小墨');
+  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
+  // Bot 线：历史会话别名命中，会话行可见
+  await search.fill('机器人历史一');
+  await expect(page.locator('[data-testid="botorg-session-sess-bot-history"]')).toBeVisible();
   // 群线：话题标题命中时群保留并自动展开命中话题
-  await page.locator('[data-testid="botorg-scope-groups"]').click();
-  const groupSearch = page.locator('[data-testid="botorg-search"]');
-  await groupSearch.fill('表行数');
+  await search.fill('表行数');
   await expect(page.locator(`[data-testid="group-row-${GROUP.groupId}"]`)).toBeVisible();
   await expect(page.locator(`[data-testid="topic-row-${TOPIC.topicId}"]`)).toBeVisible();
-  await groupSearch.fill('');
-
-  // 会话线：项目树里的普通会话同样可搜，空态 / 清空恢复
-  await page.locator('[data-testid="botorg-scope-sessions"]').click();
-  const sessionSearch = page.locator('[data-testid="botorg-search"]');
-  await sessionSearch.fill('已有会话');
+  // 会话线：项目树里的普通会话同样可搜
+  await search.fill('已有会话');
   await expect(page.locator('.tree-session').filter({ hasText: '已有会话' })).toBeVisible();
-  await sessionSearch.fill('不存在的词');
+  // 三线都没命中 → 整栏空态
+  await search.fill('不存在的词');
   await expect(page.locator('[data-testid="botorg-no-match"]')).toBeVisible();
-  await sessionSearch.fill('');
+  await shot(page, '06-search-empty-1024.png');
+  // 清空恢复：两线都回来
+  await search.fill('');
+  await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
   await expect(page.locator('.tree-session').filter({ hasText: '已有会话' })).toBeVisible();
   health.assertHealthy();
 });
@@ -384,27 +384,17 @@ test('P3A-E2E-005 归档折叠：Bot 历史会话与话题计数、展开、只�
     [{ ...TOPIC, state: 'archived', archivedAt: '2026-12-20T10:00:00.000Z' }],
   );
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
-  await expect(page.locator('[data-testid="botorg-archive-bots"]')).toBeVisible();
-  await expect(page.locator('[data-testid="botorg-archive-bots-count"]')).toHaveText('1');
-  await page.locator('[data-testid="botorg-archive-bots"]').click();
-  await expect(page.locator('[data-testid="botorg-session-sess-archived"]')).toBeVisible();
-  await expect(page.locator('[data-testid="botorg-session-sess-archived"]')).toContainText('已归档');
-  await shot(page, '07-archived-bots-1440.png');
-  // 普通会话视角：归档会话进「已归档」折叠，计数不重复
-  await page.locator('[data-testid="botorg-scope-sessions"]').click();
-  await expect(page.locator('[data-testid="plain-archive-count"]')).toHaveText('1');
-  await page.locator('[data-testid="plain-archive-toggle"]').click();
-  await expect(page.locator('[data-testid="plain-archive-row-sess-plain-archived"]')).toBeVisible();
-  await expect(page.locator('[data-testid="plain-archive-row-sess-plain-archived"]')).toContainText('已归档');
-  await shot(page, '07b-archived-plain-1440.png');
-  await page.locator('[data-testid="botorg-scope-groups"]').click();
-  await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
-  await expect(page.locator(`[data-testid="botorg-archive-topics-${GROUP.groupId}"]`)).toBeVisible();
-  await expect(page.locator('[data-testid="botorg-archive-topics-count"]')).toHaveText('1');
+  // FORGE-020：普通会话 / Bot 会话 / 群话题三类归档合并成一个「已归档」区，计数不重复
+  await expect(page.locator('[data-testid="nav-archive-count"]')).toHaveText('3');
+  await page.locator('[data-testid="nav-archive-toggle"]').click();
+  await expect(page.locator('[data-testid="nav-archive-row-sess-plain-archived"]')).toBeVisible();
+  await expect(page.locator('[data-testid="nav-archive-row-sess-archived"]')).toBeVisible();
+  await expect(page.locator('[data-testid="nav-archive-row-top-e2e-1"]')).toBeVisible();
+  await expect(page.locator('[data-testid="nav-archive-row-sess-plain-archived"]')).toContainText('已归档');
+  await shot(page, '07-archived-single-page-1440.png');
   // 文件名标 1024：截图前切到 1024×768，避免 1440 的图冒名
   await page.setViewportSize({ width: 1024, height: 768 });
-  await shot(page, '08-archived-topics-1024.png');
+  await shot(page, '08-archived-single-page-1024.png');
   health.assertHealthy();
 });
 
@@ -487,11 +477,11 @@ test('P3A-E2E-007 1024×768：浮层 / 三线侧栏 / 搜索 / 归档折叠 均�
   await noOverflow();
   await page.keyboard.press('Escape');
   await page.locator('[data-testid="new-session-overlay"]').click({ position: { x: 5, y: 5 } });
-  // 三线侧栏（Bot + 群）
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
+  // 三线侧栏（Bot + 群同屏）
+  await expect(page.locator('[data-testid="botorg-bots"]')).toBeVisible();
+  await expect(page.locator('[data-testid="botorg-groups"]')).toBeVisible();
   await shot(page, '11-bots-sidebar-1024.png');
   await noOverflow();
-  await page.locator('[data-testid="botorg-scope-groups"]').click();
   await page.locator(`[data-testid="group-row-${GROUP.groupId}"]`).click();
   await shot(page, '12-groups-sidebar-1024.png');
   await noOverflow();
@@ -501,7 +491,7 @@ test('P3A-E2E-007 1024×768：浮层 / 三线侧栏 / 搜索 / 归档折叠 均�
   await noOverflow();
   // 归档折叠
   await page.locator('[data-testid="botorg-search"]').fill('');
-  await page.locator(`[data-testid="botorg-archive-topics-${GROUP.groupId}"]`).click();
+  await page.locator('[data-testid="nav-archive-toggle"]').click();
   await shot(page, '14-archive-fold-1024.png');
   await noOverflow();
   health.assertHealthy();
@@ -514,7 +504,6 @@ test('P3A-E2E-006 并发：切换不中断 + 后台请求不抢岛 + 切回回�
     mkSession('sess-a', '会话A', { projectPath: null, kind: 'bot', botId: BOT.botId }),
     mkSession('sess-b', '会话B', { projectPath: null, kind: 'bot', botId: BOT.botId }),
   ]);
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
   await page.locator('[data-testid="botorg-session-sess-a"]').click();
   // A 发送一条，mock 延迟脚本：切走之后才吐完
   await page.evaluate(() => {

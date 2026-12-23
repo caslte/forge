@@ -121,27 +121,24 @@ async function openTopic(page: Page, topicId: string, archived = false): Promise
  * 需要时切回会话视角并展开项目。只改导航方式，不改用例断言。
  */
 async function selectSession(page: Page, alias: string): Promise<void> {
-  const toSessions = async (): Promise<void> => {
-    await page.locator('[data-testid="botorg-scope-sessions"]').click();
-    await expandAllProjects(page);
-  };
+  // FORGE-020：左栏改单页分区，不再有「会话 / Bot / 群」页签——项目树、Bot 会话、
+  // 已归档区都在同一栏里，直接按可见文本找。
+  await expandAllProjects(page);
   const tree = page.locator('.tree-session', { hasText: alias }).first();
   if ((await tree.count()) > 0) {
-    if (!(await tree.isVisible())) await toSessions();
+    if (!(await tree.isVisible())) await expandAllProjects(page);
     await tree.click();
     return;
   }
-  await toSessions();
-  const archiveToggle = page.locator('[data-testid="plain-archive-toggle"]');
+  const archiveToggle = page.locator('[data-testid="nav-archive-toggle"]');
   if ((await archiveToggle.count()) > 0) {
     if ((await archiveToggle.getAttribute('aria-expanded')) !== 'true') await archiveToggle.click();
-    const archived = page.locator('.plain-archive-row', { hasText: alias }).first();
+    const archived = page.locator('.nav-archive-row', { hasText: alias }).first();
     if ((await archived.count()) > 0) {
       await archived.click();
       return;
     }
   }
-  await page.locator('[data-testid="botorg-scope-bots"]').click();
   await page.locator('[data-testid^="botorg-session-"]', { hasText: alias }).first().click();
 }
 

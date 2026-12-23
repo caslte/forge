@@ -125,11 +125,24 @@ export async function expandProject(page: Page, nameOrPath: string): Promise<voi
  * 避免把用例前段经「新会话」等路径已自动展开的项目误点回收起；
  * 有界重试兜底项目列表中途被 re-query 替换导致的漏点，终态统一校验。
  */
+/**
+ * 左栏滚动容器选择器。
+ * FORGE-020 起左栏改单页分区：整栏一个滚动容器 .sidebar-sections（项目树不再自滚）；
+ * 老布局（没有 .sidebar-sections）退回首 .project-tree。
+ */
+const LEFT_SCROLLER = '.sidebar-sections, .project-tree';
+
 export async function expandAllProjects(page: Page): Promise<void> {
-  // 记住展开前的树滚动位置：逐个点箭头时 Playwright 会把每个箭头自动滚进视口，
-  // 展开后树停在底部；依赖「树从顶部开始」的用例（如 tooltip 滚动回归）会被带偏
+  // 记住展开前的左栏滚动位置：逐个点箭头时 Playwright 会把每个箭头自动滚进视口，
+  // 展开后左栏停在底部；依赖「从顶部开始」的用例（如 tooltip 滚动回归）会被带偏
   const scrollTopBefore = await page
-    .evaluate(() => (document.querySelector('.project-tree') as HTMLElement | null)?.scrollTop ?? null)
+    .evaluate(
+      (sel) => {
+        const el = document.querySelector(sel) as HTMLElement | null;
+        return el ? el.scrollTop : null;
+      },
+      LEFT_SCROLLER,
+    )
     .catch(() => null);
   const pending = page.locator('.tree-project .tree-arrow[aria-label="展开项目"]');
   for (let round = 0; round < 10; round += 1) {
@@ -145,11 +158,14 @@ export async function expandAllProjects(page: Page): Promise<void> {
   }
   // 终态校验：不应再有任何「展开项目」态箭头
   await expect(pending).toHaveCount(0);
-  // 还原滚动位置（树容器不存在/此前未滚过则为空操作）
+  // 还原滚动位置（容器不存在/此前未滚过则为空操作）
   if (scrollTopBefore !== null) {
-    await page.evaluate((top) => {
-      const scroller = document.querySelector('.project-tree') as HTMLElement | null;
-      if (scroller) scroller.scrollTop = top;
-    }, scrollTopBefore);
+    await page.evaluate(
+      ({ sel, top }) => {
+        const scroller = document.querySelector(sel) as HTMLElement | null;
+        if (scroller) scroller.scrollTop = top;
+      },
+      { sel: LEFT_SCROLLER, top: scrollTopBefore },
+    );
   }
 }

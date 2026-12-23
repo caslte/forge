@@ -1,22 +1,22 @@
 <script setup lang="ts">
 /**
- * 三线侧栏：Bot 视角 / 群视角（FORGE-009 / P3a）。
+ * 三线侧栏的 Bot 单聊区 + 群区（FORGE-009 / P3a → FORGE-020 左栏单页分区）。
  *
- * - 搜索：本地输入 + 120ms 防抖，computed 一次遍历分组，不重复 invoke 列表；
- * - 归档折叠：Bot 历史会话与话题各只计一次，计数常在，展开/收起互不影响；
- * - 并发视图（§8.4）：后台会话的未读 / 未处理徽标只显示在**该会话行**上，
- *   不把请求弹到当前会话（岛只认当前会话，见 App.vue 的岛门控）。
+ * - 单页分区：不再用 view 页签互斥切换，Bot 区与群区在同一栏依次渲染
+ *   （顺序照原型 v2 的 navListHTML：项目会话 → Bot 单聊 → 群 → 已归档）；
+ * - 搜索：查询词由 App.vue 统一持有（左栏只有一个输入框，一次命中三线），本组件只做本地过滤；
+ * - Bot 行下挂它的最近会话（默认露 3 条，点「＋N 个更早会话」展开其余）；
+ * - 归档不在本组件内折叠：普通会话 / Bot 会话 / 话题三类归档统一由 App.vue 的「已归档」区计数。
  *
  * 群话题不显示全局 agent/引擎标记（群不是 agent）。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { BotOption, GroupOption, TopicOption, BotOrgSession } from '../botOrgApi.ts';
 import { useI18n } from '../i18n/index.ts';
 
 const { t } = useI18n();
 
 const props = defineProps<{
-  view: 'bots' | 'groups';
   bots: BotOption[];
   groups: GroupOption[];
   topicsByGroup: Record<string, TopicOption[]>;
@@ -24,6 +24,8 @@ const props = defineProps<{
   /** Bot 显示名（话题参与者、历史会话标题用） */
   botNames: Record<string, string>;
   currentSessionId: string | null;
+  /** 左栏统一搜索词（小写、已防抖）；空串 = 不筛选 */
+  query: string;
   unread?: Record<string, boolean>;
   pending?: Record<string, boolean>;
 }>();
@@ -31,29 +33,17 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select-session', id: string): void;
   (e: 'open-bot', botId: string): void;
+  /** 本组件是否有命中项（App.vue 据此决定整栏空态） */
+  (e: 'update:has-match', value: boolean): void;
 }>();
 
-const search = ref('');
-const debouncedSearch = ref('');
-let searchTimer: ReturnType<typeof setTimeout> | null = null;
-watch(search, (value) => {
-  if (searchTimer !== null) clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => {
-    debouncedSearch.value = value.trim().toLowerCase();
-  }, 120);
-});
-onBeforeUnmount(() => {
-  if (searchTimer !== null) clearTimeout(searchTimer);
-});
+/** Bot 行默认露几条最近会话（原型 v2：3 条 + 「＋N 个更早会话」） */
+const RECENT_LIMIT = 3;
 
-const showArchivedBots = ref(false);
-const showArchivedTopics = ref(false);
-const expandedGroups = ref<Set<string>>(new Set());
-
-const searchActive = computed(() => debouncedSearch.value !== '');
+const searchActive = computed(() => props.query !== '');
 
 function matches(text: string): boolean {
-  return !searchActive.value || text.toLowerCase().includes(debouncedSearch.value);
+  return !searchActive.value || text.toLowerCase().includes(props.query);
 }
 
 function titleOf(session: BotOrgSession): string {
@@ -61,88 +51,133 @@ function titleOf(session: BotOrgSession): string {
   return session.alias ?? `${props.botNames[session.botId ?? ''] ?? ''} · ${session.sessionId.slice(0, 6)}`.trim();
 }
 
-/** Bot 历史会话：按 botId 分桶，归档单独一桶（避免与未归档重复计数） */
-const botHistory = computed(() => {
-  const map = new Map<string, { active: BotOrgSession[]; archived: BotOrgSession[] }>();
+/* ─────────────────────────── Bot 单聊区 ─────────────────────────── */
+
+/** Bot 维度分桶：只收未归档会话（归档统一在「已归档」区），按最近活跃倒序 */
+const botSessions = computed(() => {
+  const map = new Map<string, BotOrgSession[]>();
   for (const session of props.sessions) {
-    if (session.kind !== 'bot' || !session.botId) continue;
-    const bucket = map.get(session.botId) ?? { active: [], archived: [] };
-    if (session.archivedAt) bucket.archived.push(session);
-    else bucket.active.push(session);
-    map.set(session.botId, bucket);
+    if (session.kind !== 'bot' || !session.botId || session.archivedAt) continue;
+    const list = map.get(session.botId) ?? [];
+    list.push(session);
+    map.set(session.botId, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''));
   }
   return map;
 });
 
-/** Bot 名是否命中：命中时其下历史会话全部保留（与群名命中显示全部话题同口径） */
-function botNameHit(botId: string): boolean {
-  const bot = props.bots.find((b) => b.botId === botId);
-  return bot !== undefined && matches(bot.name);
+interface BotRow {
+  botId: string;
+  name: string;
+  role: string;
+  color?: string | null;
+  engine: string;
+  /** Bot 列表里查不到（Bot 已删）但仍有历史会话：仍要露出来，别让会话凭空消失 */
+  known: boolean;
 }
 
-/** 某 Bot 分桶里实际要渲染的历史行：Bot 名命中或该会话标题命中 */
-function visibleHistory(
-  bucket: { active: BotOrgSession[]; archived: BotOrgSession[] },
-  botId: string,
-  archived: boolean,
-): BotOrgSession[] {
-  const nameHit = botNameHit(botId);
-  return (archived ? bucket.archived : bucket.active).filter((s) => nameHit || matches(titleOf(s)));
-}
-
-/** 名下任一历史会话（含归档）命中 → Bot 行保留 */
-function historyHit(botId: string): boolean {
-  const bucket = botHistory.value.get(botId);
-  if (!bucket) return false;
-  return [...bucket.active, ...bucket.archived].some((s) => matches(titleOf(s)));
-}
-
-const filteredBots = computed(() => props.bots.filter((b) => matches(b.name) || historyHit(b.botId)));
-
-const activeHistoryCount = computed(() => {
-  let count = 0;
-  for (const [botId, bucket] of botHistory.value) count += visibleHistory(bucket, botId, false).length;
-  return count;
-});
-const archivedBotCount = computed(() => {
-  let count = 0;
-  for (const [botId, bucket] of botHistory.value) count += visibleHistory(bucket, botId, true).length;
-  return count;
-});
-
-function topicsOf(group: GroupOption): { active: TopicOption[]; archived: TopicOption[] } {
-  const groupHit = matches(group.name);
-  const active: TopicOption[] = [];
-  const archived: TopicOption[] = [];
-  for (const topic of props.topicsByGroup[group.groupId] ?? []) {
-    if (!groupHit && !matches(topic.title) && !matches(topic.objective)) continue;
-    if (topic.state === 'archived' || topic.archivedAt) archived.push(topic);
-    else active.push(topic);
+const botRows = computed<BotRow[]>(() => {
+  const rows: BotRow[] = [];
+  const seen = new Set<string>();
+  for (const bot of props.bots) {
+    seen.add(bot.botId);
+    rows.push({
+      botId: bot.botId,
+      name: bot.name,
+      role: bot.role,
+      color: bot.color,
+      engine: bot.engine,
+      known: true,
+    });
   }
-  return { active, archived };
+  for (const botId of botSessions.value.keys()) {
+    if (seen.has(botId)) continue;
+    rows.push({
+      botId,
+      name: props.botNames[botId] ?? botId,
+      role: '',
+      engine: '',
+      known: false,
+    });
+  }
+  return rows;
+});
+
+/** Bot 名命中 → 它的会话全留；否则只留标题命中的会话 */
+function visibleBotSessions(botId: string): BotOrgSession[] {
+  const list = botSessions.value.get(botId) ?? [];
+  const nameHit = matches(props.botNames[botId] ?? '');
+  const row = botRows.value.find((b) => b.botId === botId);
+  const rowNameHit = row ? matches(row.name) : false;
+  if (!searchActive.value) return list;
+  return list.filter((s) => nameHit || rowNameHit || matches(titleOf(s)));
 }
 
-/** 群内是否有话题（含归档）命中搜索 */
-function hasTopicHit(groupId: string): boolean {
-  return (props.topicsByGroup[groupId] ?? []).some(
-    (topic) => matches(topic.title) || matches(topic.objective),
-  );
+/** Bot 行保留条件：Bot 名命中，或名下有会话标题命中 */
+function botHit(botId: string): boolean {
+  if (matches(props.botNames[botId] ?? '')) return true;
+  const row = botRows.value.find((b) => b.botId === botId);
+  if (row && matches(row.name)) return true;
+  return visibleBotSessions(botId).length > 0;
 }
 
-/** 群保留条件：群名命中，或任一话题（含归档）命中 */
-const filteredGroups = computed(() => props.groups.filter((g) => matches(g.name) || hasTopicHit(g.groupId)));
+const visibleBotRows = computed(() => botRows.value.filter((b) => botHit(b.botId)));
+
+/** 展开某个 Bot 的全部会话（默认只露最近 3 条） */
+const expandedBots = ref<Set<string>>(new Set());
+function toggleBotExpanded(botId: string): void {
+  const next = new Set(expandedBots.value);
+  if (next.has(botId)) next.delete(botId);
+  else next.add(botId);
+  expandedBots.value = next;
+}
+
+function botSessionView(botId: string): { shown: BotOrgSession[]; more: number } {
+  const list = visibleBotSessions(botId);
+  if (searchActive.value || expandedBots.value.has(botId)) return { shown: list, more: 0 };
+  return { shown: list.slice(0, RECENT_LIMIT), more: Math.max(0, list.length - RECENT_LIMIT) };
+}
+
+function onBotRowClick(row: BotRow): void {
+  // Bot 已删（只剩历史会话）时不给「开新会话」入口，避免建到不存在的 Bot 上
+  if (!row.known) return;
+  emit('open-bot', row.botId);
+}
+
+/* ─────────────────────────── 群区 ─────────────────────────── */
+
+/** 群内未归档话题；搜索时群名命中则全留，否则只留标题/目标命中的 */
+const matchingTopics = computed(() => {
+  const out: Record<string, TopicOption[]> = {};
+  for (const group of props.groups) {
+    const groupHit = matches(group.name);
+    const list: TopicOption[] = [];
+    for (const topic of props.topicsByGroup[group.groupId] ?? []) {
+      if (topic.state === 'archived' || topic.archivedAt) continue;
+      if (!groupHit && !matches(topic.title) && !matches(topic.objective)) continue;
+      list.push(topic);
+    }
+    out[group.groupId] = list;
+  }
+  return out;
+});
+
+/** 群保留条件：群名命中，或名下有话题命中 */
+const visibleGroups = computed(() =>
+  props.groups.filter((g) => matches(g.name) || (matchingTopics.value[g.groupId]?.length ?? 0) > 0),
+);
+
+const expandedGroups = ref<Set<string>>(new Set());
 
 /** 搜索命中话题时自动展开群，否则命中的话题藏在一级折叠里 */
 function groupExpanded(group: GroupOption): boolean {
-  return expandedGroups.value.has(group.groupId) || (searchActive.value && hasTopicHit(group.groupId));
+  return (
+    expandedGroups.value.has(group.groupId) ||
+    (searchActive.value && (matchingTopics.value[group.groupId]?.length ?? 0) > 0)
+  );
 }
-
-const hasNoResults = computed(() => {
-  if (props.view === 'bots') {
-    return filteredBots.value.length === 0 && activeHistoryCount.value === 0 && archivedBotCount.value === 0;
-  }
-  return filteredGroups.value.length === 0;
-});
 
 function toggleGroup(groupId: string): void {
   const next = new Set(expandedGroups.value);
@@ -150,99 +185,77 @@ function toggleGroup(groupId: string): void {
   else next.add(groupId);
   expandedGroups.value = next;
 }
+
+/* ─────────────────────────── 整栏空态回报 ─────────────────────────── */
+
+const hasMatch = computed(
+  () => visibleBotRows.value.length > 0 || visibleGroups.value.length > 0,
+);
+
+watch(
+  hasMatch,
+  (value) => emit('update:has-match', value),
+  { immediate: true },
+);
 </script>
 
 <template>
-  <div class="botorg-sidebar" :data-testid="`botorg-${view}`">
-    <div class="botorg-search">
-      <input
-        v-model="search"
-        type="search"
-        :placeholder="t('app.searchPlaceholder')"
-        data-testid="botorg-search"
-        :aria-label="t('app.searchLabel')"
-      />
-    </div>
-
-    <div v-if="hasNoResults" class="botorg-empty" data-testid="botorg-no-match">
-      {{ t('app.noMatch') }}
-    </div>
-
-    <!-- Bot 视角 -->
-    <template v-else-if="view === 'bots'">
-      <section class="botorg-section">
-        <h3 class="botorg-heading">{{ t('app.scopeBots') }}</h3>
+  <div class="botorg-sidebar">
+    <!-- Bot 单聊区：Bot 行 + 它的最近会话 -->
+    <section v-if="visibleBotRows.length > 0" class="botorg-section" data-testid="botorg-bots">
+      <h3 class="botorg-heading">
+        <span>{{ t('app.navBotChats') }}</span>
+        <span class="botorg-count" data-testid="botorg-bots-count">{{ visibleBotRows.length }}</span>
+      </h3>
+      <template v-for="row in visibleBotRows" :key="row.botId">
         <button
-          v-for="bot in filteredBots"
-          :key="bot.botId"
           type="button"
           class="botorg-row botorg-bot"
-          :data-testid="`bot-row-${bot.botId}`"
-          :title="bot.role"
-          @click="emit('open-bot', bot.botId)"
+          :data-testid="`bot-row-${row.botId}`"
+          :title="row.role"
+          @click="onBotRowClick(row)"
         >
-          <span class="botorg-dot" :style="{ background: bot.color || 'var(--brand-accent)' }"></span>
-          <span class="botorg-name">{{ bot.name }}</span>
-          <span class="botorg-role" :title="bot.role">{{ bot.role }}</span>
-          <span class="botorg-engine">{{ bot.engine }}</span>
+          <span class="botorg-dot" :style="{ background: row.color || 'var(--brand-accent)' }"></span>
+          <span class="botorg-name">{{ row.name }}</span>
+          <span v-if="row.role" class="botorg-role" :title="row.role">{{ row.role }}</span>
+          <span v-if="row.engine" class="botorg-engine">{{ row.engine }}</span>
         </button>
-      </section>
-
-      <section class="botorg-section">
-        <h3 class="botorg-heading">{{ t('app.historySessions') }}</h3>
-        <template v-for="[botId, bucket] in botHistory" :key="botId">
-          <div v-for="session in visibleHistory(bucket, botId, false)" :key="session.sessionId">
-            <button
-              type="button"
-              class="botorg-row botorg-session"
-              :class="{ active: currentSessionId === session.sessionId }"
-              :data-testid="`botorg-session-${session.sessionId}`"
-              @click="emit('select-session', session.sessionId)"
-            >
-              <span class="botorg-name">{{ titleOf(session) }}</span>
-              <span v-if="pending?.[session.sessionId]" class="botorg-badge pending" data-testid="botorg-pending">
-                {{ t('app.pendingBadge') }}
-              </span>
-              <span v-else-if="unread?.[session.sessionId]" class="botorg-badge" data-testid="botorg-unread">
-                {{ t('app.unreadBadge') }}
-              </span>
-            </button>
-          </div>
-        </template>
-
         <button
-          v-if="archivedBotCount > 0"
+          v-for="session in botSessionView(row.botId).shown"
+          :key="session.sessionId"
           type="button"
-          class="botorg-archive-toggle"
-          data-testid="botorg-archive-bots"
-          :aria-expanded="showArchivedBots"
-          @click="showArchivedBots = !showArchivedBots"
+          class="botorg-row botorg-session is-nested"
+          :class="{ active: currentSessionId === session.sessionId }"
+          :data-testid="`botorg-session-${session.sessionId}`"
+          @click="emit('select-session', session.sessionId)"
         >
-          <span>{{ t('app.archivedGroup') }}</span>
-          <span class="botorg-count" data-testid="botorg-archive-bots-count">{{ archivedBotCount }}</span>
+          <span class="botorg-name">{{ titleOf(session) }}</span>
+          <span v-if="pending?.[session.sessionId]" class="botorg-badge pending" data-testid="botorg-pending">
+            {{ t('app.pendingBadge') }}
+          </span>
+          <span v-else-if="unread?.[session.sessionId]" class="botorg-badge" data-testid="botorg-unread">
+            {{ t('app.unreadBadge') }}
+          </span>
         </button>
-        <template v-if="showArchivedBots || searchActive">
-          <template v-for="[botId, bucket] in botHistory" :key="`archived-${botId}`">
-            <button
-              v-for="session in visibleHistory(bucket, botId, true)"
-              :key="session.sessionId"
-              type="button"
-              class="botorg-row botorg-session is-archived"
-              :class="{ active: currentSessionId === session.sessionId }"
-              :data-testid="`botorg-session-${session.sessionId}`"
-              @click="emit('select-session', session.sessionId)"
-            >
-              <span class="botorg-name">{{ titleOf(session) }}</span>
-              <span class="botorg-readonly">{{ t('app.archivedGroup') }}</span>
-            </button>
-          </template>
-        </template>
-      </section>
-    </template>
+        <button
+          v-if="botSessionView(row.botId).more > 0"
+          type="button"
+          class="botorg-more"
+          :data-testid="`bot-row-more-${row.botId}`"
+          @click="toggleBotExpanded(row.botId)"
+        >
+          {{ t('app.navEarlierChats', { count: botSessionView(row.botId).more }) }}
+        </button>
+      </template>
+    </section>
 
-    <!-- 群视角 -->
-    <template v-else>
-      <section v-for="group in filteredGroups" :key="group.groupId" class="botorg-section">
+    <!-- 群区：群行 + 其进行中话题 -->
+    <section v-if="visibleGroups.length > 0" class="botorg-section" data-testid="botorg-groups">
+      <h3 class="botorg-heading">
+        <span>{{ t('app.scopeGroups') }}</span>
+        <span class="botorg-count" data-testid="botorg-groups-count">{{ visibleGroups.length }}</span>
+      </h3>
+      <template v-for="group in visibleGroups" :key="group.groupId">
         <button
           type="button"
           class="botorg-row botorg-group"
@@ -254,7 +267,7 @@ function toggleGroup(groupId: string): void {
         </button>
         <template v-if="groupExpanded(group)">
           <button
-            v-for="topic in topicsOf(group).active"
+            v-for="topic in matchingTopics[group.groupId] ?? []"
             :key="topic.topicId"
             type="button"
             class="botorg-row botorg-topic"
@@ -270,47 +283,19 @@ function toggleGroup(groupId: string): void {
               {{ t('app.unreadBadge') }}
             </span>
           </button>
-
-          <button
-            v-if="topicsOf(group).archived.length > 0"
-            type="button"
-            class="botorg-archive-toggle inner"
-            :data-testid="`botorg-archive-topics-${group.groupId}`"
-            :aria-expanded="showArchivedTopics"
-            @click="showArchivedTopics = !showArchivedTopics"
-          >
-            <span>{{ t('app.archivedGroup') }}</span>
-            <span class="botorg-count" data-testid="botorg-archive-topics-count">
-              {{ topicsOf(group).archived.length }}
-            </span>
-          </button>
-          <template v-if="showArchivedTopics || searchActive">
-            <button
-              v-for="topic in topicsOf(group).archived"
-              :key="topic.topicId"
-              type="button"
-              class="botorg-row botorg-topic is-archived"
-              :data-testid="`topic-row-${topic.topicId}`"
-              @click="emit('select-session', topic.sessionId)"
-            >
-              <span class="botorg-name">{{ topic.title }}</span>
-              <span class="botorg-readonly">{{ t('app.archivedGroup') }}</span>
-            </button>
-          </template>
         </template>
-      </section>
-    </template>
+      </template>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.botorg-sidebar { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 16px; overflow-y: auto; }
-.botorg-search input {
-  width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 8px;
-  border: 1px solid var(--border, #d8dde3); background: var(--background, #fff); color: inherit; font-size: 12px;
-}
+.botorg-sidebar { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 8px; }
 .botorg-section { display: flex; flex-direction: column; gap: 2px; }
-.botorg-heading { margin: 10px 2px 4px; font-size: 11px; font-weight: 600; opacity: 0.6; }
+.botorg-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 10px 2px 4px; font-size: 11px; font-weight: 600; opacity: 0.6;
+}
 .botorg-row {
   display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
   padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit;
@@ -322,15 +307,12 @@ function toggleGroup(groupId: string): void {
 .botorg-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .botorg-engine { font-size: 10px; opacity: 0.55; flex: none; }
 .botorg-role { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.55; flex: none; }
-.botorg-readonly { font-size: 10px; opacity: 0.55; flex: none; }
 .botorg-badge { flex: none; font-size: 10px; padding: 1px 5px; border-radius: 8px; background: var(--muted, #eee); }
 .botorg-badge.pending { background: #f6c453; color: #412c00; }
-.botorg-archive-toggle {
-  display: flex; justify-content: space-between; align-items: center;
-  width: 100%; padding: 7px 8px; border: 0; background: transparent; color: inherit;
-  cursor: pointer; font-size: 11px; opacity: 0.72;
-}
-.botorg-archive-toggle.inner { padding-left: 18px; }
 .botorg-count { font-variant-numeric: tabular-nums; }
-.botorg-empty { padding: 12px 8px; font-size: 12px; opacity: 0.6; }
+.botorg-more {
+  width: 100%; padding: 4px 8px 4px 24px; border: 0; background: transparent; color: inherit;
+  cursor: pointer; text-align: left; font-size: 11px; opacity: 0.62;
+}
+.botorg-more:hover { opacity: 1; background: var(--muted, rgba(127, 127, 127, 0.12)); border-radius: 8px; }
 </style>
