@@ -8,15 +8,19 @@
  * 首条消息 → emit('created', sessionId)。失败给中文提示、不进入空会话；
  * 建话题失败时把刚建的群删掉，不留半建群。
  *
+ * submit 一开始就 emit('creating')：父级据此保持就地分支挂载，避免
+ * group.changed → hasGroups 翻真卸载本组件导致 emit('created') 失效（FORGE-024 D-01）。
+ *
  * 不新增 RPC：全部走既有 botOrgApi 封装（+ invoke 发首条消息）。
  * 文案在组件内本地化：本卡文件所有权只允许动本目录，不碰 i18n 域文件。
  */
 import { computed, ref, watch } from 'vue';
 import type { ProjectItem } from '../types';
 import type { BotOption, GroupOption } from '../botOrgApi';
-import { createGroup, createGroupTopic, deleteGroup, errorMessage, invoke } from '../botOrgApi';
+import { createGroupTopic, deleteGroup, errorMessage, invoke } from '../botOrgApi';
 import { useI18n } from '../i18n/index.ts';
 import {
+  GROUP_MEMBER_LIMIT,
   adminCandidates,
   autoGroupName,
   memberCandidates,
@@ -33,7 +37,11 @@ const props = defineProps<{
   projects: ProjectItem[];
 }>();
 
-const emit = defineEmits<{ (e: 'created', sessionId: string): void }>();
+const emit = defineEmits<{
+  /** 提交开始：父级据此锁住就地分支，不被 group.changed 卸载 */
+  (e: 'creating'): void;
+  (e: 'created', sessionId: string): void;
+}>();
 
 const { activeLocale } = useI18n();
 const isEn = computed(() => activeLocale.value === 'en');
@@ -52,7 +60,7 @@ const TEXT = {
   firstMessage: { zh: '第一句话（话题标题/目标）', en: 'First sentence (topic title / objective)' },
   firstMessagePlaceholder: { zh: '例如：帮我排查登录接口的 500 报错', en: 'e.g. Debug the 500 error on the login endpoint' },
   workDir: { zh: '工作目录', en: 'Working directory' },
-  workDirHint: { zh: '默认取第一个项目，可改', en: 'Defaults to the first project; editable' },
+  workDirHint: { zh: '默认取第一个项目；无项目取自由工作区，可改', en: 'Defaults to the first project, or the free workspace; editable' },
   submit: { zh: '建群并进入话题', en: 'Create group and open topic' },
   submitting: { zh: '创建中…', en: 'Creating…' },
   count: { zh: '已选 {count} / 12', en: 'Selected {count} / 12' },
@@ -89,7 +97,7 @@ const members = computed(() => memberCandidates(props.bots, adminId.value));
 const total = computed(() => memberTotal(adminId.value, selected.value));
 const overLimit = computed(() => total.value > 12);
 
-/** 工作目录默认取第一个项目（用户不必填）；没有项目时留空让用户填 */
+/** 工作目录默认取第一个项目（用户不必填）；没有项目时留空，由服务端回落自由工作区 */
 watch(
   () => props.projects,
   (list) => {
@@ -122,17 +130,23 @@ const ERROR_TEXT: Record<NewGroupError, TextKey> = {
 async function submit(): Promise<void> {
   if (busy.value) return;
   error.value = '';
-  const bad = validateNewGroup({
-    adminBotId: adminId.value,
-    memberIds: selected.value,
-    firstMessage: firstMessage.value,
-    workDir: workDir.value,
-  });
+  const hasProject = props.projects.length > 0;
+  const bad = validateNewGroup(
+    {
+      adminBotId: adminId.value,
+      memberIds: selected.value,
+      firstMessage: firstMessage.value,
+      workDir: workDir.value,
+    },
+    GROUP_MEMBER_LIMIT,
+    hasProject,
+  );
   if (bad !== null) {
     error.value = bad === 'over-limit' ? `${L('count', { count: total.value })}${L('over')}` : L(ERROR_TEXT[bad]);
     return;
   }
   busy.value = true;
+  emit('creating');
   /** 已建成的群（用于失败回滚）；话题建成后清空，不再回滚 */
   let createdGroupId = '';
   try {
@@ -142,11 +156,12 @@ async function submit(): Promise<void> {
       autoGroupName(adminName, memberNames),
       props.groups.map((g) => g.name),
     );
-    const group = await createGroup({
+    const workDirValue = workDir.value.trim();
+    const group = await invoke<{ group: { groupId: string } }>('group/createGroup', {
       name,
       notice: '',
       adminBotId: adminId.value,
-      workDir: workDir.value.trim(),
+      ...(workDirValue !== '' ? { workDir: workDirValue } : {}),
       members: [...selected.value],
     });
     if (!group.ok) {

@@ -78,6 +78,14 @@ test('U-NSG-008 长群名去重：加（2）后缀后仍 ≤60 字', () => {
   assert.ok(next.endsWith('（2）'), next);
 });
 
+test('U-NSG-009 无项目场景：不校验工作目录（省略由服务端回落自由工作区），其余校验仍生效', () => {
+  const base = { adminBotId: 'a', memberIds: ['m1'], firstMessage: '你好', workDir: '' };
+  assert.equal(validateNewGroup(base, undefined, false), null);
+  assert.equal(validateNewGroup({ ...base, adminBotId: '' }, undefined, false), 'admin-required');
+  assert.equal(validateNewGroup({ ...base, memberIds: [] }, undefined, false), 'members-required');
+  assert.equal(validateNewGroup({ ...base, firstMessage: '' }, undefined, false), 'message-required');
+});
+
 test('U-NSG-006 话题标题：压成单行并截 80', () => {
   assert.equal(topicTitleFrom(' 第一行\n第二行  '), '第一行 第二行');
   const long = 'x'.repeat(120);

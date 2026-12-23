@@ -347,3 +347,40 @@ test('U-GRP-008 remove：已归档话题不重复计入级联结果', async () =
     cleanup(env.root);
   }
 });
+
+test('U-GRP-011 defaultWorkDir：省略/空串回落自由工作区；显式 null 或非法路径仍 1001', () => {
+  const env = makeEnv();
+  try {
+    const admin = env.bots.create({ name: '管理员' });
+    assert.ok(admin.ok);
+    const freeDir = path.join(env.root, 'free-workspace');
+    fs.mkdirSync(freeDir, { recursive: true });
+    const groups = new GroupService({ store: env.store, now: env.now, defaultWorkDir: () => freeDir });
+
+    const omitted = groups.create({ name: '省略目录群', adminBotId: admin.data.bot.botId });
+    assert.ok(omitted.ok);
+    assert.equal(omitted.data.group.workDir, freeDir);
+
+    const empty = groups.create({ name: '空串目录群', adminBotId: admin.data.bot.botId, workDir: '  ' });
+    assert.ok(empty.ok);
+    assert.equal(empty.data.group.workDir, freeDir);
+
+    const explicitNull = groups.create({
+      name: '显式空群',
+      adminBotId: admin.data.bot.botId,
+      workDir: null as unknown as string,
+    });
+    assert.equal(explicitNull.ok, false);
+    if (!explicitNull.ok) assert.equal(explicitNull.code, 1001);
+
+    const invalid = groups.create({
+      name: '非法目录群',
+      adminBotId: admin.data.bot.botId,
+      workDir: 'C:/nope-xyz',
+    });
+    assert.equal(invalid.ok, false);
+    if (!invalid.ok) assert.equal(invalid.code, 1001);
+  } finally {
+    cleanup(env.root);
+  }
+});

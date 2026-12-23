@@ -7,7 +7,8 @@
  * - `name` 全局唯一、非空 ≤60（1003 / 1001）；
  * - `notice` ≤2000（1001）；
  * - `adminBotId` 必须存在且 `engine='pi'`（群话题会话由它的引擎持有，1001）；
- * - `workDir` 必填、绝对且已存在目录（1001）；
+ * - `workDir` 必填、绝对且已存在目录（1001）；缺省/空串可用构造器注入的默认目录
+ *   （<userData>/free-workspace），显式 null 或非法路径仍 1001；
  * - `members` 只接受已存在 Bot、去重、≤12（1011）；管理员自动计入。
  *
  * 删除级联（契约 §2.1 / §3.5）：群内话题置 archived、其会话 `archivedAt=now`、
@@ -64,15 +65,19 @@ export class GroupService {
    * @param topicIds 该群下将被归档的话题 id
    */
   private readonly beforeRemove: ((groupId: string, topicIds: string[]) => void | Promise<void>) | undefined;
+  /** 工作目录缺省回落（FORGE-024：无项目时一步建群落到 <userData>/free-workspace） */
+  private readonly defaultWorkDir: (() => string) | undefined;
 
   constructor(deps: {
     store: ForgeStore;
     now?: () => Date;
     beforeRemove?: (groupId: string, topicIds: string[]) => void | Promise<void>;
+    defaultWorkDir?: () => string;
   }) {
     this.store = deps.store;
     this.now = deps.now ?? (() => new Date());
     this.beforeRemove = deps.beforeRemove;
+    this.defaultWorkDir = deps.defaultWorkDir;
   }
 
   /** 群列表（store 已按 name 升序） */
@@ -109,7 +114,13 @@ export class GroupService {
     const adminError = this.validateAdmin(adminBotId);
     if (adminError !== null) return adminError;
 
-    const workDir = this.normalizeWorkDir(input.workDir);
+    // 缺省/空白才回落默认自由工作区；显式 null 或非法路径仍按 1001 拒绝
+    const rawWorkDir = input.workDir;
+    const workDir = this.normalizeWorkDir(
+      rawWorkDir === undefined || (typeof rawWorkDir === 'string' && rawWorkDir.trim() === '')
+        ? this.defaultWorkDir?.()
+        : rawWorkDir,
+    );
     if (workDir === null) {
       return { ok: false, code: 1001, message: 'workDir 必须是已存在的绝对目录' };
     }

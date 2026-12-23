@@ -1,5 +1,25 @@
 # 变更日志
 
+## v6.62（阶段 3 复验缺陷修复：群话题主链 D-01/D-06/D-07，FORGE-024）
+
+> 来源：FORGE-024（中风险），基线 `b3795a8`，分支 `dev-v0.3.0-wt19`。阶段 3 真实浏览器复验 + QA2 复测确认的三个产品缺陷。
+
+### D-01 一步建群成功但浮层不关 / 无项目工作目录必填
+
+- **根因**：`group/createGroup` 发 `group.changed` → `App.vue` 的 `loadBotOrg` 把群列表填非空 → `NewSessionDialog` 的 `hasGroups` 翻真，卸载 `NewGroupInline`；Vue 3.5 的 `emit()` 对已卸载实例直接返回，`created` 事件丢失，浮层不关。
+- **修复**：`NewSessionDialog.vue` 加 `inlineCreating` 锁（`NewGroupInline` 提交开始时 `emit('creating')`），就地分支保持挂载直到 `created` 发出；浮层关闭时复位。
+- **无项目工作目录**：`GroupService` 构造器新增可选 `defaultWorkDir`，`create()` 在 workDir 未传/空白时回落；`createForgeCore` 注入 `() => ensureFreeWorkspaceDir(agentDir)`（`<userData>/free-workspace`，惰性创建）。`NewGroupInline` 无项目时留空并省略该字段提交，不再报「工作目录不能为空」；显式 null 或非法路径仍 1001。
+
+### D-06 群话题右栏「成员 0」/ D-07 群话题 @ 候选为空
+
+- **根因**：会话列表直达群话题路径（非 `BotOrgShell`）在 `App.vue` 渲染 `ConversationView` / `RightSidebar` 时没传群、话题、成员与 @ 候选。
+- **修复**：`App.vue` 补 `appCurrentGroup` / `appCurrentTopic` / `appGroupMembers` / `appMentionCandidates`（口径与 `BotOrgShell` 一致：成员取 `group/getGroup`，@ 候选 = participants ∩ 群成员且不含管理员），并接到两个组件。
+
+### 测试与文档
+
+- 新增 `U-NSG-009`、`U-GRP-011`、`NSG-E2E-007/008/009`；反向验证 4 组红→绿。
+- 同步 `docs/prd/15_bot_group_topic.md`、`docs/test/15_bot_group_topic/coverage-matrix.md`、`docs/test/index.md`。
+
 ## v6.61（主区「新会话」按钮改开新建浮层，FORGE-023）
 
 > 来源：FORGE-023（低风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt18`。用户 2026-12-23 真实浏览器验收记录 A-02：主区顶部「新会话」只弹 tooltip，不开浮层。

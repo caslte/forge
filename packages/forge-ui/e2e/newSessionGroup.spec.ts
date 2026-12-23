@@ -10,6 +10,9 @@
  * - NSG-E2E-004 建话题失败不留半建群：deleteGroup 回滚 + 错误提示，浮层不关闭。
  * - NSG-E2E-005 首条消息慢（2.5s）也立即进入话题：不被整轮回复阻塞（QA P1-1）。
  * - NSG-E2E-006 createTopic 直接 reject：同样回滚刚建的群（QA P2-2）。
+ * - NSG-E2E-007 D-01：createGroup 发 group.changed 使 hasGroups 翻真时，浮层仍立即关闭并进话题。
+ * - NSG-E2E-008 D-01：无项目时工作目录留空不报「工作目录不能为空」，省略 workDir 提交。
+ * - NSG-E2E-009 D-06/D-07：会话列表直达群话题，右栏成员=全组成员、@ 候选=participants∩群成员且不含管理员。
  */
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
@@ -18,14 +21,18 @@ import { attachHealthGuards, waitForMock, seedSessions, seedProjects } from './h
 
 /** 浏览器实操证据（截图）落 PM 证据目录：test-results 每次跑会被清 */
 const EVIDENCE = 'C:\\works\\ai_work\\_pm\\forge\\evidence\\FORGE-022-20261223';
+/** FORGE-024 新增用例的截图目录（不复用 FORGE-022 的历史证据） */
+const EVIDENCE_024 = 'C:\\works\\ai_work\\_pm\\forge\\evidence\\FORGE-024-20261223';
 fs.mkdirSync(EVIDENCE, { recursive: true });
+fs.mkdirSync(EVIDENCE_024, { recursive: true });
 
 const PROJECT = 'C:/works/demo/forge-e2e';
 
 const ADMIN = { botId: 'bot-admin', name: '管理员', role: '管理员', color: '#2563eb', engine: 'pi' };
 const M1 = { botId: 'bot-m1', name: '阿岚', role: '开发', color: '#14b8a6', engine: 'pi' };
 const M2 = { botId: 'bot-m2', name: '小周', role: '测试', color: '#f59e0b', engine: 'pi' };
-const BOTS = [ADMIN, M1, M2];
+const OUTSIDER = { botId: 'bot-out', name: '编外', role: '外部', color: '#888888', engine: 'pi' };
+const BOTS = [ADMIN, M1, M2, OUTSIDER];
 
 const GROUP = {
   groupId: 'grp-existing',
@@ -93,17 +100,28 @@ async function setupMock(
     /** createTopic 直接 reject（IPC 断链，非失败信封） */
     topicReject?: boolean;
     sendDelayMs?: number;
+    /** 无注册项目（D-01 无项目边界） */
+    noProjects?: boolean;
+    /** createGroup 后发 group.changed（复现真实 groupMethods.ts:78 的 D-01 根因） */
+    emitGroupChanged?: boolean;
+    /** 群 → 成员 botId 列表（group/getGroup 真口径） */
+    groupMembers?: Record<string, string[]>;
+    /** createTopic 延迟返回：给 group.changed → loadBotOrg 的卸载留出真实时间窗 */
+    topicDelayMs?: number;
   } = {},
 ): Promise<void> {
   await page.goto('/');
   await waitForMock(page);
-  await seedProjects(page, [{ path: PROJECT, alias: '演示项目', trustState: 'trusted' }]);
+  await seedProjects(
+    page,
+    opts.noProjects ? [] : [{ path: PROJECT, alias: '演示项目', trustState: 'trusted' }],
+  );
   await seedSessions(page, [mkSession('sess-existing', '已有会话')]);
   await page.reload();
   await expect(page.locator('.tree-panel')).toBeVisible();
 
   await page.evaluate(
-    ({ bots, groups: initialGroups, topics: initialTopics, topicFail, topicReject, sendDelayMs }) => {
+    ({ bots, groups: initialGroups, topics: initialTopics, topicFail, topicReject, sendDelayMs, emitGroupChanged, groupMembers, topicDelayMs }) => {
       const mock = window.__forgeMock!;
       const ok = (data: unknown) => ({ code: 0, message: 'success', data });
       const groups = [...initialGroups] as Array<Record<string, unknown>>;
@@ -122,10 +140,15 @@ async function setupMock(
         ok([{ engine: 'pi', label: 'pi', available: true, goal: true, todo: true, askUser: true, approval: true, subagents: true }]),
       );
       mock.seed('bot/listBots', () => ok({ bots }));
-      mock.seed('group/listGroups', () => ok({ groups }));
+      mock.seed('group/listGroups', () =>
+        // 每次返回新数组（真实 IPC 会反序列化成新对象）：原地 push 不会触发 Vue 更新
+        ok({ groups: groups.map((g) => ({ ...g })) }),
+      );
       mock.seed('group/getGroup', (p: Record<string, unknown>) => {
         const group = groups.find((g) => g.groupId === p.groupId) ?? null;
-        return ok({ group, members: bots });
+        const ids = groupMembers?.[String(p.groupId ?? '')] as string[] | undefined;
+        const members = ids === undefined ? bots : bots.filter((b: { botId: string }) => ids.includes(b.botId));
+        return ok({ group, members });
       });
       mock.seed('topic/listTopics', (p: Record<string, unknown>) =>
         ok({ topics: topics.filter((t) => t.groupId === p.groupId) }),
@@ -140,21 +163,25 @@ async function setupMock(
           workDir: p.workDir,
         };
         groups.push(group);
+        if (emitGroupChanged) mock.emitGlobal('group.changed', {});
         return ok({ group, members: bots });
       });
       mock.seed('group/deleteGroup', (p: Record<string, unknown>) => {
         calls.deleteGroup.push(String(p.groupId ?? ''));
         return ok(null);
       });
-      mock.seed('topic/createTopic', (p: Record<string, unknown>) => {
+      mock.seed('topic/createTopic', async (p: Record<string, unknown>) => {
         calls.createTopic.push({ ...p });
+        // 真实建话题有落盘耗时：延迟返回，让 group.changed → loadBotOrg 的重渲染先发生
+        if (topicDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, topicDelayMs));
         if (topicReject) throw new Error('IPC 通道断开');
         if (topicFail) return { code: 1002, message: '群不存在或已被删除', data: null };
         const list = mock.getSessions() as Array<Record<string, unknown>>;
         const id = `topic-session-${Math.random().toString(36).slice(2, 9)}`;
+        const topicId = `top-${Math.random().toString(36).slice(2, 7)}`;
         calls.topicSession = id;
         topics.push({
-          topicId: `top-${Math.random().toString(36).slice(2, 7)}`,
+          topicId,
           groupId: p.groupId,
           sessionId: id,
           title: p.title,
@@ -173,12 +200,12 @@ async function setupMock(
             lastActiveAt: new Date().toISOString(),
             kind: 'group-topic',
             botId: null,
-            topicId: 'top-new',
+            topicId,
             engine: 'pi',
             archivedAt: null,
           },
         ]);
-        return ok({ topic: { topicId: 'top-new' }, sessionId: id });
+        return ok({ topic: { topicId }, sessionId: id });
       });
       mock.seed('conversation/sendMessage', async (p: Record<string, unknown>) => {
         calls.send.push({ ...p });
@@ -198,6 +225,9 @@ async function setupMock(
       topicFail: opts.topicFail === true,
       topicReject: opts.topicReject === true,
       sendDelayMs: opts.sendDelayMs ?? 0,
+      emitGroupChanged: opts.emitGroupChanged === true,
+      groupMembers: opts.groupMembers ?? null,
+      topicDelayMs: opts.topicDelayMs ?? 0,
     },
   );
   // 三线数据靠全局事件触发重取（对应生产 bot.changed 的刷新链路）
@@ -352,5 +382,78 @@ test('NSG-E2E-004 建话题失败：删掉刚建的群（不留半建群）+ 中
   expect(calls.deleteGroup, '回滚刚建的群').toEqual(['grp-new-1']);
   expect(calls.send.length, '不进入空会话、不发消息').toBe(0);
   await expect(page.locator('[data-testid="new-session-overlay"]')).toBeVisible();
+  health.assertHealthy();
+});
+
+test('NSG-E2E-007 D-01：createGroup 触发 group.changed（hasGroups 翻真）也不卸载就地分支，浮层立即关闭', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  // 复现真实 groupMethods.ts:78：建群后发 group.changed → App.loadBotOrg 把 botOrgGroups 填非空
+  await setupMock(page, { groups: [], emitGroupChanged: true, topicDelayMs: 400 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openGroupTab(page);
+  await page.locator('[data-testid="ns-ng-admin"]').selectOption(ADMIN.botId);
+  await page.locator(`[data-testid="ns-ng-member-${M1.botId}"]`).check();
+  await page.locator('[data-testid="ns-ng-message"]').fill('一步拉群不卡浮层');
+  const start = Date.now();
+  await page.locator('[data-testid="ns-ng-create"]').click();
+
+  // group.changed 到达后 groups 非空，但就地分支必须保持挂载直到 created 发出
+  await expect.poll(async () => (await readCalls(page)).createTopic.length).toBe(1);
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0, { timeout: 1000 });
+  expect(Date.now() - start, '成功后 1s 内关浮层').toBeLessThan(1000);
+  await expect(page.locator('.conv-view')).toBeVisible();
+  await page.screenshot({ path: path.join(EVIDENCE_024, 'nsg-d01-after-create.png') });
+  health.assertHealthy();
+});
+
+test('NSG-E2E-008 D-01：无项目时工作目录留空不报错，省略 workDir 提交（服务端回落自由工作区）', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupMock(page, { groups: [], noProjects: true });
+  await openGroupTab(page);
+  await page.locator('[data-testid="ns-ng-admin"]').selectOption(ADMIN.botId);
+  await page.locator(`[data-testid="ns-ng-member-${M1.botId}"]`).check();
+  await page.locator('[data-testid="ns-ng-message"]').fill('无项目也能建群');
+  await expect(page.locator('[data-testid="ns-ng-workdir"]')).toHaveValue('');
+  await page.locator('[data-testid="ns-ng-create"]').click();
+
+  await expect.poll(async () => (await readCalls(page)).createGroup.length).toBe(1);
+  const call = (await readCalls(page)).createGroup[0]!;
+  expect(call.workDir, '无项目时不传 workDir，由服务端取自由工作区默认').toBeUndefined();
+  await expect(page.locator('[data-testid="ns-ng-error"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0, { timeout: 1000 });
+  health.assertHealthy();
+});
+
+test('NSG-E2E-009 D-06/D-07：直达群话题右栏成员=全组成员、@ 候选=participants∩群成员且不含管理员', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupMock(page, {
+    groups: [GROUP],
+    // 群成员 = 管理员/阿岚/小周；编外不在群里（@ 候选应被群成员集合过滤掉）
+    groupMembers: { [GROUP.groupId]: [ADMIN.botId, M1.botId, M2.botId] },
+  });
+  // 已有群 → 选群建话题，进入后走 App 会话列表直达路径（非 BotOrgShell）
+  await openGroupTab(page);
+  await page.locator('[data-testid="ns-group"]').selectOption(GROUP.groupId);
+  await page.locator('[data-testid="ns-topic-title"]').fill('直达话题');
+  await page.locator('[data-testid="ns-topic-objective"]').fill('验证右栏与 @ 候选');
+  await page.locator('[data-testid="ns-create"]').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  await expect(page.locator('.conv-view')).toBeVisible();
+  // App 直达路径的右栏默认收起：点重开入口再断言
+  await page.locator('[data-test="right-sidebar-toggle"]').click();
+
+  const side = page.locator('[data-test="right-sidebar"]');
+  await expect(side).toHaveAttribute('data-kind', 'group-topic');
+  await expect(side.locator('[data-test="side-members"] .member-row')).toHaveCount(3);
+  await expect(side.locator('[data-test="side-members"]')).not.toContainText('编外');
+
+  const input = page.locator('[data-test="instruction-input"]');
+  await input.fill('@');
+  await expect(page.locator('[data-test="mention-menu"]')).toBeVisible();
+  await expect(page.locator(`[data-test="mention-item-${M1.botId}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-test="mention-item-${M2.botId}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-test="mention-item-${ADMIN.botId}"]`), '管理员不列').toHaveCount(0);
+  await expect(page.locator(`[data-test="mention-item-${OUTSIDER.botId}"]`), '非群成员不列').toHaveCount(0);
+  await page.screenshot({ path: path.join(EVIDENCE_024, 'nsg-d06-d07-direct-topic.png') });
   health.assertHealthy();
 });
