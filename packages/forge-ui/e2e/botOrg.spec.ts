@@ -561,3 +561,42 @@ test('P3B-E2E-011 1024 窄窗：窗口变窄后 hero 位移必须重算，字标
   expect(after.gap, '1024 下字标顶边必须在话题头底边之下').toBeGreaterThanOrEqual(0);
   guards.assertHealthy();
 });
+
+test('P3B-E2E-020 Bot 私有记忆 1009 冲突后切走再切回：错误提示复位并重读新内容', async ({ page }) => {
+  const guards = attachHealthGuards(page);
+  await boot(page, { bots: [BOT_A, BOT_B] });
+  await page.evaluate(({ a, b }) => {
+    const w = window as unknown as { __mem: Record<string, { text: string; mtime: number }> };
+    w.__mem = {
+      [a.botId]: { text: '- 旧内容', mtime: 100 },
+      [b.botId]: { text: '- B 的记忆', mtime: 300 },
+    };
+    const m = window.__forgeMock!;
+    m.seed('bot/getMemory', (p) => ({ code: 0, message: 'ok', data: w.__mem[p['botId'] as string] ?? null }));
+    m.seed('bot/saveMemory', (p) => {
+      if (p['botId'] === a.botId) {
+        // 模拟磁盘已被别处改过：保存冲突 1009，同时磁盘上已有新内容
+        w.__mem[a.botId] = { text: '- 新内容（磁盘已变）', mtime: 200 };
+        return { code: 1009, message: '文件已被改过', data: null };
+      }
+      w.__mem[b.botId] = { text: String(p['text'] ?? ''), mtime: 400 };
+      return { code: 0, message: 'ok', data: w.__mem[b.botId] };
+    });
+  }, { a: BOT_A, b: BOT_B });
+
+  await openShell(page);
+  await page.locator(`[data-test="bot-row-${BOT_A.botId}"]`).click();
+  await expect(page.locator('[data-test="bot-memory"]')).toContainText('旧内容');
+  const memBlock = page.locator('.block', { has: page.locator('[data-test="bot-memory"]') });
+  await memBlock.locator('button.link-btn').click();
+  await page.locator('[data-test="bot-memory-edit"]').fill('- 我改的草稿');
+  await page.locator('[data-test="bot-memory-save"]').click();
+  await expect(page.locator('[data-test="bot-hint"]')).toContainText('文件已被改过，请重读后再保存');
+
+  // 切到另一个 Bot 再切回：错误提示必须复位，且重读拿到磁盘上的新内容
+  await page.locator(`[data-test="bot-row-${BOT_B.botId}"]`).click();
+  await page.locator(`[data-test="bot-row-${BOT_A.botId}"]`).click();
+  await expect(page.locator('[data-test="bot-hint"]')).toHaveCount(0);
+  await expect(page.locator('[data-test="bot-memory"]')).toContainText('新内容（磁盘已变）');
+  guards.assertHealthy();
+});

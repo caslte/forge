@@ -1,5 +1,25 @@
 # 变更日志
 
+## v6.66（v12 复验缺陷：私有记忆错误态未复位 / 长消息滚到岛下，FORGE-032）
+
+> 来源：FORGE-032（中风险），基线 `28c4449`，分支 `dev-v0.3.0-wt24`。v12 真实浏览器复验发现 C-03 与 E-06。
+
+### C-03 Bot 私有记忆 1009 冲突后错误提示残留（`BotSettingsPanel.vue`）
+
+- 根因：`selectBot` / `loadMemory` 切换 Bot 时不清 `hint` / `hintTone`，上一个 Bot 的 1009 错误一直显示。
+- 修复：`selectBot` 切换时清空提示并复位 `hintTone`；保存成功提示不受影响（不切换不丢）。
+
+### E-06 长消息滚动后钻到灵动岛下面（`ConversationView.vue`）
+
+- 根因：消息区顶部留白用的是内容 `paddingTop`，列表滚动后消息会滑到岛下面（岛半透明模糊，正文透出来）。
+- 修复：留白改到滚动容器本身 `marginTop`（`paddingTop` 置 0），消息可视区从岛底之下开始，滚动内容被容器裁掉，不再钻到岛下。
+
+### 测试与文档
+
+- 新增 `ISLAND-E2E-013`（v10 同款长 Markdown + ask 自动展开：1280/1024 可见区无遮挡、滚回顶部原始矩形不相交、不压顶栏按钮、无横向溢出）与 `P3B-E2E-020`（1009 后切走再切回：提示复位且重读新内容）。
+- `ISLAND-E2E-008` 的留白量法与分支判断改按滚动容器 `marginTop` / 主行顶（公式不变）。
+- 同步 `docs/test/03_conversation/e2e.md` 与 `docs/test/15_bot_group_topic/coverage-matrix.md`。
+
 ## v6.65（1024 右栏展开时灵动岛遮挡顶栏按钮，FORGE-028）
 
 > 来源：FORGE-028（中风险），基线 `28f3326`，分支 `dev-v0.3.0-wt22`。v4 复验 E-07 发现 1024×768 + 右栏展开时岛与顶栏按钮相交；B-12「暂停 3.5s 仍 active」经 QA2 复核为非法 seed 误报（缺 startedAt/updatedAt/baselineTokens，合法 seed 下点暂停 3s 后 status=paused），本卡不为此改产品代码。

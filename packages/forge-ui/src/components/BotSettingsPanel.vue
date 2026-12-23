@@ -53,6 +53,9 @@ const availableEngines = () => props.engines.filter((e) => e.available);
 
 function selectBot(botId: string): void {
   creating.value = false;
+  // 切换 Bot 清掉上一个 Bot 的提示（含 1009 冲突错误态），不把旧提示带到新 Bot
+  hint.value = '';
+  hintTone.value = 'normal';
   const bot = props.bots.find((b) => b.botId === botId) ?? null;
   current.value = bot;
   if (bot) {

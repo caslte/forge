@@ -554,6 +554,9 @@ onUnmounted(() => {
  * - 岛不渲染（高度 0）→ 保持消息区原有的 18px 上边距，不影响原有版式；
  * - 岛渲染 → 岛高 - 上移量 + ISLAND_GAP：只有超出顶栏下沿的那部分才需要下推消息，
  *   岛整体落在顶栏带内时下推量为 0（不出现空白细条）。
+ *
+ * 注意：留白以 marginTop 作用在滚动容器本身（而不是内容 paddingTop），
+ * 这样滚动时消息不会滑到岛下面（E-06，FORGE-032）；paddingTop 置 0 避免双份留白。
  */
 const ISLAND_GAP = 14;
 const islandPadPx = computed(() => {
@@ -1507,7 +1510,7 @@ onMounted(() => {
         ref="scrollRef"
         class="conv-messages"
         :class="{ 'fade-b': convFadeBottom }"
-        :style="{ paddingTop: islandPadTop }"
+        :style="{ marginTop: islandPadTop, paddingTop: '0px' }"
       >
         <div class="conv-messages-inner">
           <!-- 加载态（群话题以话题日志为显示源，不等 pi 历史） -->
