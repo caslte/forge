@@ -1552,3 +1552,40 @@ test('ISLAND-E2E-010 执行者归属：只在行摘要标（目标/任务 π、�
 
   guard.assertHealthy();
 });
+
+// ===== ISLAND-E2E-011 B-12/E-06：本地转录快照兜底目标行（FORGE-025）=====
+
+test('ISLAND-E2E-011 B-12/E-06：无 goal.statusChanged 时由 goal/status 快照显示目标行并可展开', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await page.goto('/');
+  await waitForMock(page);
+  await seedSessions(page, [mkSession(SESSION_ID, '岛会话')]);
+  await seedHistory(page, SESSION_ID, [
+    { id: 'm1', role: 'user', content: '恢复目标', ts: '2026-12-21T01:00:00.000Z' },
+  ]);
+  await page.reload();
+  await waitForMock(page);
+  await expect(page.locator('.tree-panel')).toBeVisible();
+  await expandAllProjects(page);
+  // 只种 RPC 快照（等价于本地 transcript 里已有 goal-state / rpiv-todo-state），
+  // 不发 goal.statusChanged：目标行只能靠快照兜底出现。seed 是页面内存态，必须在
+  // reload 之后、点开会话之前注入。
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await seedTodoRpc(page, { tasks: TASKS_3, nextId: 4 });
+  await page.getByText('岛会话', { exact: true }).click();
+  await expect(page.locator('.compose-box')).toBeVisible();
+  await waitForMock(page);
+
+  // 行存在、状态词正确（不是只有任务行）
+  await expect(goalRow(page)).toBeVisible();
+  await expect(goalRow(page)).toContainText('进行中');
+  await expect(taskRow(page)).toBeVisible();
+
+  // 展开后可看到目标全文
+  await goalRow(page).click();
+  await expect(page.locator('.island .island-goal-card')).toContainText(
+    '排查并修复设置页保存失败：数字框输入非整数时保存会抛异常',
+  );
+
+  guard.assertHealthy();
+});

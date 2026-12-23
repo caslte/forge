@@ -123,6 +123,17 @@ export function goalIdOf(sessionId: string | null | undefined): string | null {
 }
 
 /**
+ * 是否处于「用户已发起清除」的抑制期（AC-CV-061）。
+ *
+ * 抑制期内状态串为 null，但旧的 goal/status 快照可能还残留 active：
+ * 岛的快照兜底必须尊重它，否则清除后的目标行会被旧快照复活。
+ */
+export function goalSuppressedOf(sessionId: string | null | undefined): boolean {
+  if (!sessionId) return false;
+  return sessions.value.get(sessionId)?.statusSuppressed ?? false;
+}
+
+/**
  * 新目标启动（发送 `/goal <正文>`）时解除清除抑制 —— 否则新目标的状态会被
  * 上一轮 clear 的守卫永久吞掉（「除非这是新目标」）。
  */

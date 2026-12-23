@@ -312,3 +312,37 @@ test('TSC-E2E-005 @P1 @mock-backend E-CV-018：枚举失败（空清单）降级
 
   guard.assertHealthy();
 });
+// ===== B-07（FORGE-025）：命令清单慢响应时浮窗先弹，返回后可选中回填 =====
+test('TSC-E2E-006 @P0 @mock-backend B-07：getSlashCommands 慢响应先弹浮窗，返回后列出命令并可选中回填', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await boot(page);
+  // 首次 `/` 的清单查询延迟 2.5s（对齐真实的资源扫描慢路径）
+  await page.evaluate(() => {
+    window.__forgeMock!.seed('conversation/getSlashCommands', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      return {
+        code: 0,
+        message: 'ok',
+        data: {
+          commands: [
+            { name: 'skill:git-push', description: '推送当前分支', source: 'skill' },
+            { name: 'write-tests', description: null, source: 'prompt' },
+          ],
+        },
+      };
+    });
+  });
+
+  await openSlash(page, '/');
+  // 不 await RPC：浮窗必须立刻出现（1s 内），不能等 2.5s 后才弹
+  await expect(page.locator('.slash-menu')).toBeVisible({ timeout: 1000 });
+  // 加载中文案（不是误导性的「无可用命令」）
+  await expect(page.locator('.slash-empty')).toHaveText('正在加载命令…');
+  // 清单返回后填充，且可选中回填
+  await expect(page.locator('.slash-item')).toHaveCount(2, { timeout: 5000 });
+  await page.locator('.slash-item').first().click();
+  await expect(page.locator('.compose-input')).toHaveValue('/skill:git-push ');
+  await expect(page.locator('.slash-menu')).toHaveCount(0);
+
+  guard.assertHealthy();
+});

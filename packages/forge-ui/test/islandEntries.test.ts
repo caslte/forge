@@ -12,6 +12,7 @@ import {
   formatElapsed,
   goalElapsedSeconds,
   goalRowVisible,
+  goalStatusTextFromSnapshot,
   islandTasks,
   rowOwner,
   summarizeIslandTasks,
@@ -234,4 +235,22 @@ test('buildIslandRows：taskOwner 只覆盖任务行，目标行仍用 owner（P
   const task = rows.find((r) => r.kind === 'task');
   assert.deepEqual(rowOwner(goal!), admin);
   assert.deepEqual(rowOwner(task!), member);
+});
+
+test('goalStatusTextFromSnapshot：goal/status 兜底岛目标行（B-12/E-06）', () => {
+  // 无快照/空状态 → null（不造假目标行）
+  assert.equal(goalStatusTextFromSnapshot(null), null);
+  assert.equal(goalStatusTextFromSnapshot(undefined), null);
+  assert.equal(goalStatusTextFromSnapshot('  '), null);
+  // pi-goal 的原始状态直接可解析
+  assert.equal(goalStatusTextFromSnapshot('active'), 'active');
+  assert.equal(goalStatusTextFromSnapshot('paused'), 'paused');
+  assert.equal(goalStatusTextFromSnapshot('blocked'), 'blocked');
+  assert.equal(goalStatusTextFromSnapshot('complete'), 'complete');
+  // 带下划线的终局映射成状态串前缀（与 parseGoalStatus 的 head 口径一致）
+  assert.equal(goalStatusTextFromSnapshot('usage_limited'), 'usage');
+  assert.equal(goalStatusTextFromSnapshot('budget_limited'), 'budget');
+  // 映射结果必须能被 goalRowVisible / parseGoalStatus 消费
+  assert.equal(goalRowVisible(goalStatusTextFromSnapshot('active')), true);
+  assert.equal(goalRowVisible(goalStatusTextFromSnapshot('complete')), false);
 });

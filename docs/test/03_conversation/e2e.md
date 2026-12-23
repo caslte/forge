@@ -749,6 +749,7 @@ flowchart TD
 | E-CV-016 | 030 | P1 | mock-backend | 四关闭路径 + Enter 恢复发送 |
 | E-CV-017 | 032 | P0 | mock-backend（emit slashCommandsUpdated） | 草稿态 skills 可见 + 激活后扩展命令补全 |
 | E-CV-018 | 033 | P1 | mock-backend | 枚举失败降级不阻塞输入 |
+| TSC-E2E-006 | 026/033 | P0 | mock-backend（延迟 2.5s 的 getSlashCommands） | FORGE-025 / B-07：慢响应时浮窗先出现（≤1s）、显示「正在加载命令…」，清单返回后列出命令并可选中回填 |
 | E-CV-019 | 034/035/036 | P1 | mock-backend | @ 补全触发/过滤/选中进待发区 + 空态降级 |
 | E-CV-020 | 037 | P0 | mock-backend | 面板渲染 + 标题计数 + 三态任务行 |
 | E-CV-021 | 038 | P1 | mock-backend | 格式化 fixture（activeForm/空 subject/超长/emoji） |
@@ -786,3 +787,4 @@ flowchart TD
 | ISLAND-E2E-008 | 082 | P0 | mock-backend | 岛顶上移到顶栏行（顶=顶栏顶 实测 46）/净间距按公式推导：伸出顶栏下沿恒 14（多行收起 岛高104→padTop75、展开 岛高134→padTop105）；全在顶栏带内→padTop18、单行收起 岛高36→间距25；**真量 DOM 矩形**：水平居中偏差 ≤ CENTER_TOL/宽度按 min(360,92%×可用宽)复算（1366=360、1024=292.5）/与顶栏按钮相交数 0/展开区 46vh 限高内可滚/无横向溢出 |
 | ISLAND-E2E-009 | 083/075 | P0 | mock-backend | 抽屉/TodoPanel/ask 面板/目标弹窗计数为 0/非目标模式 `.goal-chip` 计数为 0（运行态状态位移除）/点岛内目标行展开目标卡/无目标或已完成安全无操作 |
 | ISLAND-E2E-010 | 084 | P1 | mock-backend | 行摘要执行者归属：无条目时 `.iowner` 为 0/目标行与任务行各 1 枚 π（`.iavatar` 16px 且在行内）/请求行 0 枚、三行并存全岛恰好 2 枚/展开目标卡与任务卡内 `.iavatar` 为 0 且不含「执行者」/展开不改变行摘要/头像全在岛内、与顶栏按钮相交 0、首条消息在岛底之下/1024 不横向溢出且头像完整可见 |
+| ISLAND-E2E-011 | 068/081 | P0 | mock-backend | FORGE-025 / B-12·E-06：只有 `goal/status` 快照（本地 transcript 的 goal-state + rpiv-todo-state）、**无 `goal.statusChanged`** 时，目标行仍出现（状态词「进行中」）、任务行并存、展开目标卡显示目标全文；清除抑制期不得被旧快照复活（由 ISLAND-E2E-004 锁） |
