@@ -10,14 +10,15 @@
 
 ### 修复
 
-- 给轻量 loader 传入「packages 置空」的 settings 视图（`packageFreeSettings`）：只枚举本地 skills + prompt 模板，不解析也不安装扩展包；其余设置（本地 skills/prompts 路径、信任状态）原样透传。
-- 单次扫描 2 秒超时兜底为空清单（不挂住输入，AC-CV-033）；成功结果按 cwd 缓存 30 秒，重复触发浮窗不重复扫盘。
+- 给轻量 loader 传入过滤后的 settings 视图（`settingsWithoutInstalls`，Proxy 全量转发真实 `SettingsManager`）：已安装扩展包的 skills/模板照常收集，缺失包跳过、不触发 npm 安装；local 来源原样保留。
+- 单次扫描 2 秒超时兜底为空清单（不挂住输入，AC-CV-033；超时后丢弃该 loader，结果不缓存不复用）；成功结果按 cwd 缓存 30 秒，重复触发浮窗不重复扫盘。
 
 ### 测试与文档
 
-- 新增 3 条单测（`packages/forge-desktop/test/pi/slashCommandResources.test.ts`）：包配置不触发安装且 2 秒内返回本地 skill、reload 永不返回时超时降级、同 cwd 缓存复用（不同 cwd 重新加载）。
+- 新增 4 条单测（`packages/forge-desktop/test/pi/slashCommandResources.test.ts`）：缺失包配置不触发安装且 2 秒内返回、已安装扩展包内 skill 仍被收集、reload 永不返回时超时降级、同 cwd 缓存复用（不同 cwd 重新加载）。
 - 真实 Electron 探针（隔离沙箱、无头、非桌面模式）：临时还原包解析时 2023ms / 0 条命令；修复后首次 100–118ms / 22 条，第二次 5ms（缓存）。
 - 同步 `docs/api/03_conversation.md` §9 与 `docs/test/03_conversation/coverage-matrix.md` CV-S08 说明。
+- 返工（QA2 复核后）：原实现清空全部 packages 会丢失已安装包内的 skills/模板（P1），且手写 6 方法假对象有崩溃风险（P2）；现改为只过滤缺失包 + Proxy 转发 + 超时隔离。
 
 ## v6.63（会话输入与灵动岛复验缺陷，FORGE-025）
 

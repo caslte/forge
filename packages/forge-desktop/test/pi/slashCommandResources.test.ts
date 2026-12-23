@@ -139,6 +139,34 @@ test('同一 cwd 重复查询复用缓存：loader 只创建一次；不同 cwd 
   assert.equal(calls.length, 2, '不同 cwd 应重新加载');
 });
 
+test('已安装扩展包内的 skill 仍被轻量查询收集（只跳过缺失包）', async () => {
+  const root = makeTempDir();
+  try {
+    const agentDir = path.join(root, 'agent');
+    const pkgDir = path.join(agentDir, 'npm', 'node_modules', 'fake-pkg');
+    fs.mkdirSync(path.join(pkgDir, 'skills', 'pkg-skill'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'fake-pkg', version: '1.0.0' }), 'utf8');
+    fs.writeFileSync(
+      path.join(pkgDir, 'skills', 'pkg-skill', 'SKILL.md'),
+      '---\nname: pkg-skill\ndescription: 包内技能\n---\ncontent\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(agentDir, 'settings.json'),
+      JSON.stringify({ packages: ['npm:fake-pkg'] }),
+      'utf8',
+    );
+    const resources = createSlashCommandResources({ agentDir });
+    const res = await resources.listCommands(path.join(root, 'project'));
+    assert.ok(
+      res.some((c) => c.name === 'skill:pkg-skill'),
+      `已安装包内 skill 应被收集: ${JSON.stringify(res)}`,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('真实 loader + 空临时 agentDir：草稿态响应不含 source=extension（noExtensions 轻量化）', async () => {
   const root = makeTempDir();
   try {

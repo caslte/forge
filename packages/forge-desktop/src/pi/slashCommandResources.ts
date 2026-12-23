@@ -9,13 +9,16 @@
  * agentDir 由工厂解析，noExtensions/noThemes/noContextFiles 轻量化）reload 后映射：
  * - skills -> name=`skill:<name>`，source='skill'
  * - prompts -> name=模板名，source='prompt'
- * 扩展包（settings.packages）不参与本轻量查询（FORGE-027：否则未安装包会触发 npm 安装，
- * 冷启动实测 40–60 秒）；扫描 2 秒超时兜底为空清单，成功结果按 cwd 缓存 30 秒。
+ * 扩展包里**已安装**的 skills/模板照常收集，只跳过会触发 npm 安装的缺失包
+ * （FORGE-027：否则首次查询会执行安装，验收沙箱冷启动实测 40–60 秒）。
+ * 扫描 2 秒超时兜底为空清单（超时后丢弃该 loader，结果不缓存、不复用），成功结果按 cwd 缓存 30 秒。
  * 任何失败（loader 创建、reload、超时、getSkills/getPrompts 抛错）console.warn 英文日志后
  * 返回 []（不抛错，AC-CV-033：枚举失败不阻塞输入）。
  *
  * SettingsManager 在 DefaultResourceLoader 构造中可选，loader 不依赖注入也可工作。
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { DefaultResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { SlashCommand } from '@forge/core';
 import { resolvePiAgentDir } from './piSessionPaths.ts';
@@ -25,23 +28,56 @@ const LIST_TIMEOUT_MS = 2000;
 /** 结果缓存有效期（毫秒）：同一 cwd 重复打开浮窗复用，避免反复扫盘 */
 const CACHE_TTL_MS = 30_000;
 
+/** 从 `npm:name@version` / `npm:@scope/name@version` 的 spec 里取包名 */
+function npmPackageName(spec: string): string | null {
+  const s = spec.trim();
+  if (s === '') return null;
+  const at = s.indexOf('@', s.startsWith('@') ? 1 : 0);
+  const name = at === -1 ? s : s.slice(0, at);
+  return name === '' ? null : name;
+}
+
 /**
- * 去掉 packages 的 settings 视图（FORGE-027）。
- *
- * 轻量查询只枚举本地 skills + prompt 模板，不加载扩展；但 DefaultResourceLoader.reload()
- * 会经 DefaultPackageManager.resolve() 解析 settings 里的 npm 包，未安装时直接执行
- * npm 安装（验收沙箱冷启动实测 40–60 秒），这才是 B-07「一直停在正在加载命令」的根因。
- * 这里只把 packages 视图清空，其余设置（本地 skills/prompts 路径、信任状态等）原样透传。
+ * 扩展包来源是否已安装（按 pi 的托管 npm 布局）：user `<agentDir>/npm/node_modules/<name>`、
+ * project `<cwd>/.pi/npm/node_modules/<name>`。local 来源不触发安装直接放行；
+ * 其它来源（git 等）无法廉价判定安装路径，保守跳过，避免触发安装。
  */
-function packageFreeSettings(base: SettingsManager): SettingsManager {
-  return {
-    reload: () => base.reload(),
-    setProjectTrusted: (trusted: boolean) => base.setProjectTrusted(trusted),
-    isProjectTrusted: () => base.isProjectTrusted(),
-    getGlobalSettings: () => ({ ...base.getGlobalSettings(), packages: [] }),
-    getProjectSettings: () => ({ ...base.getProjectSettings(), packages: [] }),
-    getTerminalCapabilityOverrides: () => base.getTerminalCapabilityOverrides(),
-  } as unknown as SettingsManager;
+function packageSourceIsInstalled(source: unknown, cwd: string, agentDir: string): boolean {
+  const str = typeof source === 'string' ? source : (source as { source?: unknown } | null)?.source;
+  if (typeof str !== 'string') return false;
+  if (str.startsWith('npm:')) {
+    const name = npmPackageName(str.slice('npm:'.length));
+    if (name === null) return false;
+    return (
+      existsSync(join(agentDir, 'npm', 'node_modules', name)) ||
+      existsSync(join(cwd, '.pi', 'npm', 'node_modules', name))
+    );
+  }
+  return !str.includes(':') || existsSync(str);
+}
+
+/**
+ * settings 适配视图（FORGE-027 / QA P1+P2）：只把 packages 过滤成「已安装的来源」，
+ * 其余属性和方法全部原样转发给真实 SettingsManager（Proxy 转发，不是手写 6 方法的假对象）。
+ * 这样包内的 skills/模板仍会被 loader 收集，而缺失的包不会被 resolve() 触发安装。
+ */
+function settingsWithoutInstalls(base: SettingsManager, cwd: string, agentDir: string): SettingsManager {
+  const filter = (settings: ReturnType<SettingsManager['getGlobalSettings']>) => ({
+    ...settings,
+    packages: (settings.packages ?? []).filter((pkg) => packageSourceIsInstalled(pkg, cwd, agentDir)),
+  });
+  return new Proxy(base, {
+    get(target, prop) {
+      if (prop === 'getGlobalSettings') {
+        return () => filter(target.getGlobalSettings());
+      }
+      if (prop === 'getProjectSettings') {
+        return () => filter(target.getProjectSettings());
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 /** 草稿态资源查询 port（与 forge-core SlashCommandResources 同构） */
@@ -70,12 +106,12 @@ export interface SlashCommandResourceOptions {
   loaderFactory?: (cwd: string, agentDir: string) => FakeResourceLoader;
 }
 
-/** 生产 loader：真实 pi DefaultResourceLoader，轻量化装配（不加载扩展/主题/上下文文件，不解析扩展包） */
+/** 生产 loader：真实 pi DefaultResourceLoader，轻量化装配（不加载扩展/主题/上下文文件，不安装扩展包） */
 function defaultLoaderFactory(cwd: string, agentDir: string): FakeResourceLoader {
   return new DefaultResourceLoader({
     cwd,
     agentDir,
-    settingsManager: packageFreeSettings(SettingsManager.create(cwd, agentDir)),
+    settingsManager: settingsWithoutInstalls(SettingsManager.create(cwd, agentDir), cwd, agentDir),
     noExtensions: true,
     noThemes: true,
     noContextFiles: true,
