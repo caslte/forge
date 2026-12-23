@@ -472,6 +472,9 @@ const islandRightInsetPx = ref(0);
 const ISLAND_SIDE_GAP = 12;
 /** 岛的最小可用宽度：窗口极窄时不再让边距继续挤压 */
 const ISLAND_MIN_WIDTH = 240;
+/** 与 GoalIsland.vue `.island { width: min(360px, 92%) }` 保持一致的宽度规则 */
+const ISLAND_W_MAX = 360;
+const ISLAND_W_RATIO = 0.92;
 
 function measureIslandAnchors(): void {
   const row = scrollRef.value?.closest('.conv-main-row') as HTMLElement | null;
@@ -499,9 +502,26 @@ function measureIslandAnchors(): void {
     0,
   );
   // 留出岛的最小可用宽度，避免窗口极窄时把岛压没
-  const inset = Math.min(need, Math.max(0, Math.round((rowRect.width - ISLAND_MIN_WIDTH) / 2)));
-  islandLeftInsetPx.value = inset;
-  islandRightInsetPx.value = inset;
+  const cap = Math.max(0, Math.round((rowRect.width - ISLAND_MIN_WIDTH) / 2));
+  let leftInset = Math.min(need, cap);
+  let rightInset = leftInset;
+  // 对称边距被最小宽度截断后可能仍压住按钮（1024 + 右栏展开，FORGE-028 E-07）：
+  // 此时改为左右各自满足安全边距的非对称让位；放不下最小宽度就退回对称逻辑。
+  const availW = rowRect.width - leftInset - rightInset;
+  const islandW = Math.min(ISLAND_W_MAX, availW * ISLAND_W_RATIO);
+  const islandLeft = rowRect.left + leftInset + (availW - islandW) / 2;
+  const islandRight = islandLeft + islandW;
+  const overlaps = rects.some((r) => islandLeft < r.right && islandRight > r.left);
+  if (overlaps) {
+    const reqLeft = leftCluster.length > 0 ? Math.max(0, Math.round(leftEdge - rowRect.left) + ISLAND_SIDE_GAP) : 0;
+    const reqRight = rightCluster.length > 0 ? Math.max(0, Math.round(rowRect.right - rightEdge) + ISLAND_SIDE_GAP) : 0;
+    if (reqLeft + reqRight + ISLAND_MIN_WIDTH <= rowRect.width) {
+      leftInset = reqLeft;
+      rightInset = reqRight;
+    }
+  }
+  islandLeftInsetPx.value = leftInset;
+  islandRightInsetPx.value = rightInset;
 }
 
 let islandAnchorObs: ResizeObserver | null = null;

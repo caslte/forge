@@ -788,3 +788,4 @@ flowchart TD
 | ISLAND-E2E-009 | 083/075 | P0 | mock-backend | 抽屉/TodoPanel/ask 面板/目标弹窗计数为 0/非目标模式 `.goal-chip` 计数为 0（运行态状态位移除）/点岛内目标行展开目标卡/无目标或已完成安全无操作 |
 | ISLAND-E2E-010 | 084 | P1 | mock-backend | 行摘要执行者归属：无条目时 `.iowner` 为 0/目标行与任务行各 1 枚 π（`.iavatar` 16px 且在行内）/请求行 0 枚、三行并存全岛恰好 2 枚/展开目标卡与任务卡内 `.iavatar` 为 0 且不含「执行者」/展开不改变行摘要/头像全在岛内、与顶栏按钮相交 0、首条消息在岛底之下/1024 不横向溢出且头像完整可见 |
 | ISLAND-E2E-011 | 068/081 | P0 | mock-backend | FORGE-025 / B-12·E-06：只有 `goal/status` 快照（本地 transcript 的 goal-state + rpiv-todo-state）、**无 `goal.statusChanged`** 时，目标行仍出现（状态词「进行中」）、任务行并存、展开目标卡显示目标全文；清除抑制期不得被旧快照复活（由 ISLAND-E2E-004 锁） |
+| ISLAND-E2E-012 | 082 | P1 | mock-backend | FORGE-028 / E-07：1024×768 + 右栏展开时，灵动岛矩形不与任何 `.app-toolbar-btn` 相交、无横向溢出（对称边距被最小宽度截断时改为左右各自满足安全边距的非对称让位；右栏关闭时仍保持水平居中，见 ISLAND-E2E-008） |
