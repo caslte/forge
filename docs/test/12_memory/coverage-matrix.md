@@ -237,6 +237,13 @@
 | 边界契约 | BC-01~BC-06、BC-08 依据均为真库实测；BC-07 为假设（缺口，见下） |
 | 缺口 | ① BC-07 真实模型答复形状未真调（替身探针覆盖，P3 联调消除）；② 右栏 UI / Bot 群界面待 P3；③ 团队层记忆与 tidy/自动召回第一版不做 |
 
+### FORGE-021 变更记录（2026-12-23，Bot 单聊身份注入）
+
+- **新增用例**：`U-BOT-ID-004`（`packages/forge-desktop/test/createForgeCore.test.ts`：Bot 单聊按 `session.botId` 取身份块、两 Bot 不串、普通会话空、群话题不混 Bot 身份）、`U-BOT-ID-005`（同文件：生产 `createSessionMemoryBridge` + `createMemoryBridgeOptions` 真实注入路径，断言 `<userData>/memory/bots/<botId>/MEMORY.md` 落盘、同轮 systemPrompt 含身份块与 Bot 私有记忆、不串 user/group、`recall` 回查、`forget` 后下轮注入刷新）；core `topicPrompt.test.ts` 新增 `U-BOT-ID-001~003`（身份块内容与空 role/超长边界）。
+- **为什么改**：Bot 单聊此前 `extraSystemBlocks` 只对群话题返回身份块，私有记忆虽按 bot 作用域注入但默认文件为空且无身份块，导致模型不知道自己名字/角色/私有指令。
+- **回归项**：四包 typecheck 与全量单测、全工作区 build、相关 E2E `botOrg + p4bTopic`；群话题管理员私有记忆不得注入（`U-P4-INJ-007`）与 Bot 单聊不得注入 user/group 记忆为双向隔离哨兵。
+- **反向验证**：关掉 `sessionExtraSystemBlocks` 的 Bot 分支 → U-BOT-ID-004/005 红；去掉 `BOT_IDENTITY_MAX` 截断 → U-BOT-ID-003 红；空 role 强填括号 → U-BOT-ID-002 红；均还原后绿。
+
 ### 未覆盖项与原因
 
 - **右栏记忆面板 UI（§3.6.3 注入的可见面）**：P3，届时补 AC 与 E2E。

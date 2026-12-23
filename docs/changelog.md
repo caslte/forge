@@ -1,5 +1,21 @@
 # 变更日志
 
+## v6.59（Bot 单聊身份与私有记忆注入，FORGE-021）
+
+> 来源：FORGE-021（中风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt16`。用户反馈 Bot 不知道自己的名字和身份信息（实机 Bot「祐」单聊问「你是谁」答「我是 SubQ Savant」）；根因是 `extraSystemBlocks` 只为群话题管理员返回身份块，Bot 单聊返回空数组。
+
+### 修复
+
+- `@forge/core` 新增 `buildBotIdentityBlock({ name, role, instructions })` 与 `BOT_IDENTITY_MAX=2000`：`<!-- forge-bot-identity -->` 标记 + `## 你的身份`（名字、非空角色）+ `## 私有指令`（非空时）+ 身份回答口径；整块截断并标注，空 role 不填空括号。与群话题的 `<!-- forge-topic-context -->` 严格分开。
+- `createForgeCore` 抽出 `sessionExtraSystemBlocks(store, piSessionId)` 供生产回调与单测共用：`topicIdOfSession` 为 null 时查 `store.getSession`，`kind='bot'` 且 `botId` 存在则取 `store.getBot(botId)` 返回身份块（每轮现算）；普通会话仍为空；群话题管理员身份块/群公告/工作目录约定行为不变。
+- 私有记忆通路核对：`createMemoryBridgeOptions` 的 `resolveScope` 已把 Bot 单聊锁到 `{kind:'bot', botId}`，`memoryBridge` 每轮注入 `<userData>/memory/bots/<botId>/MEMORY.md` 并注册 `remember/forget/recall`，本轮补真实注入与读写回查测试证明生效、不串 user/group。不新增 RPC、不改工厂 API、不改 UI。
+
+### 测试与文档
+
+- 新增单测 5 条：core `topicPrompt.test.ts` U-BOT-ID-001~003（含名字/角色/指令、空 role、超长截断）；desktop `createForgeCore.test.ts` U-BOT-ID-004~005（Bot 身份块隔离、普通会话空、群话题不混、真实 system prompt 注入 + 私有记忆落盘/注入/recall/forget 刷新）。反向验证 3 组红→绿（关 Bot 分支、去长度上限、空 role 强填括号）。
+- 同步 `docs/prd/15_bot_group_topic.md`（AC-BG-037）、`docs/test/12_memory/coverage-matrix.md` 与 `docs/test/15_bot_group_topic/coverage-matrix.md` 变更说明。
+- 证据：typecheck 四包 exit 0；全工作区 build exit 0；单测 core 856 / ext 153 / desktop 549+3skip / ui 691 / scripts 9；相关 E2E `botOrg + p4bTopic` 24/24 通过。
+
 ## v6.58（左栏三线改回单页分区，FORGE-020）
 
 > 来源：FORGE-020（中风险），基线 `4d8c75b`，分支 `dev-v0.3.0-wt15`。用户反馈左栏被做成「会话 / Bot / 群」三个互斥页签，与原型 `prototypes/bot-org-v2.html` 的单列分区不符，本次改回。

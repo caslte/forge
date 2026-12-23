@@ -18,10 +18,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createForgeCore,
+  createMemoryBridgeOptions,
   generateSessionTitle,
   invoke,
+  sessionExtraSystemBlocks,
 } from '../src/createForgeCore.ts';
-import { FORGE_METHOD_NAMES } from '@forge/core';
+import { FORGE_METHOD_NAMES, ForgeStore, MemoryService, MemoryStore } from '@forge/core';
+import { createSessionMemoryBridge } from '../src/pi/createPiAgentSessionFactory.ts';
 import { MockModelsFileAdapter, MockKeychainAdapter } from '../src/mock/modelAdapters.ts';
 import type {
   PiAgentSessionFactory,
@@ -1586,6 +1589,195 @@ test('createForgeCore 启动时在显式注入的 agentDir 维护中文模板，
     };
     assert.equal(settings.completionSummary?.template, 'forge-goal-summary.zh-CN.md');
     assert.equal(fs.existsSync(path.join(agentDir, 'pi-goal.json.tmp-1')), false, '原子写不留临时文件');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ===== Bot 单聊身份与私有记忆（FORGE-021）=====
+
+/** 造一条 Bot 记录（默认 pi 引擎） */
+function botRecord(botId: string, name: string, role: string, instructions: string) {
+  const now = new Date().toISOString();
+  return {
+    botId,
+    name,
+    role,
+    color: 'blue',
+    engine: 'pi',
+    model: null,
+    thinking: null,
+    instructions,
+    workDir: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** 造一条会话记录（Bot 单聊 / 普通 / 群话题共用） */
+function sessionRecord(
+  sessionId: string,
+  extra: { kind?: 'single' | 'bot' | 'group-topic'; botId?: string | null; topicId?: string | null } = {},
+) {
+  const now = new Date().toISOString();
+  return {
+    sessionId,
+    projectPath: null,
+    alias: null,
+    lastActiveAt: now,
+    createdAt: now,
+    modelOverride: null,
+    thinkingLevel: null,
+    doneReadAt: null,
+    kind: extra.kind ?? ('single' as const),
+    botId: extra.botId ?? null,
+    topicId: extra.topicId ?? null,
+    workDir: null,
+    engine: 'pi',
+    archivedAt: null,
+  };
+}
+
+test('U-BOT-ID-004 附加系统块：Bot 单聊按 session.botId 取身份，普通会话为空，群话题不混 Bot 身份', () => {
+  const { root, storeFile } = makeTempProject();
+  try {
+    const store = new ForgeStore(storeFile);
+    const now = new Date().toISOString();
+    store.saveBot(botRecord('bot-a', '祐', '', '全栈工程师'));
+    store.saveBot(botRecord('bot-b', '阿岚', '管理员', '管好群'));
+    store.saveSession(sessionRecord('s-bot-a', { kind: 'bot', botId: 'bot-a' }));
+    store.saveSession(sessionRecord('s-bot-b', { kind: 'bot', botId: 'bot-b' }));
+    store.saveSession(sessionRecord('s-plain'));
+    store.saveGroup({
+      groupId: 'g1',
+      name: '升级群',
+      notice: '',
+      adminBotId: 'bot-b',
+      workDir: root,
+      createdAt: now,
+    });
+    store.saveTopic({
+      topicId: 't1',
+      groupId: 'g1',
+      sessionId: 's-topic',
+      title: '话题一',
+      objective: '',
+      participants: ['bot-b'],
+      claims: [],
+      state: 'open',
+      createdAt: now,
+      archivedAt: null,
+      conclusion: null,
+    });
+    store.saveSession(sessionRecord('s-topic', { kind: 'group-topic', topicId: 't1' }));
+
+    const a = sessionExtraSystemBlocks(store, 'forge-s-bot-a');
+    assert.equal(a.length, 1);
+    assert.match(a[0]!.text, /<!-- forge-bot-identity -->/);
+    assert.match(a[0]!.text, /你是 Bot「祐」/);
+    assert.match(a[0]!.text, /全栈工程师/);
+    assert.doesNotMatch(a[0]!.text, /阿岚|管好群/, '两 Bot 之间不得串身份/指令');
+    assert.doesNotMatch(a[0]!.text, /forge-topic-context/);
+
+    const b = sessionExtraSystemBlocks(store, 'forge-s-bot-b');
+    assert.match(b[0]!.text, /你是 Bot「阿岚」（管理员）/);
+    assert.doesNotMatch(b[0]!.text, /祐|全栈工程师/);
+
+    assert.deepEqual(sessionExtraSystemBlocks(store, 'forge-s-plain'), [], '普通会话不得注入 Bot 身份');
+    assert.deepEqual(sessionExtraSystemBlocks(store, 'forge-missing'), [], '会话不存在时为空');
+
+    const topic = sessionExtraSystemBlocks(store, 'forge-s-topic');
+    const topicText = topic.map((block) => block.text).join('\n');
+    assert.match(topicText, /<!-- forge-topic-context -->/, '群话题仍是管理员身份块');
+    assert.doesNotMatch(topicText, /forge-bot-identity/, '群话题不得混入 Bot 单聊身份块');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('U-BOT-ID-005 真实注入路径：Bot 单聊 system prompt 同轮带身份块与私有记忆，remember/recall/forget 不串作用域', async () => {
+  const { root, storeFile } = makeTempProject();
+  try {
+    const store = new ForgeStore(storeFile);
+    store.saveBot(botRecord('bot-a', '祐', '全栈工程师', '先看失败测试，再做最小修复。'));
+    store.saveBot(botRecord('bot-b', '阿岚', '管理员', '管好群'));
+    store.saveSession(sessionRecord('s-bot-a', { kind: 'bot', botId: 'bot-a' }));
+    store.saveSession(sessionRecord('s-bot-b', { kind: 'bot', botId: 'bot-b' }));
+
+    // 记忆根 = 临时 userData；真实 MemoryStore / MemoryService
+    const memoryStore = new MemoryStore(root);
+    const memoryService = new MemoryService({ store, memoryStore });
+
+    const BOT_SENTINEL = 'BOT-SENTINEL-7c3';
+    const USER_SENTINEL = 'USER-SENTINEL-2f8';
+    const GROUP_SENTINEL = 'GROUP-SENTINEL-9a1';
+    const remember = await memoryService.appendSession('s-bot-a', { text: `- 祐的私有记忆 ${BOT_SENTINEL}`, source: 'user' });
+    assert.equal(remember.ok, true);
+    await memoryStore.append({ kind: 'user' }, { text: `- 用户记忆 ${USER_SENTINEL}`, source: 'user' });
+    await memoryStore.append({ kind: 'group', groupId: 'g1' }, { text: `- 群记忆 ${GROUP_SENTINEL}`, source: 'archive' });
+
+    // 落盘位置就是契约路径 <userData>/memory/bots/<botId>/MEMORY.md
+    const memoryFile = path.join(root, 'memory', 'bots', 'bot-a', 'MEMORY.md');
+    assert.equal(fs.existsSync(memoryFile), true);
+    assert.match(fs.readFileSync(memoryFile, 'utf8'), new RegExp(BOT_SENTINEL));
+
+    // 生产装配：pi 工厂为每个会话调 createSessionMemoryBridge（内部剥 forge- 前缀）
+    const ext = createSessionMemoryBridge(
+      {
+        ...createMemoryBridgeOptions({ memoryService, memoryStore, memoryWrite: memoryStore }),
+        extraSystemBlocks: (piSessionId: string) => sessionExtraSystemBlocks(store, piSessionId),
+      },
+      's-bot-a',
+    );
+    assert.notEqual(ext, undefined);
+    const handlers = new Map<string, (e: unknown, c: unknown) => unknown>();
+    ext!.factory({
+      on: (name: string, handler: (e: unknown, c: unknown) => unknown) => {
+        handlers.set(name, handler);
+        return () => undefined;
+      },
+      // 配了写端口会注册 remember/forget/recall；工具行为由 tools.test.ts 覆盖
+      registerTool: () => undefined,
+    } as never);
+    const run = async (forgeSessionId: string): Promise<string> => {
+      const result = (await handlers.get('before_agent_start')?.(
+        { messageType: 'user', systemPrompt: 'BASE' },
+        {
+          model: { contextWindow: 200_000 },
+          sessionManager: { getSessionId: () => `forge-${forgeSessionId}` },
+        },
+      )) as { systemPrompt?: string } | undefined;
+      return result?.systemPrompt ?? 'BASE';
+    };
+
+    const prompt = await run('s-bot-a');
+    assert.match(prompt, /<!-- forge-bot-identity -->/);
+    assert.match(prompt, /你是 Bot「祐」（全栈工程师）/);
+    assert.match(prompt, /先看失败测试，再做最小修复。/);
+    assert.match(prompt, /Bot 私有记忆/);
+    assert.match(prompt, new RegExp(BOT_SENTINEL));
+    assert.doesNotMatch(prompt, new RegExp(USER_SENTINEL), 'Bot 单聊不得注入 user 层记忆');
+    assert.doesNotMatch(prompt, new RegExp(GROUP_SENTINEL), 'Bot 单聊不得注入群记忆');
+    assert.doesNotMatch(prompt, /forge-topic-context/);
+
+    // 另一 Bot 的会话不串名字、指令和私有记忆
+    const other = await run('s-bot-b');
+    assert.match(other, /你是 Bot「阿岚」（管理员）/);
+    assert.doesNotMatch(other, new RegExp(BOT_SENTINEL));
+    assert.doesNotMatch(other, /祐/);
+
+    // recall 可回查
+    const recalled = await memoryService.recallSession('s-bot-a', BOT_SENTINEL);
+    assert.equal(recalled.ok, true);
+    assert.equal(recalled.ok && recalled.data.entries.length, 1);
+
+    // forget（removeSession 按 id）后下一轮不再注入
+    const entryId = recalled.ok ? recalled.data.entries[0]!.id : '';
+    const forgot = await memoryService.removeSession('s-bot-a', { id: entryId });
+    assert.equal(forgot.ok, true);
+    const after = await run('s-bot-a');
+    assert.doesNotMatch(after, new RegExp(BOT_SENTINEL), '删除后下一轮注入必须刷新');
+    assert.match(after, /<!-- forge-bot-identity -->/, '身份块与记忆块相互独立');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
