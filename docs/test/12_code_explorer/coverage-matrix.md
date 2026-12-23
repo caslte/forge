@@ -139,3 +139,16 @@
 > **几何与交互**断言（宽度相等、`elementFromPoint` 命中、拖拽手势、中键配对），只能在浏览器中观测，
 > 已在 `e2e.md` 中设计为 Playwright 自动化用例（非 manual）。**判定口径按「P0 必须自动化」执行**，
 > 未降级为人工。纯逻辑部分（降级判定、聚合、解析、分页）已下沉到 unit/api 层。
+
+## E2E 稳定性修正（FORGE-033，2026-12-24）
+
+> 基线 `e76b584`，分支 `dev-v0.3.0-wt25`。只改测试与文档，不改产品代码；断言未放宽、未加 sleep。
+
+- **E-CE-17（AC-CE-018，字体随应用分发）**：URL 来源从 `performance.getEntriesByType('resource')` 改为应用自己的 `@font-face` 规则（CSSOM）。根因是 Chromium 对字体请求不一定留 resource timing 条目（实测 woff2 请求 200、FontFace loaded、resource 条目为空）。后续断言（FontFace 真加载、特征字宽、与通用等宽不同、可变字重墨量递增、零 CDN）全部保留。
+- **E-CE-29（AC-CE-016，Ctrl+A 后右键复制）**：右键落点从行号列几何估算改为从选区自身的 client rects 取点（新 helper `selectionSpot`）。根因是点在选区外时 mousedown 会清空 Ctrl+A 选区，contextmenu 读到空选区，浮窗不弹——批量负载下偶发。无选区的第二段仍用 `visibleCodeSpot`。
+
+### 本次测试用例变更说明（FORGE-033）
+
+① **改了哪些用例**：未新增/删除用例；E-CE-17 内部 URL 获取方式、E-CE-29 内部落点 helper 调整。
+② **为什么改**：两处均为测试自身的口径问题（resource timing 不可靠；落点不保证在选区内），不是产品缺陷。
+③ **哪些是回归项**：codeExplorer 全套（48 passed + 2 skipped）、阶段3相关的 6 个 spec 整批（113 passed / 2 skipped）、四包单测与 typecheck。

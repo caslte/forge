@@ -676,10 +676,21 @@ test('E-CE-17 @P1 @mock-backend：JetBrains Mono 随应用分发，离线可用�
   // 2) 字体来自本地产物。刻意用与 token 无关的族名直接引产物里的 woff2：
   //    能解析到它就只可能是打包的文件（族名不同，系统装的那份匹配不上）。
   const probe = await page.evaluate(async () => {
-    const url = performance
-      .getEntriesByType('resource')
-      .map((e) => e.name)
-      .find((n) => /jetbrains-mono-latin[^/]*\.woff2$/.test(n));
+    // URL 从应用自己的 @font-face 规则（CSSOM）取，而不是 performance resource
+    // entries：Chromium 实测字体请求（woff2 200、FontFace loaded）不一定留
+    // resource timing 条目，靠它找 URL 会假红；CSSOM 里是应用真正声明的产物路径。
+    const urls = [...document.styleSheets]
+      .flatMap((ss) => {
+        try {
+          return [...ss.cssRules];
+        } catch {
+          return [];
+        }
+      })
+      .filter((r): r is CSSFontFaceRule => r instanceof CSSFontFaceRule)
+      .filter((r) => r.style.fontFamily.replace(/["']/g, '').trim() === 'JetBrains Mono')
+      .map((r) => /url\(["']?([^"')]+)["']?\)/.exec(r.style.getPropertyValue('src'))?.[1]);
+    const url = urls.find((u) => /jetbrains-mono-latin[^/]*\.woff2$/.test(u ?? ''));
     if (!url) return { err: '产物里没找到 latin 切片' };
     const face = new FontFace('JB Bundled Probe', `url(${url}) format('woff2')`, { weight: '100 900' });
     await face.load();
@@ -1188,6 +1199,25 @@ function visibleCodeSpot(page: Page): Promise<{ x: number; y: number } | null> {
   });
 }
 
+/** 选区内的一个可右键点：从当前选区的 client rects 里挑一个完整落在视口内的矩形取中心。
+ *  不能只按行号列几何猜（那只是「大致在代码区」）：右键若落在选区外，浏览器会把选区
+ *  清掉，contextmenu 时 readSelection() 为空，浮窗不弹（批量运行下偶发的红正是如此）。
+ *  点必须在选区内，右键才是「对已选文字右键」这个真实场景。 */
+function selectionSpot(page: Page): Promise<{ x: number; y: number } | null> {
+  return page.evaluate(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    for (const r of Array.from(sel.getRangeAt(0).getClientRects())) {
+      if (r.width < 10 || r.height < 5) continue;
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      if (x < 40 || y < 40 || x > window.innerWidth - 40 || y > window.innerHeight - 60) continue;
+      if (document.elementFromPoint(x, y)?.closest('.cv-pre')) return { x, y };
+    }
+    return null;
+  });
+}
+
 test('E-CE-29 @P0 @mock-backend：Ctrl+A 全选后右键，浮窗落在光标处且完整在视口内；无选区时右键不拦', async ({ page }) => {
   const health = attachHealthGuards(page);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -1202,7 +1232,8 @@ test('E-CE-29 @P0 @mock-backend：Ctrl+A 全选后右键，浮窗落在光标处
   const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '');
   expect(selected.split('\n').length).toBeGreaterThan(300);
 
-  const spot = await visibleCodeSpot(page);
+  await page.evaluate(() => document.fonts.ready);
+  const spot = await selectionSpot(page);
   expect(spot).not.toBeNull();
   await page.mouse.click(spot!.x, spot!.y, { button: 'right' });
 

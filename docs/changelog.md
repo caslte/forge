@@ -1,5 +1,25 @@
 # 变更日志
 
+## v6.68（E-CE-17 字体计时假红 / E-CE-29 批量偶发，FORGE-033）
+
+> 来源：FORGE-033（中风险），基线 `e76b584`，分支 `dev-v0.3.0-wt25`。只改测试与文档，不改产品代码。
+
+### E-CE-17 字体 URL 来源（`codeExplorer.spec.ts`）
+
+- 根因：用例从 `performance.getEntriesByType('resource')` 找 woff2 URL；Chromium 实测字体请求（woff2 200、`document.fonts` 里 FontFace loaded）不一定留 resource timing 条目，于是假红在「产物里没找到 latin 切片」。
+- 修法：URL 改从应用自己的 `@font-face` 规则（CSSOM）取 latin 切片；后续断言原样保留（FontFace 真加载、特征字宽 151.2、与通用等宽不同、400/600/700 墨量递增、零 CDN）。
+
+### E-CE-29 批量偶发（`codeExplorer.spec.ts`）
+
+- 根因：右键落点按行号列几何估算（`.cv-lc` 左 + 40px），只保证「大致在代码区」而不保证在选区内；批量负载下点落在选区外时，mousedown 会清掉 Ctrl+A 选区，contextmenu 读到空选区，浮窗不弹。
+- 修法：新增 `selectionSpot`，从当前选区的 client rects 里挑一个完整在视口内的矩形取中心右键；无选区的第二段仍用原 `visibleCodeSpot`。断言未放宽、未加 sleep。
+
+### 证据
+
+- 修前整批：codeExplorer 全套 1 failed（E-CE-29）/ 47 passed / 2 skipped；单跑 E-CE-29 5/5 过（批量条件下才复现）。
+- 修后：整批连跑 2 次均 48 passed / 2 skipped；E-CE-17 ×5、E-CE-29 ×5 全过；6 个相关 spec 整批 113 passed / 2 skipped / 0 红。
+- 四包 typecheck 0；单测 core 857 / desktop 556（553+3skip）/ ui 701 / ext 153 / scripts 9。
+
 ## v6.67（v12 复验缺陷：私有记忆错误态未复位 / 长消息滚到岛下，FORGE-032）
 
 > 来源：FORGE-032（中风险），基线 `28c4449`，分支 `dev-v0.3.0-wt24`。v12 真实浏览器复验发现 C-03 与 E-06。
