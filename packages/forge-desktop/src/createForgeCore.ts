@@ -354,6 +354,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       beforeRemove: (_groupId: string, topicIds: string[]) => {
         for (const topicId of topicIds) topicRuntimeRef?.beforeArchive(topicId);
       },
+      // 无项目一步建群：workDir 缺省时落到已有自由工作区（惰性创建，不注册进项目表）
+      defaultWorkDir: () => ensureFreeWorkspaceDir(agentDir),
     }),
     eventBus,
   );
