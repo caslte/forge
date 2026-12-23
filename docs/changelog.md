@@ -16,6 +16,13 @@
 - 新增 ui unit U-NSG-001~006（`test/newGroupInline.test.ts`）与 E2E NSG-E2E-001~004（`e2e/newSessionGroup.spec.ts`）；反向验证 3 组红→绿。四包：core 853、extensions 153、desktop 550（547+3skip）、ui 697。
 - 同步 `docs/prd/15`（AC-BG-037）、`docs/test/15_bot_group_topic/coverage-matrix.md`、`docs/test/index.md`。
 
+### QA2 复测返工（同日）
+
+- **P1-1**：建话题成功后**立即**切会话，首条消息改为非阻塞发送（真实 pi 适配器会 await 整轮回复，不能把用户卡在「创建中…」）；新增 `NSG-E2E-005`（send 延迟 2.5s，浮层 1s 内必须关）。
+- **P2-1**：自动群名按 60 字上限生成（与服务端 `GROUP_LIMITS.name` 一致，先为「等 N 人」/（N）后缀留预算），长 Bot 名不再撞 1001；新增 `U-NSG-007/008`。
+- **P2-2**：`createGroupTopic` 直接 reject 时同样 `deleteGroup` 回滚（失败才附「请在群管理页清理」）；新增 `NSG-E2E-006`。
+- 文档笔误（回归 E2E 条数）已按实际更正。ui 单测 697 → 699。
+
 ## v6.58（左栏三线改回单页分区，FORGE-020）
 
 > 来源：FORGE-020（中风险），基线 `4d8c75b`，分支 `dev-v0.3.0-wt15`。用户反馈左栏被做成「会话 / Bot / 群」三个互斥页签，与原型 `prototypes/bot-org-v2.html` 的单列分区不符，本次改回。

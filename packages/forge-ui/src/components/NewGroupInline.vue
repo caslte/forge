@@ -133,6 +133,8 @@ async function submit(): Promise<void> {
     return;
   }
   busy.value = true;
+  /** 已建成的群（用于失败回滚）；话题建成后清空，不再回滚 */
+  let createdGroupId = '';
   try {
     const adminName = props.bots.find((b) => b.botId === adminId.value)?.name ?? '';
     const memberNames = selected.value.map((id) => props.bots.find((b) => b.botId === id)?.name ?? id);
@@ -151,33 +153,42 @@ async function submit(): Promise<void> {
       error.value = group.code === 1011 ? errorMessage(1011) : group.message;
       return;
     }
-    const groupId = group.data.group.groupId;
+    createdGroupId = group.data.group.groupId;
     const topic = await createGroupTopic({
-      groupId,
+      groupId: createdGroupId,
       title: topicTitleFrom(firstMessage.value),
       objective: firstMessage.value.trim(),
       participants: [...selected.value],
     });
     if (!topic.ok) {
       // 不留半建群：话题没建成就把刚建的群删掉（级联它自己的会话/记忆）
-      const rollback = await deleteGroup(groupId);
+      const rollback = await deleteGroup(createdGroupId);
+      createdGroupId = '';
       error.value = topic.message + (rollback.ok ? '' : L('rollbackFailed'));
       return;
     }
-    // 第一句话作为首条消息发给管理员；失败不阻断进入（话题已建好，可在话题里重发）
-    try {
-      const sent = await invoke('conversation/sendMessage', {
-        sessionId: topic.data.sessionId,
-        content: firstMessage.value.trim(),
-      });
-      if (!sent.ok) console.warn('[new-group] 首条消息发送失败:', sent.message);
-    } catch (err) {
-      console.warn('[new-group] 首条消息发送失败:', err);
-    }
-    emit('created', topic.data.sessionId);
+    createdGroupId = '';
+    // P1-1：先切会话再发首条消息。真实 pi 适配器会 await 整轮回复，
+    // 不能让它把用户卡在「创建中…」的浮层里。
+    const sessionId = topic.data.sessionId;
+    emit('created', sessionId);
+    void invoke('conversation/sendMessage', {
+      sessionId,
+      content: firstMessage.value.trim(),
+    })
+      .then((sent) => {
+        if (!sent.ok) console.warn('[new-group] 首条消息发送失败:', sent.message);
+      })
+      .catch((err: unknown) => console.warn('[new-group] 首条消息发送失败:', err));
   } catch (err) {
-    // IPC 抛错（非信封）：中文框架 + 原始信息，不泄内部栈
-    error.value = `${L('submitFailed')}${err instanceof Error ? err.message : String(err)}`;
+    // 建群/建话题抛错（IPC reject，非信封）：有已建群就回滚，不留半建群
+    let extra = '';
+    if (createdGroupId !== '') {
+      const rollback = await deleteGroup(createdGroupId);
+      if (!rollback.ok) extra = L('rollbackFailed');
+    }
+    // 中文框架 + 原始信息，不泄内部栈
+    error.value = `${L('submitFailed')}${err instanceof Error ? err.message : String(err)}${extra}`;
   } finally {
     busy.value = false;
   }

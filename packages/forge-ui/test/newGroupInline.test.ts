@@ -62,6 +62,22 @@ test('U-NSG-005 群名去重：占用则加（2）（3）', () => {
   assert.equal(uniqueGroupName('甲、乙', ['甲、乙', '甲、乙（2）']), '甲、乙（3）');
 });
 
+test('U-NSG-007 长 Bot 名：群名 ≤60 字（含「等 N 人」后缀），不撞服务端 1001', () => {
+  const long = 'x'.repeat(60);
+  assert.equal(autoGroupName(long, ['甲']).length, 60);
+  // 4 个名字带「等 4 人」后缀，总长仍 ≤60
+  const many = autoGroupName(long, ['甲', '乙', '丙']);
+  assert.ok(many.length <= 60, many.length + '');
+  assert.ok(many.endsWith('等 4 人'), many);
+});
+
+test('U-NSG-008 长群名去重：加（2）后缀后仍 ≤60 字', () => {
+  const long = 'x'.repeat(60);
+  const next = uniqueGroupName(long, [long]);
+  assert.ok(next.length <= 60, next.length + '');
+  assert.ok(next.endsWith('（2）'), next);
+});
+
 test('U-NSG-006 话题标题：压成单行并截 80', () => {
   assert.equal(topicTitleFrom(' 第一行\n第二行  '), '第一行 第二行');
   const long = 'x'.repeat(120);

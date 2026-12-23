@@ -25,6 +25,9 @@ export interface NewGroupDraft {
 /** 群成员上限（与 groupService GROUP_LIMITS.members 一致；管理员计入） */
 export const GROUP_MEMBER_LIMIT = 12;
 
+/** 群名上限（与 groupService GROUP_LIMITS.name 一致；超了服务端 1001） */
+export const GROUP_NAME_LIMIT = 60;
+
 /** 管理员候选：必须是 pi 引擎（group/createGroup 的 validateAdmin） */
 export function adminCandidates(bots: BotOption[]): BotOption[] {
   return bots.filter((b) => b.engine === 'pi');
@@ -50,25 +53,43 @@ export function validateNewGroup(draft: NewGroupDraft, limit = GROUP_MEMBER_LIMI
   return null;
 }
 
-/** 群名自动生成：成员名拼（最多 3 个，其余「等 N 人」） */
-export function autoGroupName(adminName: string, memberNames: string[]): string {
+/**
+ * 群名自动生成：成员名拼（最多 3 个，其余「等 N 人」）。
+ *
+ * 必须 ≤60 字（服务端 groupService 对 >60 返回 1001，而界面上没有群名输入框，
+ * 长 Bot 名会把建群卡死）：先为「等 N 人」后缀留预算，再逐个塞名字，塞不下就截断。
+ */
+export function autoGroupName(adminName: string, memberNames: string[], limit = GROUP_NAME_LIMIT): string {
   const names = [adminName, ...memberNames].filter((n) => n !== '');
   if (names.length === 0) return '新群';
-  const head = names.slice(0, 3).join('、');
-  return names.length > 3 ? `${head}等 ${names.length} 人` : head;
+  const suffix = names.length > 3 ? `等 ${names.length} 人` : '';
+  const budget = Math.max(1, limit - suffix.length);
+  let head = '';
+  for (const name of names.slice(0, 3)) {
+    const next = head === '' ? name : `${head}、${name}`;
+    if (next.length > budget) break;
+    head = next;
+  }
+  // 第一个名字就超预算：硬截断
+  if (head === '') head = names[0]!.slice(0, budget);
+  return `${head}${suffix}`.slice(0, limit);
 }
 
 /**
  * 群名去重：群名全局唯一（1003），已被占用就加（2）（3）…；
- * 全被占用时退回带随机后缀的名字（正常不会走到）。
+ * 加后缀前先给后缀留位置，保证结果 ≤60 字。
  */
-export function uniqueGroupName(base: string, taken: string[], max = 5): string {
-  if (!taken.includes(base)) return base;
+export function uniqueGroupName(base: string, taken: string[], max = 5, limit = GROUP_NAME_LIMIT): string {
+  const fit = (s: string): string => (s.length > limit ? s.slice(0, limit) : s);
+  const first = fit(base);
+  if (!taken.includes(first)) return first;
   for (let i = 2; i <= max + 1; i += 1) {
-    const candidate = `${base}（${i}）`;
+    const suffix = `（${i}）`;
+    const candidate = `${base.slice(0, limit - suffix.length)}${suffix}`;
     if (!taken.includes(candidate)) return candidate;
   }
-  return `${base}（${Math.random().toString(36).slice(2, 6)}）`;
+  const suffix = `（${Math.random().toString(36).slice(2, 6)}）`;
+  return `${base.slice(0, limit - suffix.length)}${suffix}`;
 }
 
 /** 话题标题：第一句话压成单行，截 80（topic/createTopic 的 title 口径） */

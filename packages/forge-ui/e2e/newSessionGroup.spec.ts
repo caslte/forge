@@ -8,6 +8,8 @@
  * - NSG-E2E-002 校验：无管理员 / 无成员 / 无第一句话 → 中文提示且不调用 createGroup。
  * - NSG-E2E-003 已有群：仍走原「选群 + 建话题」流程，不显示就地建群。
  * - NSG-E2E-004 建话题失败不留半建群：deleteGroup 回滚 + 错误提示，浮层不关闭。
+ * - NSG-E2E-005 首条消息慢（2.5s）也立即进入话题：不被整轮回复阻塞（QA P1-1）。
+ * - NSG-E2E-006 createTopic 直接 reject：同样回滚刚建的群（QA P2-2）。
  */
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
@@ -79,11 +81,19 @@ async function readCalls(page: Page): Promise<Calls> {
 
 /**
  * 装 mock：bots/groups/topics + 建群/建话题/发消息/删群/attach 记录。
- * `topicFail` = 建话题返回失败（测回滚）。
+ * `topicFail` = 建话题返回失败（测回滚）；`sendDelayMs` = 首条消息延迟返回
+ * （模拟真实 pi 适配器 await 整轮回复，测「不被发送阻塞」）。
  */
 async function setupMock(
   page: Page,
-  opts: { groups?: Array<Record<string, unknown>>; topics?: Array<Record<string, unknown>>; topicFail?: boolean } = {},
+  opts: {
+    groups?: Array<Record<string, unknown>>;
+    topics?: Array<Record<string, unknown>>;
+    topicFail?: boolean;
+    /** createTopic 直接 reject（IPC 断链，非失败信封） */
+    topicReject?: boolean;
+    sendDelayMs?: number;
+  } = {},
 ): Promise<void> {
   await page.goto('/');
   await waitForMock(page);
@@ -93,7 +103,7 @@ async function setupMock(
   await expect(page.locator('.tree-panel')).toBeVisible();
 
   await page.evaluate(
-    ({ bots, groups: initialGroups, topics: initialTopics, topicFail }) => {
+    ({ bots, groups: initialGroups, topics: initialTopics, topicFail, topicReject, sendDelayMs }) => {
       const mock = window.__forgeMock!;
       const ok = (data: unknown) => ({ code: 0, message: 'success', data });
       const groups = [...initialGroups] as Array<Record<string, unknown>>;
@@ -138,6 +148,7 @@ async function setupMock(
       });
       mock.seed('topic/createTopic', (p: Record<string, unknown>) => {
         calls.createTopic.push({ ...p });
+        if (topicReject) throw new Error('IPC 通道断开');
         if (topicFail) return { code: 1002, message: '群不存在或已被删除', data: null };
         const list = mock.getSessions() as Array<Record<string, unknown>>;
         const id = `topic-session-${Math.random().toString(36).slice(2, 9)}`;
@@ -169,8 +180,10 @@ async function setupMock(
         ]);
         return ok({ topic: { topicId: 'top-new' }, sessionId: id });
       });
-      mock.seed('conversation/sendMessage', (p: Record<string, unknown>) => {
+      mock.seed('conversation/sendMessage', async (p: Record<string, unknown>) => {
         calls.send.push({ ...p });
+        // 真实 pi 适配器会 await 整轮回复：这里延迟返回，验证 UI 不被它阻塞
+        if (sendDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
         return ok(null);
       });
       mock.seed('session/attachSessionWindow', (p: Record<string, unknown>) => {
@@ -183,6 +196,8 @@ async function setupMock(
       groups: opts.groups ?? [],
       topics: opts.topics ?? [],
       topicFail: opts.topicFail === true,
+      topicReject: opts.topicReject === true,
+      sendDelayMs: opts.sendDelayMs ?? 0,
     },
   );
   // 三线数据靠全局事件触发重取（对应生产 bot.changed 的刷新链路）
@@ -221,9 +236,9 @@ test('NSG-E2E-001 空群态：选管理员+成员+第一句话 → 一次建群�
   expect(groupCall.workDir, '工作目录默认取第一个项目').toBe(PROJECT);
   expect(calls.createTopic[0]!.groupId, '用 createGroup 返回的 groupId').toBe('grp-new-1');
   expect(calls.createTopic[0]!.title).toBe('帮我排查登录接口的 500 报错');
-  expect(calls.send.length, '第一句话作为首条消息发出').toBe(1);
-  expect(calls.send[0]!.content).toBe('帮我排查登录接口的 500 报错');
-  expect(calls.send[0]!.sessionId).toBe(calls.topicSession);
+  await expect.poll(async () => (await readCalls(page)).send.length, '第一句话作为首条消息发出').toBe(1);
+  expect((await readCalls(page)).send[0]!.content).toBe('帮我排查登录接口的 500 报错');
+  expect((await readCalls(page)).send[0]!.sessionId).toBe(calls.topicSession);
 
   // 浮层关闭并真正进入新话题会话（attach 的是 createTopic 返回的 sessionId）
   await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
@@ -283,6 +298,41 @@ test('NSG-E2E-003 已有群：仍可选群建话题，不显示就地建群', as
   expect(calls.createGroup.length, '已有群不建新群').toBe(0);
   expect(calls.createTopic[0]!.groupId).toBe(GROUP.groupId);
   await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  health.assertHealthy();
+});
+
+test('NSG-E2E-005 首条消息慢（2.5s）也立即进入话题：不被整轮回复阻塞', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupMock(page, { groups: [], sendDelayMs: 2500 });
+  await openGroupTab(page);
+  await page.locator('[data-testid="ns-ng-admin"]').selectOption(ADMIN.botId);
+  await page.locator(`[data-testid="ns-ng-member-${M1.botId}"]`).check();
+  await page.locator('[data-testid="ns-ng-message"]').fill('慢慢回也没关系');
+  const start = Date.now();
+  await page.locator('[data-testid="ns-ng-create"]').click();
+  // 1s 内必须关浮层进话题（真实 pi 适配器 await 整轮，不能等它）
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0, { timeout: 1000 });
+  expect(Date.now() - start, '进入话题不等发送返回').toBeLessThan(1500);
+  await expect(page.locator('.conv-view')).toBeVisible();
+  // 首条消息仍在后台发出（不因先切会话而丢）
+  await expect.poll(async () => (await readCalls(page)).send.length).toBe(1);
+  health.assertHealthy();
+});
+
+test('NSG-E2E-006 建话题 IPC 抛错（reject）：同样回滚刚建的群 + 中文错误', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await setupMock(page, { groups: [], topicReject: true });
+  await openGroupTab(page);
+  await page.locator('[data-testid="ns-ng-admin"]').selectOption(ADMIN.botId);
+  await page.locator(`[data-testid="ns-ng-member-${M1.botId}"]`).check();
+  await page.locator('[data-testid="ns-ng-message"]').fill('第一句话');
+  await page.locator('[data-testid="ns-ng-create"]').click();
+
+  await expect(page.locator('[data-testid="ns-ng-error"]')).toContainText('建群失败');
+  await expect.poll(async () => (await readCalls(page)).deleteGroup.length).toBe(1);
+  expect((await readCalls(page)).deleteGroup).toEqual(['grp-new-1']);
+  expect((await readCalls(page)).send.length).toBe(0);
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toBeVisible();
   health.assertHealthy();
 });
 

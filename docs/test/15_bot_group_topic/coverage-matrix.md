@@ -365,7 +365,7 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 
 ---
 
-## P5b 新会话浮层一步拉群（FORGE-022，2026-12-23）
+## 新会话浮层一步拉群（FORGE-022，2026-12-23）
 
 > 对象：分支 `dev-v0.3.0-wt17`（基于主干 `9c7bfc1`）。对应 PRD §9 AC-BG-037。只改 `NewSessionDialog.vue` 及同目录新增子组件/纯逻辑文件。
 
@@ -379,10 +379,14 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 | U-NSG-004 | 群名自动生成（最多 3 个名字，其余「等 N 人」） | AC-BG-037 | unit |
 | U-NSG-005 | 群名去重（占用则加（2）（3）） | AC-BG-037 | unit |
 | U-NSG-006 | 话题标题：压成单行并截 80 | AC-BG-037 | unit |
+| U-NSG-007 | 长 Bot 名：群名 ≤60 字（含「等 N 人」后缀） | AC-BG-037 | unit |
+| U-NSG-008 | 长群名去重：加（2）后缀后仍 ≤60 字 | AC-BG-037 | unit |
 | NSG-E2E-001 | 空群态：选 pi 管理员 + 成员 + 第一句话 → createGroup（自动群名/公告默认/工作目录默认项目）→ createTopic（用返回 groupId）→ 首条消息 → 进入群话题 | AC-BG-037 | E2E |
 | NSG-E2E-002 | 校验：无管理员 / 无成员 / 无第一句话 → 中文提示且不建群；1024 布局完整 | AC-BG-037 | E2E |
 | NSG-E2E-003 | 已有群：仍走选群建话题，不显示就地建群 | AC-BG-037 | E2E |
-| NSG-E2E-004 | 建话题失败：deleteGroup 回滚、不发消息、浮层不关闭 | AC-BG-037 | E2E |
+| NSG-E2E-004 | 建话题失败信封：deleteGroup 回滚、不发消息、浮层不关闭 | AC-BG-037 | E2E |
+| NSG-E2E-005 | 首条消息延迟 2.5s：仍 1s 内关浮层并进入话题（不被整轮回复阻塞），消息后台发出 | AC-BG-037 | E2E |
+| NSG-E2E-006 | createTopic 直接 reject（IPC 断链）：同样 deleteGroup 回滚 + 中文错误 | AC-BG-037 | E2E |
 
 ### 反向验证（改坏→红→还原→绿）
 
@@ -391,9 +395,21 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 | 1 | 管理员候选去掉 pi 引擎过滤 | U-NSG-001 | 红→还原→绿 |
 | 2 | createTopic 不用 createGroup 返回的 groupId（传空串） | NSG-E2E-001 | 红→还原→绿 |
 | 3 | 去掉建话题失败后的 deleteGroup 回滚 | NSG-E2E-004 | 红→还原→绿 |
+| 4 | 回到「先等 sendMessage 返回再切会话」 | NSG-E2E-005（1s 内浮层未关） | 红→还原→绿 |
+| 5 | 群名不为「等 N 人」后缀预留预算 | U-NSG-007（>60 字） | 红→还原→绿 |
+| 6 | 群名去重后缀不预留位置 | U-NSG-008（>60 字） | 红→还原→绿 |
 
 ### 本次测试用例变更说明（FORGE-022）
 
-① **改了哪些用例**：新增 ui unit `newGroupInline.test.ts`（U-NSG-001~006）与 E2E `newSessionGroup.spec.ts`（NSG-E2E-001~004）；新增 AC-BG-037 与本矩阵 FORGE-022 段。旧 `P3A-E2E-001/002/003` 等保持不变。
+① **改了哪些用例**：新增 ui unit `newGroupInline.test.ts`（U-NSG-001~008）与 E2E `newSessionGroup.spec.ts`（NSG-E2E-001~006）；新增 AC-BG-037 与本矩阵 FORGE-022 段。旧 `P3A-E2E-001/002/003` 等保持不变。
 ② **为什么改**：群话题页无群时原来只「去新建群」（跳管理页、4 项必填）；现在就地一步建群建话题，需要断言调用顺序（createGroup → createTopic 用返回 groupId → 首条消息 → 进入话题）、校验提示、已有群不回归、失败回滚。
-③ **哪些是回归项**：core 853、extensions 153、desktop 550（547+3skip）、ui 691 → 697（+6）；`botOrgP3a` 11 条、`botOrg` 11 条、`onboarding` 4 条相关 E2E 全绿。
+③ **哪些是回归项**：core 853、extensions 153、desktop 550（547+3skip）、ui 691 → 699（+8）；`botOrgP3a` 9 条、`botOrg` 11 条、`onboarding` 3 条（合计 23）+ 本卡 6 条 = 29 条 E2E 全绿。
+
+### QA2 复测返工（2026-12-23）
+
+QA2 判不可签字（1 P1 + 2 P2 + 1 文档笔误），已逐条关闭并补用例：
+
+- **P1-1 进入话题被整轮回复阻塞**：改为 `createGroupTopic` 成功后立即 `emit('created')`，首条消息 `void invoke(...).catch(...)` 非阻塞发送 → 新增 `NSG-E2E-005`（send 延迟 2.5s，浮层 1s 内必须关）。
+- **P2-1 自动群名不截断**：群名按 60 字（与服务端 `GROUP_LIMITS.name` 一致）生成，先为「等 N 人」/（N）后缀留预算 → 新增 `U-NSG-007/008`。
+- **P2-2 createTopic reject 不回滚**：`createdGroupId` 提到 try 外，catch 里同样 `deleteGroup`（失败才附「请在群管理页清理」）→ 新增 `NSG-E2E-006`。
+- **文档笔误**：本条「回归项」的 `botOrgP3a` / `onboarding` 条数已按实际改为 9 / 3。
