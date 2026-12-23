@@ -84,6 +84,89 @@ test('fake loader 返回空资源时 listCommands 返回空数组（不抛错）
   assert.deepEqual(res, []);
 });
 
+test('settings 配置 npm 包时不触发包安装：2 秒内返回本地 skill', async () => {
+  const root = makeTempDir();
+  try {
+    const agentDir = path.join(root, 'agent');
+    const skillsDir = path.join(agentDir, 'skills', 'local-skill');
+    fs.mkdirSync(skillsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillsDir, 'SKILL.md'),
+      '---\nname: local-skill\ndescription: 本地技能\n---\ncontent\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(agentDir, 'settings.json'),
+      JSON.stringify({ packages: ['npm:pi-memory'] }),
+      'utf8',
+    );
+    const resources = createSlashCommandResources({ agentDir });
+    const t0 = Date.now();
+    const res = await resources.listCommands(path.join(root, 'project'));
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 2000, `耗时 ${elapsed}ms 应 < 2000ms（轻量查询不得触发 npm 包安装）`);
+    assert.ok(
+      res.some((c) => c.name === 'skill:local-skill'),
+      `应发现本地 skill: ${JSON.stringify(res)}`,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('reload 永不返回时超时降级为空清单（不阻塞输入）', { timeout: 10000 }, async () => {
+  const loader = {
+    reload: () => new Promise<void>(() => {}),
+    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+  };
+  const resources = createSlashCommandResources({
+    agentDir: 'C:/agent',
+    loaderFactory: () => loader,
+  });
+  const t0 = Date.now();
+  const res = await resources.listCommands('C:/proj');
+  assert.deepEqual(res, []);
+  assert.ok(Date.now() - t0 < 3000, `超时应在约定时间内返回，实际 ${Date.now() - t0}ms`);
+});
+
+test('同一 cwd 重复查询复用缓存：loader 只创建一次；不同 cwd 重新加载', async () => {
+  const { resources, calls } = harness({ skills: [{ name: 's1', description: '' }] });
+  await resources.listCommands('C:/proj');
+  await resources.listCommands('C:/proj');
+  assert.equal(calls.length, 1, '同 cwd 第二次查询应命中缓存');
+  await resources.listCommands('C:/other');
+  assert.equal(calls.length, 2, '不同 cwd 应重新加载');
+});
+
+test('已安装扩展包内的 skill 仍被轻量查询收集（只跳过缺失包）', async () => {
+  const root = makeTempDir();
+  try {
+    const agentDir = path.join(root, 'agent');
+    const pkgDir = path.join(agentDir, 'npm', 'node_modules', 'fake-pkg');
+    fs.mkdirSync(path.join(pkgDir, 'skills', 'pkg-skill'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'fake-pkg', version: '1.0.0' }), 'utf8');
+    fs.writeFileSync(
+      path.join(pkgDir, 'skills', 'pkg-skill', 'SKILL.md'),
+      '---\nname: pkg-skill\ndescription: 包内技能\n---\ncontent\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(agentDir, 'settings.json'),
+      JSON.stringify({ packages: ['npm:fake-pkg'] }),
+      'utf8',
+    );
+    const resources = createSlashCommandResources({ agentDir });
+    const res = await resources.listCommands(path.join(root, 'project'));
+    assert.ok(
+      res.some((c) => c.name === 'skill:pkg-skill'),
+      `已安装包内 skill 应被收集: ${JSON.stringify(res)}`,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('真实 loader + 空临时 agentDir：草稿态响应不含 source=extension（noExtensions 轻量化）', async () => {
   const root = makeTempDir();
   try {
