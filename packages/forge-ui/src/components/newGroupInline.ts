@@ -43,13 +43,20 @@ export function memberTotal(adminBotId: string, memberIds: string[]): number {
   return new Set([adminBotId, ...memberIds].filter((id) => id !== '')).size;
 }
 
-/** 校验：通过返回 null，否则返回错误键（顺序 = 界面提示优先级） */
-export function validateNewGroup(draft: NewGroupDraft, limit = GROUP_MEMBER_LIMIT): NewGroupError | null {
+/**
+ * 校验：通过返回 null，否则返回错误键（顺序 = 界面提示优先级）。
+ * `requireWorkDir=false` 用于无项目场景：workDir 省略，由服务端落到自由工作区默认。
+ */
+export function validateNewGroup(
+  draft: NewGroupDraft,
+  limit = GROUP_MEMBER_LIMIT,
+  requireWorkDir = true,
+): NewGroupError | null {
   if (draft.adminBotId === '') return 'admin-required';
   if (draft.memberIds.length === 0) return 'members-required';
   if (memberTotal(draft.adminBotId, draft.memberIds) > limit) return 'over-limit';
   if (draft.firstMessage.trim() === '') return 'message-required';
-  if (draft.workDir.trim() === '') return 'workdir-required';
+  if (requireWorkDir && draft.workDir.trim() === '') return 'workdir-required';
   return null;
 }
 

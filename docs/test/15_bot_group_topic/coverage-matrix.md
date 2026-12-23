@@ -420,3 +420,43 @@ QA2 判不可签字（1 P1 + 2 P2 + 1 文档笔误），已逐条关闭并补用
 - **P2-1 自动群名不截断**：群名按 60 字（与服务端 `GROUP_LIMITS.name` 一致）生成，先为「等 N 人」/（N）后缀留预算 → 新增 `U-NSG-007/008`。
 - **P2-2 createTopic reject 不回滚**：`createdGroupId` 提到 try 外，catch 里同样 `deleteGroup`（失败才附「请在群管理页清理」）→ 新增 `NSG-E2E-006`。
 - **文档笔误**：本条「回归项」的 `botOrgP3a` / `onboarding` 条数已按实际改为 9 / 3。
+
+---
+
+## 阶段 3 复验缺陷修复（FORGE-024，2026-12-23）
+
+> 对象：分支 `dev-v0.3.0-wt19`（基于主干 `b3795a8`）。对应 PRD AC-BG-006/024/028/030/038。修复 D-01（一步建群成功但浮层不关、无项目工作目录必填）、D-06（群话题右栏成员 0）、D-07（群话题 @ 候选为空）。
+
+### 根因
+
+| 缺陷 | 根因 |
+|---|---|
+| D-01 浮层不关 | `group/createGroup` 发 `group.changed` → App `loadBotOrg` 把群列表填非空 → `NewSessionDialog` 的 `hasGroups` 翻真，卸载 `NewGroupInline`；组件已卸载，Vue 3.5 的 `emit()` 直接返回（`if (instance.isUnmounted) return`），`created` 永远到不了父级，浮层停在原处 |
+| D-01 无项目必填 | `NewGroupInline` 的工作目录只从项目列表取默认；零项目时为空，被本地校验和 `group/createGroup` 的「workDir 必须是已存在的绝对目录」双重挡住，而 UI 拿不到 `<userData>/free-workspace` 路径 |
+| D-06 成员 0 | 会话列表直达群话题路径在 `App.vue` 渲染 `RightSidebar` 时没传 `:group/:topic/:members`（只有 `BotOrgShell` 传对了） |
+| D-07 @ 候选空 | 同一路径 `ConversationView` 没传 `:mention-candidates`（`topic-bots` 还是全量 Bot） |
+
+### 用例
+
+| 用例 | 覆盖点 | 对应 AC | 类型 |
+|---|---|---|---|
+| U-NSG-009 | 无项目场景不校验工作目录（`requireWorkDir=false`），其余校验顺序不变 | AC-BG-038 | unit |
+| U-GRP-011 | `GroupService` 注入 `defaultWorkDir`：workDir 省略/空白回落默认；显式 null、非法路径仍 1001 | AC-BG-006 | unit |
+| NSG-E2E-007 | 建群触发 `group.changed`（群列表翻非空）时就地表单不被卸载，浮层 1s 内关闭并进入话题 | AC-BG-038 | E2E |
+| NSG-E2E-008 | 无项目：工作目录留空不报错，提交省略 workDir（由服务端回落自由工作区） | AC-BG-038 | E2E |
+| NSG-E2E-009 | 会话列表直达群话题：右栏成员=全组成员（3 人，不含编外），@ 候选=participants∩群成员且不含管理员 | AC-BG-024/028/030 | E2E |
+
+### 反向验证（改坏→红→还原→绿）
+
+| # | 改坏点 | 变红用例 | 结果 |
+|---|---|---|---|
+| 1 | `hasGroups` 去掉 `!inlineCreating` 锁 | NSG-E2E-007（浮层 1s 内未关） | 红→还原→绿 |
+| 2 | 无项目仍强制校验工作目录 | NSG-E2E-008（出现「工作目录不能为空」） | 红→还原→绿 |
+| 3 | 右栏去掉 `:members` 接线 | NSG-E2E-009（成员数不是 3） | 红→还原→绿 |
+| 4 | 会话视图去掉 `:mention-candidates` 接线 | NSG-E2E-009（@ 菜单不出现） | 红→还原→绿 |
+
+### 本次测试用例变更说明（FORGE-024）
+
+① **改了哪些用例**：新增 ui unit `U-NSG-009`、core unit `U-GRP-011`、E2E `NSG-E2E-007/008/009`（`newSessionGroup.spec.ts` 由 6 条增至 9 条）；`newSessionGroup.spec.ts` 的 mock 群列表改为每次返回新数组（真实 IPC 会反序列化成新对象，原地 push 不触发 Vue 更新，否则无法复现 D-01）。
+② **为什么改**：三个缺陷都是「真实入口下状态没接对」，需要按真实入口断言：建群事件刷新期间表单必须存活、零项目不挡路、直达路径的右栏与 @ 候选必须与群成员一致。
+③ **哪些是回归项**：core 856 → 857（+1）、extensions 153、desktop 552（549+3skip）、ui 699 → 700（+1）；`newSessionGroup.spec.ts` 其余 6 条与 `botOrg`/`p4bTopic`/`p5Archive` 等群话题相关 E2E 均为回归项。

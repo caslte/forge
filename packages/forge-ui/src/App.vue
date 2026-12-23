@@ -781,6 +781,40 @@ const appAdminBot = computed<BotRecord | null>(() => {
     ?? null
   );
 });
+/** 会话列表直达群话题：当前群 / 话题 / 群成员 / @ 候选（与 BotOrgShell 同口径，修 D-06/D-07） */
+const appCurrentGroup = computed<GroupOption | null>(() => {
+  const topicId = appTopicId.value;
+  if (topicId === null) return null;
+  return (
+    botOrgGroups.value.find((g) =>
+      (botOrgTopics.value[g.groupId] ?? []).some((t) => t.topicId === topicId),
+    ) ?? null
+  );
+});
+const appCurrentTopic = computed<TopicOption | null>(() => {
+  const group = appCurrentGroup.value;
+  const topicId = appTopicId.value;
+  if (group === null || topicId === null) return null;
+  return (botOrgTopics.value[group.groupId] ?? []).find((t) => t.topicId === topicId) ?? null;
+});
+const appGroupMembers = computed<BotRecord[]>(() => {
+  const group = appCurrentGroup.value;
+  if (group === null) return [];
+  const ids = new Set(botOrgGroupMembers.value[group.groupId] ?? []);
+  const bots = botOrgBots.value.length > 0 ? botOrgBots.value : sidebarBots.value;
+  return bots.filter((b) => ids.has(b.botId));
+});
+const appMentionCandidates = computed<Array<{ botId: string; name: string }>>(() => {
+  const topic = appCurrentTopic.value;
+  const group = appCurrentGroup.value;
+  if (topic === null || group === null) return [];
+  const memberIds = new Set(appGroupMembers.value.map((m) => m.botId));
+  return topic.participants
+    .filter((id) => id !== group.adminBotId && memberIds.has(id))
+    .map((id) => appGroupMembers.value.find((m) => m.botId === id))
+    .filter((m): m is BotRecord => m !== undefined)
+    .map((m) => ({ botId: m.botId, name: m.name }));
+});
 function toAppAvatar(bot: BotRecord | null, working: boolean): IslandAvatar | undefined {
   if (bot === null) return undefined;
   return { id: bot.botId, label: bot.name, ...(bot.color ? { color: bot.color } : {}), working };
@@ -2093,6 +2127,7 @@ onUnmounted(() => {
                 :read-only="sessionReadonly"
                 :unarchive-enabled="sessionReadonly && rightSidebarKind !== 'group-topic'"
                 :topic-id="currentSession?.topicId ?? null"
+                :mention-candidates="appMentionCandidates"
                 :topic-bots="sidebarBots"
                 :island-owner="appIslandOwner"
                 :island-task-owner="appIslandTaskOwner"
@@ -2110,6 +2145,9 @@ onUnmounted(() => {
               :session-id="currentSessionId ?? ''"
               :read-only="sessionReadonly"
               :bot="currentSidebarBot"
+              :group="appCurrentGroup"
+              :topic="appCurrentTopic"
+              :members="appGroupMembers"
               :project-name="currentProject ? (currentProject.alias ?? basename(currentProject.path)) : ''"
               :engine-label="currentSession?.engine ?? 'pi'"
               @open-bot-settings="botOrgOpen = true"

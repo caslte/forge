@@ -49,15 +49,20 @@ const objective = ref('');
 const participants = ref<string[]>([]);
 const error = ref('');
 const busy = ref(false);
+/** FORGE-024 D-01：就地建群在途时锁住无群分支，避免 group.changed 卸载 NewGroupInline 使 created 失效 */
+const inlineCreating = ref(false);
 
-const hasGroups = computed(() => props.groups.length > 0);
+const hasGroups = computed(() => props.groups.length > 0 && !inlineCreating.value);
 const memberOptions = computed(() => props.groupMembers?.[groupId.value] ?? []);
 
 /** 切页清错误；引擎默认取清单第一项（v1 只有 pi） */
 watch(
   () => props.visible,
   (open) => {
-    if (!open) return;
+    if (!open) {
+      inlineCreating.value = false;
+      return;
+    }
     error.value = '';
     if (props.engines.length > 0 && !props.engines.some((e) => e.engine === engine.value)) {
       engine.value = props.engines[0]!.engine;
@@ -229,7 +234,13 @@ function toggleParticipant(id: string): void {
                不再跳群管理页。有群时保持原有「选群 + 建话题」流程。 -->
           <div v-else class="ns-empty" data-testid="ns-empty-groups">
             <span>{{ t('app.noGroup') }}</span>
-            <NewGroupInline :bots="bots" :groups="groups" :projects="projects" @created="(sid) => emit('created', sid, 'group')" />
+            <NewGroupInline
+              :bots="bots"
+              :groups="groups"
+              :projects="projects"
+              @creating="inlineCreating = true"
+              @created="(sid) => emit('created', sid, 'group')"
+            />
           </div>
         </div>
 
