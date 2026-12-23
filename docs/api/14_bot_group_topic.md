@@ -41,7 +41,7 @@
 
 | method | 入参 | 返回 data | 错误码 |
 |---|---|---|---|
-| `group/createGroup` | `name`, `adminBotId`, `workDir`, `notice?`, `members?` | `{ group, members }` | 1001 / 1002 / 1003 / 1011 |
+| `group/createGroup` | `name`, `adminBotId`, `workDir?`, `notice?`, `members?` | `{ group, members }` | 1001 / 1002 / 1003 / 1011 |
 | `group/updateGroup` | `groupId` + 上述任意字段（缺省 = 不改） | `{ group, members }` | 1001 / 1002 / 1003 / 1011 |
 | `group/deleteGroup` | `groupId` | `{ groupId, archivedTopics, archivedSessions }` | 1001 / 1002 |
 | `group/listGroups` | — | `{ groups }` | — |
@@ -51,7 +51,7 @@
 
 - `name` 非空、≤60、全局唯一（1003）；`notice` ≤2000（1001）。
 - `adminBotId` 必须存在（1002）且 `engine='pi'`（1001）——群话题会话由它的引擎持有。
-- `workDir` 必填、绝对且已存在目录（1001）。
+- `workDir` 可选：缺省或空白字符串回落服务层默认目录 `<userData>/free-workspace`（惰性创建，FORGE-024 起）；传入时必须为绝对且已存在的目录（1001），显式 `null` 视为非法（1001）。
 - `members` 只接受已存在 Bot（不存在 1001）、自动去重、**管理员自动计入**；总数 ≤12（1011）。**换管理员时新管理员若不在群内会自动入群，同样计入 ≤12，超限返回 1011 且成员不变**。
 
 删除级联（契约 §3.5）：

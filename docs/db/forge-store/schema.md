@@ -155,7 +155,7 @@ forge 侧会话视图层元数据，**只存元信息，不存消息内容**（�
 | name | string | 否 | - | 群名（≤60） |
 | notice | string | 否 | '' | 群公告纯文本（≤2000，不算记忆） |
 | adminBotId | string | 否 | - | 管理员 Bot（群话题会话由它的引擎持有，必须 `engine='pi'`） |
-| workDir | string | 否 | - | 群工作目录：群话题与成员 spawn 的 cwd（必填非空，建群校验） |
+| workDir | string | 否 | - | 群工作目录：群话题与成员 spawn 的 cwd。落库值恒非空：建群未传或空白时回落 `<userData>/free-workspace`（FORGE-024 起，服务层默认目录）；显式 `null` 或非法路径仍 1001 |
 | createdAt | string(ISO8601) | 否 | - | 创建时间 |
 
 - 主键：`groupId`
