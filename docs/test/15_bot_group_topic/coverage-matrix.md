@@ -460,3 +460,37 @@ QA2 判不可签字（1 P1 + 2 P2 + 1 文档笔误），已逐条关闭并补用
 ① **改了哪些用例**：新增 ui unit `U-NSG-009`、core unit `U-GRP-011`、E2E `NSG-E2E-007/008/009`（`newSessionGroup.spec.ts` 由 6 条增至 9 条）；`newSessionGroup.spec.ts` 的 mock 群列表改为每次返回新数组（真实 IPC 会反序列化成新对象，原地 push 不触发 Vue 更新，否则无法复现 D-01）。
 ② **为什么改**：三个缺陷都是「真实入口下状态没接对」，需要按真实入口断言：建群事件刷新期间表单必须存活、零项目不挡路、直达路径的右栏与 @ 候选必须与群成员一致。
 ③ **哪些是回归项**：core 856 → 857（+1）、extensions 153、desktop 552（549+3skip）、ui 699 → 700（+1）；`newSessionGroup.spec.ts` 其余 6 条与 `botOrg`/`p4bTopic`/`p5Archive` 等群话题相关 E2E 均为回归项。
+
+---
+
+## 群创建 / 建话题 / 群设置保存的跨 IPC 克隆失败（FORGE-031，2026-12-23）
+
+> 对象：分支 `dev-v0.3.0-wt23`（基于主干 `28c4449`）。对应 PRD AC-BG-021/022/024。修复 D-02 新建群、D-04 群页「开始一个任务」、D-13 群设置保存：提交时把 Vue 响应式数组直接传 `window.forge.invoke`，contextBridge 结构化克隆报 `An object could not be cloned.`，RPC 未发出。
+
+### 根因
+
+| 缺陷 | 根因 |
+|---|---|
+| D-02 / D-04 / D-13 | `GroupCreateDialog.vue` 的 `members: selected.value`、`GroupPage.vue` 的 `members: editMembers.value` 与 `participants: editMembers.value` 都是 `ref<string[]>` 的 `.value`（Vue reactive Proxy）。浏览器 mock 同域直传不克隆，所以旧 E2E 全绿；真实 Electron 的 contextBridge 走结构化克隆，Proxy 不可克隆，invoke 直接抛错。 |
+
+### 用例
+
+| 用例 | 覆盖点 | 对应 AC | 类型 |
+|---|---|---|---|
+| P3B-E2E-012 | D-02 建群：UI 提交入参经 `structuredClone` 边界成功，真调 `group/createGroup`，members 为普通数组，建群后进群页 | AC-BG-021 | E2E |
+| P3B-E2E-013 | D-04 建话题：参与者在克隆边界后到达 `topic/createTopic`，返回 sessionId 并进入话题 | AC-BG-022 | E2E |
+| P3B-E2E-014 | D-13 群设置保存：成员数组可克隆、公告与成员落盘后重载可见 | AC-BG-022/024 | E2E |
+
+### 反向验证（改坏→红→还原→绿）
+
+| # | 改坏点 | 变红用例 | 结果 |
+|---|---|---|---|
+| 1 | `GroupCreateDialog` 的 `members` 还原为 `selected.value` | P3B-E2E-012（payload 未到达） | 红→还原→绿 |
+| 2 | `GroupPage.submitTopic` 的 `participants` 还原为 `editMembers.value` | P3B-E2E-013 | 红→还原→绿 |
+| 3 | `GroupPage.saveSetting` 的 `members` 还原为 `editMembers.value` | P3B-E2E-014 | 红→还原→绿 |
+
+### 本次测试用例变更说明（FORGE-031）
+
+① **改了哪些用例**：`botOrg.spec.ts` 新增 `P3B-E2E-012/013/014`（11 → 14 条）。
+② **为什么改**：旧群相关 E2E 走浏览器 mock，同域传参不做结构化克隆，掩盖了真实 IPC 边界上 Proxy 不可克隆的问题；新用例在 mock seed 里显式 `structuredClone` 入参，按真实边界断言。
+③ **哪些是回归项**：`P3B-E2E-001~011` 全部 11 条为回归项（本轮 14/14 全绿）；core 857、extensions 153、desktop 556（553+3skip）、ui 701 均为回归。

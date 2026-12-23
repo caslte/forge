@@ -1,5 +1,23 @@
 # 变更日志
 
+## v6.66（群创建 / 建话题 / 群设置保存的响应式数组跨 IPC 克隆失败，FORGE-031）
+
+> 来源：FORGE-031（中风险），基线 `28c4449`，分支 `dev-v0.3.0-wt23`。v11 真实浏览器复验发现 D-02 新建群、D-04 群页「开始一个任务」、D-13 群设置保存在提交时报 `An object could not be cloned.`，RPC 根本没发出；同一 payload 直调 RPC 成功。
+
+### 根因与修复
+
+- 根因：`window.forge.invoke` 经 contextBridge 结构化克隆，Vue 响应式数组是 Proxy，不可克隆。三处提交入参直接传了 `ref<string[]>` 的 `.value`。
+- 修法（与 `NewGroupInline.vue` 既有写法一致）：
+  - `GroupCreateDialog.vue`：`members: [...selected.value]`
+  - `GroupPage.vue`：群设置保存 `members: [...editMembers.value]`；建话题 `participants: [...editMembers.value]`
+- 不改 IPC 协议、不改 core/RPC/schema/methodNames。
+
+### 测试与文档
+
+- `botOrg.spec.ts` 新增 `P3B-E2E-012/013/014`：在 mock seed 里对入参做 `structuredClone` 复现真实 IPC 边界，断言三处提交都能克隆、数组内容正确、流程真正走通。
+- 反向验证：三处浅拷贝同时还原为 `.value` → 三条用例全红（payload 未到达）；恢复后 14/14 全绿。
+- 同步 `docs/test/15_bot_group_topic/coverage-matrix.md`、`docs/test/index.md`。
+
 ## v6.65（1024 右栏展开时灵动岛遮挡顶栏按钮，FORGE-028）
 
 > 来源：FORGE-028（中风险），基线 `28f3326`，分支 `dev-v0.3.0-wt22`。v4 复验 E-07 发现 1024×768 + 右栏展开时岛与顶栏按钮相交；B-12「暂停 3.5s 仍 active」经 QA2 复核为非法 seed 误报（缺 startedAt/updatedAt/baselineTokens，合法 seed 下点暂停 3s 后 status=paused），本卡不为此改产品代码。

@@ -61,7 +61,8 @@ async function submit(): Promise<void> {
     notice: notice.value,
     workDir: workDir.value.trim(),
     adminBotId: adminBotId.value,
-    members: selected.value,
+    // 浅拷贝：Vue 响应式数组是 Proxy，跨 IPC 结构化克隆会抛「An object could not be cloned」
+    members: [...selected.value],
   });
   busy.value = false;
   if (!res.ok) {
