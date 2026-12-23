@@ -15,6 +15,28 @@
 - 新增单测 5 条：core `topicPrompt.test.ts` U-BOT-ID-001~003（含名字/角色/指令、空 role、超长截断）；desktop `createForgeCore.test.ts` U-BOT-ID-004~005（Bot 身份块隔离、普通会话空、群话题不混、真实 system prompt 注入 + 私有记忆落盘/注入/recall/forget 刷新）。反向验证 3 组红→绿（关 Bot 分支、去长度上限、空 role 强填括号）。
 - 同步 `docs/prd/15_bot_group_topic.md`（AC-BG-037）、`docs/test/12_memory/coverage-matrix.md` 与 `docs/test/15_bot_group_topic/coverage-matrix.md` 变更说明。
 - 证据：typecheck 四包 exit 0；全工作区 build exit 0；单测 core 856 / ext 153 / desktop 549+3skip / ui 691 / scripts 9；相关 E2E `botOrg + p4bTopic` 24/24 通过。
+## v6.60（新会话浮层内一步拉群，FORGE-022）
+
+> 来源：FORGE-022（中风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt17`。
+
+### 新会话 → 群话题 → ＋ 新建群（`NewSessionDialog.vue` / 新增 `NewGroupInline.vue`、`newGroupInline.ts`）
+
+- 无群时不再「去新建群」跳群管理页：就地选 pi 管理员 + ≥1 成员 + 第一句话，一次提交 `group/createGroup` → `group/createTopic`（用返回的 groupId）→ 首条消息 → 直接进入群话题。
+- 群名自动生成并去重，公告为空，工作目录默认取第一个项目（仅无项目时要求填写）——群名/工作目录不再挡路。
+- 校验（管理员 / 成员 / 上限 12 / 第一句话 / 工作目录）给中文提示；建话题失败删除刚建的群，不留半建群；已有群仍走原选群建话题流程。
+- 不新增 RPC、不改 `group/createGroup` 校验、不动 `App.vue` 与 core/desktop。
+
+### 测试与文档
+
+- 新增 ui unit U-NSG-001~006（`test/newGroupInline.test.ts`）与 E2E NSG-E2E-001~004（`e2e/newSessionGroup.spec.ts`）；反向验证 3 组红→绿。四包：core 853、extensions 153、desktop 550（547+3skip）、ui 697。
+- 同步 `docs/prd/15`（AC-BG-038；021 已占 037）、`docs/test/15_bot_group_topic/coverage-matrix.md`、`docs/test/index.md`。
+
+### QA2 复测返工（同日）
+
+- **P1-1**：建话题成功后**立即**切会话，首条消息改为非阻塞发送（真实 pi 适配器会 await 整轮回复，不能把用户卡在「创建中…」）；新增 `NSG-E2E-005`（send 延迟 2.5s，浮层 1s 内必须关）。
+- **P2-1**：自动群名按 60 字上限生成（与服务端 `GROUP_LIMITS.name` 一致，先为「等 N 人」/（N）后缀留预算），长 Bot 名不再撞 1001；新增 `U-NSG-007/008`。
+- **P2-2**：`createGroupTopic` 直接 reject 时同样 `deleteGroup` 回滚（失败才附「请在群管理页清理」）；新增 `NSG-E2E-006`。
+- 文档笔误（回归 E2E 条数）已按实际更正。ui 单测 697 → 699。
 
 ## v6.58（左栏三线改回单页分区，FORGE-020）
 
