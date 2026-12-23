@@ -7,8 +7,9 @@
  *
  * 几何口径（2026-12-21 当前实现；本文件只用相对关系，不写死绝对像素）：
  * - 岛占据对话顶栏那一行：`.island-root{top:0; translateY(-顶栏高)}`，与顶栏左右按钮错开
- * - 岛底到首条消息顶边的净间距由产品公式推出（不写死）：岛整体在顶栏带内 → padTop=18；
- *   岛底伸到顶栏下沿之下 → padTop=(岛高−上移量)+14。两种分支都断言「首条消息 = 岛底 + 期望间距」。
+ * - 岛底到首条消息顶边的净间距由产品公式推出（不写死）：岛整体在顶栏带内 → 顶留白=18；
+ *   岛底伸到顶栏下沿之下 → 顶留白=(岛高−上移量)+14。两种分支都断言「首条消息 = 岛底 + 期望间距」。
+ *   顶留白以滚动容器 marginTop 实现（FORGE-032：滚动内容不得钻到岛下面）。
  * - 1024 宽同值
  * 断言一律用相对关系 + 容差（岛顶≈顶栏顶 0±2、间距按公式 ±2、岛不出屏、岛与输入框不重叠），
  * 不硬编码 12/18/8 旧常量，也不写死某次实测的绝对像素。
@@ -1081,7 +1082,7 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
           // 岛本身不许溢出：内容靠 .idetail 内部滚动，岛壳高度不得超过视口
           scrollTop: detail === null ? 0 : detail.scrollTop,
         },
-        padTop: msgs === null ? null : getComputedStyle(msgs).paddingTop,
+        padTop: msgs === null ? null : getComputedStyle(msgs).marginTop,
         scrollTop: msgs === null ? null : msgs.scrollTop,
         scrollWidth: document.documentElement.scrollWidth,
         clientWidth: document.documentElement.clientWidth,
@@ -1172,8 +1173,10 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
     expect(g.firstMsg, `${label}：量不到首条消息（断言不能空转）`).not.toBeNull();
     expect(g.toolbar, `${label}：量不到顶栏`).not.toBeNull();
     expect(g.msgs, `${label}：量不到消息区`).not.toBeNull();
+    expect(g.row, `${label}：量不到会话主行`).not.toBeNull();
     const islandH = g.island!.height;
-    const upOffset = g.msgs!.top - g.toolbar!.top; // 上移量 = 顶栏高度
+    // 上移量 = 顶栏高度（用主行顶，E-06/032 后消息区顶还含 marginTop 留白，不能再拿它当顶栏下沿）
+    const upOffset = g.row!.top - g.toolbar!.top;
     const belowToolbar = Math.max(0, islandH - upOffset);
     const expectedPad = belowToolbar > 0 ? belowToolbar + GAP_MSGS : PAD_COLLAPSED;
     const gap = g.firstMsg!.top - g.island!.bottom;
@@ -1340,15 +1343,15 @@ test('ISLAND-E2E-008 布局：顶部居中、岛根贴顶不重叠、展开不�
   await page.waitForTimeout(200);
   const final = await measure();
   assertMsgGap(final, '1366x768 收起态');
-  // 分支锁定：岛底没伸出顶栏下沿 → 消息区不下推，padTop 回到 18
+  // 分支锁定：岛底没伸出顶栏下沿（以主行顶为准，消息区顶还含 marginTop 留白）→ padTop 回到 18
   {
     const islandBottom = final.island!.bottom;
-    const msgsTop = final.msgs!.top;
+    const toolbarBottom = final.row!.top;
     const pad = parseFloat(final.padTop ?? 'NaN');
-    if (islandBottom <= msgsTop + 0.5) {
+    if (islandBottom <= toolbarBottom + 0.5) {
       expect(
         Math.abs(pad - PAD_COLLAPSED),
-        `收起态：岛整体在顶栏带内（岛底 ${islandBottom.toFixed(1)} ≤ 消息区顶 ${msgsTop.toFixed(1)}），padTop 应为 ${PAD_COLLAPSED}px，实测 ${final.padTop}`,
+        `收起态：岛整体在顶栏带内（岛底 ${islandBottom.toFixed(1)} ≤ 顶栏下沿 ${toolbarBottom.toFixed(1)}），padTop 应为 ${PAD_COLLAPSED}px，实测 ${final.padTop}`,
       ).toBeLessThanOrEqual(GAP_MSGS_TOL);
     }
   }
@@ -1642,6 +1645,108 @@ test('ISLAND-E2E-012 1024 窄窗 + 右栏展开：岛不与顶栏按钮相交、
     `1024 下岛与顶栏按钮相交（岛 ${JSON.stringify(g.island)} 行 ${JSON.stringify(g.row)} 按钮 ${JSON.stringify(g.btns)}）`,
   ).toEqual([]);
   expect(g.docScrollW, '1024 下不得横向溢出').toBeLessThanOrEqual(g.vw + 1);
+
+  guard.assertHealthy();
+});
+
+
+test('ISLAND-E2E-013 E-06 长 Markdown + ask 自动展开：1280/1024 可见区域无遮挡、滚回顶部原始矩形也不相交', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await waitForMock(page);
+  await seedSessions(page, [mkSession(SESSION_ID, '岛会话')]);
+  // v10 同款长 Markdown 种子（含 mermaid / img / script），不得换短文本躲遮挡
+  const longAssistant = [
+    '# 渲染标题', '', '正文 **加粗文字** 与 `行内代码`。', '',
+    '```js', 'const answer = 42;', '```', '',
+    '```mermaid', 'graph TD; A-->B;', '```', '',
+    '<img src=x onerror="window.__xss=1">', '<script>window.__xss=2<\/script>',
+  ].join('\n');
+  await seedHistory(page, SESSION_ID, [
+    { id: 'm1', role: 'user', content: '请渲染 Markdown：**加粗**、`行内代码`。', ts: '2026-12-21T01:00:00.000Z' },
+    { id: 'm2', role: 'assistant', content: longAssistant, ts: '2026-12-21T01:00:01.000Z' },
+  ]);
+  await page.reload();
+  await waitForMock(page);
+  await expect(page.locator('.tree-panel')).toBeVisible();
+  await expandAllProjects(page);
+  await page.getByText('岛会话', { exact: true }).click();
+  await waitForMock(page);
+  await expect(page.locator('.compose-box')).toBeVisible();
+
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+  await page.evaluate(
+    (sid) =>
+      window.__forgeMock!.emit(sid, 'conversation.askUserQuestionRequested', {
+        requestId: `ask-${Date.now()}`,
+        questions: [{ question: '布局请求', header: 'H', options: [{ label: 'A' }, { label: 'B' }] }],
+        timeoutMs: 60_000,
+      }),
+    SESSION_ID,
+  );
+  await page.waitForTimeout(600);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const inter = (a: DOMRect | undefined, b: DOMRect) =>
+        !!a && !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+      const isl = document.querySelector('.island')?.getBoundingClientRect();
+      const sc = document.querySelector('.conv-messages') as HTMLElement | null;
+      const view = sc?.getBoundingClientRect();
+      // 元素在滚动容器里被裁掉的部分不算「可见遮挡」：先与容器可视区求交，交为空即不可见
+      const visiblePart = (r: DOMRect): DOMRect | null => {
+        if (!view) return r;
+        const top = Math.max(r.top, view.top);
+        const bottom = Math.min(r.bottom, view.bottom);
+        const left = Math.max(r.left, view.left);
+        const right = Math.min(r.right, view.right);
+        if (bottom <= top || right <= left) return null;
+        return { top, bottom, left, right, width: right - left, height: bottom - top, x: left, y: top, toJSON() { return this; } } as DOMRect;
+      };
+      const msgs = [...document.querySelectorAll('.msg-bubble, .msg-content, .msg-images, .msg-image, .msg-cmd-head, .msg-att-files')]
+        .map((e) => ({ cls: String(e.className).slice(0, 40), r: e.getBoundingClientRect() }));
+      const toolbar = [...document.querySelectorAll('.app-toolbar-btn')].map((b) => ({ text: b.textContent.trim(), r: b.getBoundingClientRect() }));
+      return {
+        scrollTop: sc?.scrollTop ?? null,
+        scrollerTop: view?.top ?? null,
+        island: isl?.toJSON() ?? null,
+        rawOverlaps: msgs.filter((m) => inter(isl, m.r)).map((m) => m.cls),
+        visibleOverlaps: msgs
+          .map((m) => ({ cls: m.cls, v: visiblePart(m.r) }))
+          .filter((m) => m.v !== null && inter(isl, m.v!))
+          .map((m) => m.cls),
+        toolbarOverlap: toolbar.filter((b) => inter(isl, b.r)).map((b) => b.text),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+
+  const g1280 = await measure();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForTimeout(800);
+  const g1024 = await measure();
+
+  // ① 自然状态（自动跟随底部、内容已在滚）：可见区域不得被岛遮挡；
+  //    消息区可视顶必须在岛底之下（E-06/032：滚动内容不再钻到岛下面）。
+  expect(g1280.visibleOverlaps, `1280 可见遮挡 ${JSON.stringify(g1280)}`).toEqual([]);
+  expect(g1024.visibleOverlaps, `1024 可见遮挡 ${JSON.stringify(g1024)}`).toEqual([]);
+  expect(g1280.scrollerTop, '1280 消息区可视顶应在岛底之下').toBeGreaterThanOrEqual(g1280.island!.bottom);
+  expect(g1024.scrollerTop, '1024 消息区可视顶应在岛底之下').toBeGreaterThanOrEqual(g1024.island!.bottom);
+  expect(g1024.toolbarOverlap, '1024 岛压顶栏按钮').toEqual([]);
+  expect(g1024.overflow, '1024 横向溢出').toBeLessThanOrEqual(0);
+
+  // ② 滚回顶部后按原始矩形量：长 Markdown 全量消息元素都不得与岛相交（v10 只取第一条的错误已避免）。
+  const scrollTopTo0 = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('.conv-messages') as HTMLElement | null;
+      if (el) el.scrollTop = 0;
+    });
+  await scrollTopTo0();
+  await page.waitForTimeout(300);
+  const top1024 = await measure();
+  expect(top1024.rawOverlaps, `1024 滚回顶部仍有相交 ${JSON.stringify(top1024)}`).toEqual([]);
 
   guard.assertHealthy();
 });
