@@ -119,3 +119,9 @@ UI 约定：`[系统汇总]` 采用渲染标注（按 `injected:true`），不�
 | AC-BG-034 | 归档错误与完成 | 1008 `conclusion-too-long`/`memory-full` 分类文案、话题保持 open；1007 关闭+提示+刷新为只读；1002 行内+回群页；5000（落盘异常）行内+重拉话题校正（不卡在「归档中」）；空结论允许并提示不写群记忆；成功显示是否写群记忆 |
 | AC-BG-035 | 归档一致性 | 按 topicId 串行（并发两次 1 成功 1×1007、记忆恰 1 条）、写记忆前 `source: archive; topic` 对账（重试不双写）、`memoryAppended` 幂等口径（群记忆已有该话题 archive 条目即 true）、saveSession 失败 best-effort 修复、1008 两类 reason 透传、落盘异常 → 5000 信封、归档钩子释放的认领不被旧快照覆盖 |
 | AC-BG-036 | 归档后导航 | 成功面板「返回群页」/「继续新话题」（回群页打开建话题框，不自动新建、不预填）；1024 窄窗结论行不压话题头 |
+
+## 9. Bot 单聊身份注入（FORGE-021）
+
+| AC ID | 功能点 | 验收标准 |
+|---|---|---|
+| AC-BG-037 | Bot 单聊身份与私有记忆 | `kind='bot'` 会话的 systemPrompt 每轮现算注入 Bot 身份块（`<!-- forge-bot-identity -->`，≤2000 字）：名字、角色（空则不填）、私有指令、`被问「你是谁」用本名字与角色回答`；私有记忆（`<userData>/memory/bots/<botId>/MEMORY.md`）由 memoryBridge 同轮注入，可按 `remember/recall/forget` 读写回查。普通会话不注入 Bot 身份；群话题仍注入 `buildAdminIdentityBlock`、不混 Bot 单聊身份块；不同 Bot 之间身份、私有指令、私有记忆互不串 |

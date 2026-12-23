@@ -8,7 +8,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BOT_IDENTITY_MAX,
   buildAdminIdentityBlock,
+  buildBotIdentityBlock,
   buildMemberPrompt,
   buildMemberSummaryLine,
   extractPendingItems,
@@ -68,6 +70,37 @@ test('U-P4-INJ-004 未决项提取：整行匹配 + 取最后一行；正文引�
   const middle = ['开头', '未决项：中间旧口径', ...Array.from({ length: 25 }, (_, i) => `第${i}行`), '未决项：最终'].join('\n');
   assert.equal(extractPendingItems(middle), '未决项：最终');
   assert.equal(extractPendingItems('没有这行'), PENDING_ITEMS_MISSING);
+});
+
+test('U-BOT-ID-001 Bot 身份块：含名字/角色/私有指令与标记', () => {
+  const block = buildBotIdentityBlock({
+    name: '祐',
+    role: '全栈工程师',
+    instructions: '先看失败测试，再做最小修复。',
+  });
+  assert.match(block, /^<!-- forge-bot-identity -->/);
+  assert.match(block, /你是 Bot「祐」（全栈工程师）/);
+  assert.match(block, /先看失败测试，再做最小修复。/);
+  // 群话题身份是另一条链路，不得混入
+  assert.doesNotMatch(block, /forge-topic-context/);
+});
+
+test('U-BOT-ID-002 Bot 身份块：空 role 不填空括号，空 instructions 不出空段，身份仍在', () => {
+  const block = buildBotIdentityBlock({ name: '祐', role: '', instructions: '' });
+  assert.match(block, /你是 Bot「祐」/);
+  assert.doesNotMatch(block, /（）/);
+  assert.doesNotMatch(block, /## 私有指令/);
+});
+
+test('U-BOT-ID-003 Bot 身份块：私有指令超长时截断并标注，总长 ≤ 上限', () => {
+  const block = buildBotIdentityBlock({
+    name: '祐',
+    role: '全栈',
+    instructions: 'X'.repeat(5000),
+  });
+  assert.ok(block.length <= BOT_IDENTITY_MAX, `实际 ${block.length}`);
+  assert.match(block, /已截断/);
+  assert.match(block, /你是 Bot「祐」（全栈）/);
 });
 
 test('U-P4-INJ-005 摘要单行：名字[状态] + 前 400 字 + 未决项', () => {

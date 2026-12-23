@@ -367,6 +367,7 @@ export type {
 } from './topic/topicRuntime.ts';
 export {
   buildAdminIdentityBlock,
+  buildBotIdentityBlock,
   buildGroupNoticeBlock,
   buildMemberPrompt,
   buildMemberSummaryLine,
@@ -374,6 +375,7 @@ export {
   extractPendingItems,
   pickFinalAdminText,
   ADMIN_IDENTITY_MAX,
+  BOT_IDENTITY_MAX,
   GROUP_MEMORY_MAX,
   GROUP_NOTICE_MAX,
   MEMBER_PROMPT_MAX,

@@ -351,6 +351,12 @@ AC-BG-031（注入轮 watchdog）已自动化：`P4-CORE-006` 走真实 `createF
 ② **为什么改**：P5a 把「完成并归档」占位接成真入口，并修并发双写、半归档、1008 两类 reason 与 60s 兜底，需逐点钉住（设计 v2 评审的阻断项）。
 ③ **哪些是回归项**：core 既有 841+新增 9、extensions 153、desktop 550（547+3skip）、ui 683+新增 7；普通会话/Bot 单聊发送、既有 300 字/空结论/原文语义、P4a 归档钩子、事件白名单唯一性。
 
+### FORGE-021 变更记录（2026-12-23，Bot 单聊身份注入，AC-BG-037）
+
+① **改了哪些用例**：新增 core `topicPrompt.test.ts` 的 `U-BOT-ID-001~003`（`buildBotIdentityBlock`：含 name/role/instructions 与 `<!-- forge-bot-identity -->`、空 role、≤2000 截断）；新增 desktop `createForgeCore.test.ts` 的 `U-BOT-ID-004`（`sessionExtraSystemBlocks` 身份块按 `session.botId` 取、两 Bot 不串、普通会话空、群话题不混）与 `U-BOT-ID-005`（真实 `createSessionMemoryBridge` 注入路径：身份块 + `<userData>/memory/bots/<botId>/MEMORY.md` 同轮注入、不串 user/group、`recall`/`forget` 生效）。PRD 新增 AC-BG-037。
+② **为什么改**：Bot 单聊 systemPrompt 完全不带 `bot.name/role/instructions`，问「你是谁」答「我是 SubQ Savant」；补身份块与私有记忆真实注入的回归钉子。
+③ **哪些是回归项**：四包全量单测（core 856 / ext 153 / desktop 549+3skip / ui 691 / scripts 9）、typecheck 与全工作区 build、相关 E2E `botOrg + p4bTopic` 24/24、群话题管理员身份块与 `U-P4-INJ-007` 隔离断言。
+
 ### QA2 复测返工后的用例变更（2026-12-22）
 
 ① **改了哪些用例**：

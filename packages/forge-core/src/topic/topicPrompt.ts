@@ -1,9 +1,11 @@
 /**
  * 群话题的提示词拼装（FORGE-016 / P4a，设计稿 §6.4 / §6.3，契约 §3.4 / §6-4）。
  *
- * 三个纯函数：
+ * 核心纯函数：
  * - `buildAdminIdentityBlock`：管理员群话题会话的**身份块**（≤4000）。只说「你是谁、
  *   群是谁、在哪干活」，**不含管理员私有记忆**（安全边界，哨兵用例盯着）。
+ * - `buildBotIdentityBlock`：Bot 单聊的身份块（≤2000）：名字 / 角色 / 私有指令，
+ *   **不含私有记忆**（记忆由 memoryBridge 注入）。
  * - `buildMemberPrompt`：成员 spawn 的 prompt（≤8000）。构成 = 群公告 + 群记忆 +
  *   任务正文 + 规则行；**职责/instructions 只在 agent `.md` body**，不在这里重复
  *   （契约 §8.3 的口径）。
@@ -14,6 +16,8 @@
 
 /** 管理员身份块上限（契约 §8.3） */
 export const ADMIN_IDENTITY_MAX = 4000;
+/** Bot 单聊身份块上限（FORGE-021；每轮现算，防止私有指令无限膨胀） */
+export const BOT_IDENTITY_MAX = 2000;
 /** 成员 prompt 上限（契约 §3.4） */
 export const MEMBER_PROMPT_MAX = 8000;
 /** 群公告上限（契约 §1.3） */
@@ -75,6 +79,34 @@ export function buildAdminIdentityBlock(input: {
     lines.push(`工作目录：${input.workDir}（你与成员都在这里干活，成员不读项目 AGENTS.md）。`);
   }
   return truncate(lines.join('\n'), ADMIN_IDENTITY_MAX, '身份块');
+}
+
+/**
+ * Bot 单聊身份块（FORGE-021，≤2000）。
+ *
+ * 与管理员身份块同一拆分口径：只说「你是谁」，私有记忆由 memoryBridge 另行注入
+ * （本块不读记忆文件）。标记 `<!-- forge-bot-identity -->` 与群话题的
+ * `<!-- forge-topic-context -->` 区分，两类会话不混。
+ *
+ * 空 role 不填、空 instructions 不出空段；私有指令超长按上限截断并标注。
+ */
+export function buildBotIdentityBlock(input: {
+  name: string;
+  role?: string;
+  instructions?: string;
+}): string {
+  const role = input.role?.trim() ?? '';
+  const lines = [
+    '<!-- forge-bot-identity -->',
+    '## 你的身份',
+    `你是 Bot「${input.name}」${role !== '' ? `（${role}）` : ''}。`,
+    '本会话是你的 Bot 单聊：用户直接与你对话。被问「你是谁」时，用上面的名字与角色回答，不要自称其他模型或产品。',
+  ];
+  const instructions = input.instructions?.trim() ?? '';
+  if (instructions !== '') {
+    lines.push('## 私有指令', instructions);
+  }
+  return truncate(lines.join('\n'), BOT_IDENTITY_MAX, '身份块');
 }
 
 /**

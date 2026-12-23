@@ -50,6 +50,7 @@ import {
   TopicRuntime,
   parseMentions,
   buildAdminIdentityBlock,
+  buildBotIdentityBlock,
   buildGroupNoticeBlock,
   buildWorkDirConventionBlock,
   pickFinalAdminText,
@@ -226,6 +227,64 @@ export function createMemoryBridgeOptions(deps: {
 }
 
 /**
+ * 会话的附加系统块（每轮现算，FORGE-021 起 Bot 单聊也走这里）。
+ *
+ * - 群话题管理员会话：管理员身份块 → 群公告 → 工作目录约定（P4a 行为不变）；
+ * - Bot 单聊：Bot 身份块（名字 / 角色 / 私有指令）；私有记忆由 memoryBridge
+ *   按 `session.botId` 注入，本函数不读记忆文件；
+ * - 普通会话：空。
+ *
+ * `piSessionId` 是 pi 侧 ID（`forge-<forgeSessionId>`），与生产回调同口径。
+ */
+export function sessionExtraSystemBlocks(
+  store: Pick<ForgeStore, 'getSession' | 'getBot' | 'getGroup' | 'getTopic'>,
+  piSessionId: string,
+): SystemBlock[] {
+  const forgeId = piSessionId.startsWith('forge-') ? piSessionId.slice('forge-'.length) : piSessionId;
+  const session = store.getSession(forgeId);
+  if (session === undefined) return [];
+  const kind = session.kind ?? 'single';
+  if (kind === 'group-topic') {
+    const topicId = session.topicId ?? null;
+    if (topicId === null) return [];
+    const topic = store.getTopic(topicId);
+    if (topic === null) return [];
+    const group = store.getGroup(topic.groupId);
+    if (group === null) return [];
+    const admin = store.getBot(group.adminBotId);
+    const blocks: SystemBlock[] = [];
+    const identity = buildAdminIdentityBlock({
+      groupName: group.name,
+      adminName: admin?.name ?? '管理员',
+      adminRole: admin?.role ?? '',
+      workDir: group.workDir,
+    });
+    blocks.push({ text: identity });
+    const notice = buildGroupNoticeBlock(group.notice);
+    if (notice !== '') blocks.push({ text: notice });
+    const workDir = buildWorkDirConventionBlock(group.workDir);
+    if (workDir !== '') blocks.push({ text: workDir, after: 'memory' });
+    return blocks;
+  }
+  if (kind === 'bot') {
+    const botId = session.botId ?? '';
+    if (botId === '') return [];
+    const bot = store.getBot(botId);
+    if (bot === null) return [];
+    return [
+      {
+        text: buildBotIdentityBlock({
+          name: bot.name,
+          role: bot.role,
+          instructions: bot.instructions,
+        }),
+      },
+    ];
+  }
+  return [];
+}
+
+/**
  * 组装 forge-core 内核 + 适配器。
  * @param storePath forge-store.json 文件路径（主进程传 userData 目录下路径）
  * @param deps 可选注入依赖（测试传 mock；缺省走真实 pi models.json + env keychain 对接）
@@ -388,29 +447,8 @@ export function createForgeCore(storePath: string, deps: ForgeCoreDeps = {}): Fo
       // FORGE-008 / P2c：记忆写端口 → 注册 remember/forget/recall 三个模型工具
       ...createMemoryBridgeOptions({ memoryService, memoryStore, memoryWrite: memoryStore }),
       // P4a：群话题管理员的附加系统块（身份块 → 群公告 → [群记忆] → 工作目录约定）
-      extraSystemBlocks: async (piSessionId: string) => {
-        const forgeId = piSessionId.startsWith('forge-') ? piSessionId.slice('forge-'.length) : piSessionId;
-        const topicId = topicIdOfSession(forgeId);
-        if (topicId === null) return [];
-        const topic = store.getTopic(topicId);
-        if (topic === null) return [];
-        const group = store.getGroup(topic.groupId);
-        if (group === null) return [];
-        const admin = store.getBot(group.adminBotId);
-        const blocks: SystemBlock[] = [];
-        const identity = buildAdminIdentityBlock({
-          groupName: group.name,
-          adminName: admin?.name ?? '管理员',
-          adminRole: admin?.role ?? '',
-          workDir: group.workDir,
-        });
-        blocks.push({ text: identity });
-        const notice = buildGroupNoticeBlock(group.notice);
-        if (notice !== '') blocks.push({ text: notice });
-        const workDir = buildWorkDirConventionBlock(group.workDir);
-        if (workDir !== '') blocks.push({ text: workDir, after: 'memory' });
-        return blocks;
-      },
+      // FORGE-021：Bot 单聊同一入口注入身份块（名字 / 角色 / 私有指令），普通会话为空。
+      extraSystemBlocks: async (piSessionId: string) => sessionExtraSystemBlocks(store, piSessionId),
     });
   // P2-D 重启恢复：由 forge sessionId 推导 pi 会话文件
   // （agentDir/sessions/<encodeURIComponent(cwd)>/forge-<id>.jsonl，见 piSessionPaths）
