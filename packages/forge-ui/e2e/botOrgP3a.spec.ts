@@ -586,3 +586,32 @@ test('P3A-E2E-009 壳开着点左栏 Bot 行：收壳并进入新会话，不白
   await expect(page.locator(`[data-testid="botorg-session-${newId}"]`)).toHaveClass(/active/);
   health.assertHealthy();
 });
+
+test('P3A-E2E-010 主区顶部「新会话」按钮：与左栏「＋」同弹三页签新建浮层（A-02）', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(page, [mkSession('sess-existing', '已有会话')]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 主区 app-toolbar 的「新会话」按钮（保留 data-onboarding 锚点与 tooltip），修复前只弹 tooltip / 进草稿态
+  const toolbarBtn = page.locator('.app-toolbar [data-onboarding="newsession"]');
+  await expect(toolbarBtn).toBeVisible();
+  await expect(toolbarBtn).toHaveAttribute('data-tooltip', /.+/);
+  const before = await page.evaluate(() => window.__forgeMock!.getSessions().length);
+  await toolbarBtn.click();
+
+  // 与左栏「＋」同一个 new-session-overlay，三页签齐全
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toBeVisible();
+  await expect(page.locator('[data-testid="ns-tab-plain"]')).toBeVisible();
+  await expect(page.locator('[data-testid="ns-tab-bot"]')).toBeVisible();
+  await expect(page.locator('[data-testid="ns-tab-group"]')).toBeVisible();
+  // 只是开浮层，不建会话、不进草稿态
+  expect(await page.evaluate(() => window.__forgeMock!.getSessions().length)).toBe(before);
+  await shot(page, '10-toolbar-new-session-1440.png');
+
+  // 关闭后左栏「＋」仍开同一浮层（A-03 不回归）
+  await page.locator('[data-testid="new-session-overlay"] .dialog-close').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toHaveCount(0);
+  await page.locator('[data-testid="new-session-dialog-btn"]').click();
+  await expect(page.locator('[data-testid="new-session-overlay"]')).toBeVisible();
+  health.assertHealthy();
+});

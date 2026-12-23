@@ -238,6 +238,7 @@ test('TLEVEL-E2E-002 @P0 @mock-backend E-MP-007：切换提交参数、新会话
   // 新会话（无存储值）继承全局默认：会话一切到 high 已同步全局 → 新会话默认 high。
   // 草稿态：切换器已渲染（无 sessionId，查询全局默认回显）；发送首条消息才真正创建会话。
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.compose-box')).toBeVisible();
   await expect(page.locator('.level-wrap .meta-link')).toContainText('high');
   // 发送首条消息：此刻真正创建会话，草稿态回显的全局默认级别随会话创建写入（flush），

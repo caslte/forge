@@ -263,8 +263,9 @@ test('E-CV-010 @P1 @mock-backend：草稿态新建会话无时间线无占位', 
   const health = attachHealthGuards(page);
   await boot(page, [mkSession({ alias: '已有会话' })]);
 
-  // 新建会话进入草稿态：输入区出现、会话树不新增标签
+  // 新建会话进入草稿态：输入区出现、会话树不新增标签（FORGE-023 起经浮层「快速草稿」）
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.compose-box')).toBeVisible();
 
   // 无时间线、无占位元素（Rail 根节点 v-if 不渲染，无空壳）

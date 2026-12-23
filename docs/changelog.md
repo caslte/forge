@@ -1,5 +1,15 @@
 # 变更日志
 
+## v6.59（主区「新会话」按钮改开新建浮层，FORGE-023）
+
+> 来源：FORGE-023（低风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt18`。用户 2026-12-23 真实浏览器验收记录 A-02：主区顶部「新会话」只弹 tooltip，不开浮层。
+
+### 入口修复（`App.vue`）
+
+- `app-toolbar` 的「新会话」按钮 `@click` 由 `onCreateSession()` 改为 `newSessionOpen = true`，与左栏「＋」同弹 `new-session-overlay`（三页签：普通会话 / Bot 单聊 / 群话题）。
+- 「草稿态」入口不丢：浮层内「快速草稿」按钮仍走 `quick-draft` → `onCreateSession()`；`data-onboarding="newsession"` 锚点、tooltip 与样式均未动。
+- 受影响的旧 E2E（branchBadge / contentWidth / conversationHistoryTimeline / freeSession / session / slashCommands / thinkingLevel）由「点按钮即草稿」改为「点按钮 → 浮层内快速草稿」，语义不变；新增 `P3A-E2E-010` 断言主区按钮开浮层、三页签齐全、不建会话、左栏「＋」不回归。
+
 ## v6.58（左栏三线改回单页分区，FORGE-020）
 
 > 来源：FORGE-020（中风险），基线 `4d8c75b`，分支 `dev-v0.3.0-wt15`。用户反馈左栏被做成「会话 / Bot / 群」三个互斥页签，与原型 `prototypes/bot-org-v2.html` 的单列分区不符，本次改回。

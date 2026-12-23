@@ -13,6 +13,7 @@ import { attachHealthGuards, seedSessions, expandAllProjects } from './helpers/i
 async function openConversation(page: Page): Promise<void> {
   await page.goto('/');
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.compose-box')).toBeVisible();
   await page.locator('.compose-input').fill('把这个列表页改成虚拟滚动');
   await page.locator('.compose-input').press('Enter');
@@ -102,6 +103,7 @@ test('内容宽度：新会话首屏（hero）输入框恒为 640px，标准模�
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/');
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.conv-input-wrap.hero-mode')).toBeVisible();
 
   const heroBoxW = async () => {
