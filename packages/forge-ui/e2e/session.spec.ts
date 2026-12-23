@@ -43,6 +43,7 @@ test('SESSION-E2E-001 @P0 @mock-backend E-SM-001：草稿态不建标签，首�
 
   // + 号下方是新建会话入口（app-toolbar 新建会话按钮需在会话视图）
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
 
   // 草稿输入态：右侧进入输入区，左侧会话树不新增标签（未发首条消息不创建会话）
   await expect(page.locator('.compose-box')).toBeVisible();
@@ -266,6 +267,7 @@ test('SESSION-E2E-007 @P0 @mock-backend E-SM-007 回归：新建项目置顶并�
 
   // 草稿态：当前归属 = 首个项目 forge，预填草稿文本验证保留
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.compose-box')).toBeVisible();
   await expect(page.locator('.proj-pill')).toContainText('forge');
   await page.locator('.compose-input').fill('留给新项目的草稿');

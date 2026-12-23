@@ -59,8 +59,9 @@ test('PM-E2E-005 @P0 @mock-backend E-PM-005：git 项目徽标显示当前分支
   const health = attachHealthGuards(page);
   await boot(page, [mkSession({ alias: '会话A' })]);
 
-  // 草稿态进入输入区（proj 菜单仅 draft 模式有「打开项目…」入口）
+  // 草稿态进入输入区（FORGE-023 起主区「新会话」先开浮层，草稿走浮层内「快速草稿」）
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   // 输入区项目 pill 旁出现徽标，显示当前分支（forge 在 mock DB.git 中 → isGitRepo:true）
   const badge = page.locator('.git-badge');
   await expect(badge.locator('.git-pill')).toBeVisible();

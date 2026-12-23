@@ -1,5 +1,15 @@
 # 变更日志
 
+## v6.61（主区「新会话」按钮改开新建浮层，FORGE-023）
+
+> 来源：FORGE-023（低风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt18`。用户 2026-12-23 真实浏览器验收记录 A-02：主区顶部「新会话」只弹 tooltip，不开浮层。
+
+### 入口修复（`App.vue`）
+
+- `app-toolbar` 的「新会话」按钮 `@click` 由 `onCreateSession()` 改为 `newSessionOpen = true`，与左栏「＋」同弹 `new-session-overlay`（三页签：普通会话 / Bot 单聊 / 群话题）。
+- 「草稿态」入口不丢：浮层内「快速草稿」按钮仍走 `quick-draft` → `onCreateSession()`；`data-onboarding="newsession"` 锚点、tooltip 与样式均未动。
+- 受影响的旧 E2E（branchBadge / contentWidth / conversationHistoryTimeline / freeSession / session / slashCommands / thinkingLevel）由「点按钮即草稿」改为「点按钮 → 浮层内快速草稿」，语义不变；新增 `P3A-E2E-010` 断言主区按钮开浮层、三页签齐全、不建会话、左栏「＋」不回归。
+
 ## v6.59（Bot 单聊身份与私有记忆注入，FORGE-021）
 
 > 来源：FORGE-021（中风险），基线 `9c7bfc1`，分支 `dev-v0.3.0-wt16`。用户反馈 Bot 不知道自己的名字和身份信息（实机 Bot「祐」单聊问「你是谁」答「我是 SubQ Savant」）；根因是 `extraSystemBlocks` 只为群话题管理员返回身份块，Bot 单聊返回空数组。
@@ -37,7 +47,6 @@
 - **P2-1**：自动群名按 60 字上限生成（与服务端 `GROUP_LIMITS.name` 一致，先为「等 N 人」/（N）后缀留预算），长 Bot 名不再撞 1001；新增 `U-NSG-007/008`。
 - **P2-2**：`createGroupTopic` 直接 reject 时同样 `deleteGroup` 回滚（失败才附「请在群管理页清理」）；新增 `NSG-E2E-006`。
 - 文档笔误（回归 E2E 条数）已按实际更正。ui 单测 697 → 699。
-
 ## v6.58（左栏三线改回单页分区，FORGE-020）
 
 > 来源：FORGE-020（中风险），基线 `4d8c75b`，分支 `dev-v0.3.0-wt15`。用户反馈左栏被做成「会话 / Bot / 群」三个互斥页签，与原型 `prototypes/bot-org-v2.html` 的单列分区不符，本次改回。

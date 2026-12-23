@@ -138,8 +138,9 @@ test('FREE-E2E-005 @P0 @mock-backend 项目视图草稿切「自由对话」→ 
   const projectSessions = page.locator('.tree-node:not(.free-node) .tree-session');
   await expect(projectSessions).toHaveCount(1);
 
-  // 新会话（默认归属第一项目）→ 归属选择器切「自由对话」
+  // 新会话（默认归属第一项目）→ 归属选择器切「自由对话」（FORGE-023 起经浮层「快速草稿」进草稿态）
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.proj-pill')).toContainText('forge');
   await page.locator('.proj-pill').click();
   await page.locator('.proj-menu .proj-item', { hasText: '自由对话' }).click();

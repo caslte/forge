@@ -228,8 +228,9 @@ test('TSC-E2E-004 @P0 @mock-backend E-CV-017：草稿态 skills/模板无命令�
     });
   });
 
-  // 草稿态：新会话
+  // 草稿态：新会话（FORGE-023 起经浮层「快速草稿」）
   await page.locator('.app-toolbar-btn', { hasText: '新会话' }).click();
+  await page.locator('[data-testid="ns-quick-draft"]').click();
   await expect(page.locator('.compose-box')).toBeVisible();
 
   // 草稿态行首 / → 仅 skills + 模板（无「命令」来源，无扩展命令）
