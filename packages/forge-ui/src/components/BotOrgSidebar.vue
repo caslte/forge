@@ -19,6 +19,8 @@ const { t } = useI18n();
 const props = defineProps<{
   bots: BotOption[];
   groups: GroupOption[];
+  /** 群成员列表（群行右侧显示「N 人」，与原型 navListHTML 一致） */
+  groupMembers: Record<string, string[]>;
   topicsByGroup: Record<string, TopicOption[]>;
   sessions: BotOrgSession[];
   /** Bot 显示名（话题参与者、历史会话标题用） */
@@ -264,6 +266,7 @@ watch(
           @click="toggleGroup(group.groupId)"
         >
           <span class="botorg-name">{{ group.name }}</span>
+          <span class="botorg-members">{{ (props.groupMembers[group.groupId] ?? []).length }} 人</span>
         </button>
         <template v-if="groupExpanded(group)">
           <button
@@ -307,6 +310,7 @@ watch(
 .botorg-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .botorg-engine { font-size: 10px; opacity: 0.55; flex: none; }
 .botorg-role { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.55; flex: none; }
+.botorg-members { font-size: 10px; opacity: 0.55; flex: none; }
 .botorg-badge { flex: none; font-size: 10px; padding: 1px 5px; border-radius: 8px; background: var(--muted, #eee); }
 .botorg-badge.pending { background: #f6c453; color: #412c00; }
 .botorg-count { font-variant-numeric: tabular-nums; }

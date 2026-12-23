@@ -313,10 +313,12 @@ watch(sidebarSearch, (value) => {
 });
 const sidebarQuery = computed(() => sidebarQueryText.value);
 const sidebarSearchActive = computed(() => sidebarQuery.value !== '');
+function sessionDisplayName(s: SessionItem): string {
+  return s.alias || t('project.sessionName', { id: s.sessionId.slice(-6) });
+}
 function plainSessionMatches(s: SessionItem): boolean {
   if (!sidebarSearchActive.value) return true;
-  const name = s.alias || t('project.sessionName', { id: s.sessionId.slice(-6) });
-  return name.toLowerCase().includes(sidebarQuery.value);
+  return sessionDisplayName(s).toLowerCase().includes(sidebarQuery.value);
 }
 const plainSessionsForTree = computed<SessionItem[]>(() =>
   sessions.value.filter(
@@ -344,17 +346,18 @@ interface ArchiveItem {
 }
 
 function archiveTitleOf(s: SessionItem): string {
-  if (s.alias) return s.alias;
   if (s.kind === 'bot') {
-    return `${botNames.value[s.botId ?? ''] ?? ''} · ${s.sessionId.slice(0, 6)}`.trim();
+    return s.alias ?? `${botNames.value[s.botId ?? ''] ?? ''} · ${s.sessionId.slice(0, 6)}`.trim();
   }
-  return s.sessionId.slice(0, 8);
+  // 普通会话与项目树显示名、搜索口径完全一致（会话 <末6位>），不另起一套名字
+  return sessionDisplayName(s);
 }
 
-function archiveMatches(title: string, sessionId: string): boolean {
+function archiveMatches(s: SessionItem, title: string): boolean {
   if (!sidebarSearchActive.value) return true;
+  if (s.kind !== 'bot') return plainSessionMatches(s);
   const q = sidebarQuery.value;
-  return title.toLowerCase().includes(q) || sessionId.toLowerCase().includes(q);
+  return title.toLowerCase().includes(q) || s.sessionId.toLowerCase().includes(q);
 }
 
 const archivedItems = computed<ArchiveItem[]>(() => {
@@ -365,7 +368,7 @@ const archivedItems = computed<ArchiveItem[]>(() => {
     if (kind === 'plain' && (s.kind ?? 'single') !== 'single') continue;
     if (kind === 'bot' && s.kind !== 'bot') continue;
     const title = archiveTitleOf(s);
-    if (!archiveMatches(title, s.sessionId)) continue;
+    if (!archiveMatches(s, title)) continue;
     out.push({ id: s.sessionId, kind, title, sessionId: s.sessionId, ts: s.lastActiveAt ?? '' });
   }
   for (const list of Object.values(botOrgTopics.value)) {
@@ -1043,6 +1046,8 @@ async function loadBotOrg(): Promise<void> {
  */
 async function onBotOrgCreated(sessionId: string): Promise<void> {
   newSessionOpen.value = false;
+  // 壳（Bot/群）开着时从常驻左栏进会话，必须先收壳，否则新会话被壳盖住、点了没反应
+  botOrgOpen.value = false;
   await loadSessions();
   await loadBotOrg();
   await onSelectSession(sessionId);
@@ -1855,6 +1860,7 @@ onUnmounted(() => {
               <BotOrgSidebar
                 :bots="botOrgBots"
                 :groups="botOrgGroups"
+                :group-members="botOrgGroupMembers"
                 :topics-by-group="botOrgTopics"
                 :sessions="botOrgSessions"
                 :bot-names="botNames"

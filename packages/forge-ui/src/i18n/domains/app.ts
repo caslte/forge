@@ -15,8 +15,6 @@ export const zhApp = {
   'app.viewProject': '项目',
   'app.viewTask': '任务',
   // FORGE-009 / P3a：三线导航 + 新建浮层
-  'app.scopeSessions': '会话',
-  'app.scopeBots': 'Bot',
   'app.scopeGroups': '群',
   // FORGE-020 左栏单页分区：分区标题
   'app.navBotChats': 'Bot 单聊',
@@ -92,9 +90,7 @@ export const enApp: Record<string, string> = {
   'app.sessionListPerspective': 'Session list view',
   'app.viewProject': 'Projects',
   'app.viewTask': 'Tasks',
-  'app.scopeSessions': 'Sessions',
-  'app.scopeBots': 'Bots',
-  'app.scopeGroups': 'Groups',
+  'app.scopeGroups': '群',
   'app.navBotChats': 'Bot chats',
   'app.navEarlierChats': '+{count} earlier chats',
   'app.newSessionDialogTitle': 'New',

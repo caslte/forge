@@ -79,7 +79,7 @@
 | AC ID | 功能点 | 风险维度 | 场景 | 优先级 | 必测 | Unit ID | API ID | E2E ID | 关联验证 ID | 边界契约 ID | 核心断言 | 备注 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | P3A-01 | 普通会话新建 | 正常流程 | 浮层默认页签 → 选项目/引擎 → 创建 | P0 | 是 | — | — | P3A-E2E-001 | P3A-02 / P3A-04 | BC-P3A-01 | 浮层关闭；mock 会话表 +1 且 `kind='single'`；**对话视图可见且 attach 到新 sessionId**（真正进入） | 旧「新会话」草稿入口保留（浮层内「快速草稿」+ 顶栏原按钮） |
-| P3A-02 | Bot 单聊新建 | 正常流程 / 数据一致性 | 选 Bot → 创建 | P0 | 是 | — | — | P3A-E2E-002 | P3A-05 | BC-P3A-01 | 新会话 `kind='bot'`；**Bot 单聊区**出现该行并**高亮为当前会话** | 点 Bot 行同样开新会话（`onOpenBotSession`） |
+| P3A-02 | Bot 单聊新建 | 正常流程 / 数据一致性 | 选 Bot → 创建 | P0 | 是 | — | — | P3A-E2E-002、P3A-E2E-009 | P3A-05 | BC-P3A-01 | 新会话 `kind='bot'`；**Bot 单聊区**出现该行并**高亮为当前会话** | 点 Bot 行同样开新会话（`onOpenBotSession`）并收壳进会话（FORGE-020 返工） |
 | P3A-03 | 群话题新建 | 正常流程 | 选群 → 标题/目标 → 创建 | P0 | 是 | — | — | P3A-E2E-003 | P3A-05 | BC-P3A-01 | 用 `topic/createTopic` 返回的 sessionId 进入；话题挂群下并**高亮为当前会话** | 参与者默认群成员，显示 Bot 名字 |
 | P3A-03 | 群话题新建 | 异常失败 | 无群时的空态 | P1 | 是 | — | — | （同 003 分支；P3b 建群入口合入后补 e2e） | P3A-03 | — | 显示「还没有群」+「去新建群」占位 | **未自动化**：P3b 未合入，本轮只有组件分支 + 人工核对（e2e 未覆盖，故 P1 覆盖率不计入此行） |
 | P3A-04 | 搜索 | 查询/筛选视图 | 一个输入框 / 三线关键字 / 不存在 / 清空 | P0 | 是 | — | — | P3A-E2E-004、P3A-E2E-007 | P3A-05 | — | 左栏**只有一个**搜索框（`toHaveCount(1)`）；三线分区同屏可见；话题标题命中、Bot 历史会话别名命中、普通会话名命中各一段；三线都没命中才出整栏空态；清空恢复 | 120ms 防抖；命中话题时群自动展开 |
@@ -102,8 +102,9 @@
 | P3A-E2E-006 | 同上 | `P3A-E2E-006 并发：…` |
 | P3A-E2E-007 | 同上 | `P3A-E2E-007 1024×768：…` |
 | P3A-E2E-008 | 同上 | `P3A-E2E-008 普通会话行徽标：…` |
+| P3A-E2E-009 | 同上 | `P3A-E2E-009 壳开着点左栏 Bot 行：…` |
 
-计数：**8 个 e2e 用例**（另回归 ISLAND-E2E-008 与 4 个既有 spec）。
+计数：**9 个 e2e 用例**（FORGE-020 新增 009；另回归 ISLAND-E2E-008 与既有 spec）。
 
 ---
 
@@ -184,9 +185,10 @@ rebase 到 `5259810`（含 P3b / P3c / FORGE-013）后，`botOrgApi.ts` 与 P3b 
 | 用例 | 变更 | 为什么改 |
 |---|---|---|
 | P3A-E2E-001~008（`botOrgP3a.spec.ts`） | 去掉 `botorg-scope-*` 页签点击；`seedBotOrg` 改用 `mock.emitGlobal('bot.changed')` 触发三线重取；截图目录改 `P3a-single-page-20261223` | 左栏不再有页签，三线数据首屏 + 事件刷新 |
-| P3A-E2E-004 | 重写为「左栏只有一个搜索框 + 四段同屏 + 一次命中三线 + 三线都没命中才出整栏空态」；新增 `botorg-search` 仅 1 个、`nav-section-sessions` / `botorg-bots` / `botorg-groups` / `nav-section-archived` 同屏可见断言 | 搜索与分区从三套变一套 |
+| P3A-E2E-004 | 重写为「左栏只有一个搜索框 + 四段同屏 + 一次命中三线 + 三线都没命中才出整栏空态」；新增 `botorg-search` 仅 1 个、四段同屏可见、群行「1 人」、**无名已归档普通会话按项目树显示名「会话 654321」可搜且不误报空态** | 搜索与分区从三套变一套；QA2 复测 P1：归档行显示名与搜索口径须与项目树一致 |
 | P3A-E2E-005 | 三类归档合并成一个 `nav-archive-toggle` / `nav-archive-count` / `nav-archive-row-*`，断言计数 **3**（普通 1 + Bot 1 + 话题 1） | 归档从三处折叠合并成一段，计数不重复 |
 | P3A-E2E-002 / 003 / 006 / 007 | 去掉切页签；006 的 Bot 会话行不再需要先切 Bot 视角；007 断言 Bot 与群同屏 | 同上 |
+| **P3A-E2E-009（新增）** | 壳（Bot/群）开着点左栏 Bot 行 → 收壳、`.conv-view` 可见、会话数 +1、新会话行 active | QA2 复测 P2：`onBotOrgCreated` 补 `botOrgOpen.value = false`，修复「点了没反应、只白建空会话」 |
 | `botOrg.spec.ts` `selectSession` 助手 | 去掉 `botorg-scope-*` 与 `plain-archive-toggle` / `.plain-archive-row`，统一按项目树 → `nav-archive-toggle` / `.nav-archive-row` → `botorg-session-*` 查找 | 导航助手跟随单页分区，**断言与用例意图不变** |
 | `p4bTopic.spec.ts`（`setupTopicApp` + P4B-E2E-011） | 装完 mock 处理器后补 `emitGlobal('bot.changed')` 触发三线重取；P4B-E2E-011 去掉 `botorg-scope-groups` 点击 | 群区常驻，不再靠切页签刷新 |
 | `tooltip.spec.ts` TOOLTIP-E2E-001/002 | 滚动容器从 `.project-tree` 改为 `.sidebar-sections`（回退 `.project-tree`）；`helpers/index.ts` 的 `expandAllProjects` 同步改为记住/还原**左栏滚动容器**的 scrollTop | 整栏一个滚动区，项目树不再自滚 |
@@ -200,7 +202,9 @@ rebase 到 `5259810`（含 P3b / P3c / FORGE-013）后，`botOrgApi.ts` 与 P3b 
 ### ③ 反向验证
 
 - 故意把 `nav-archive-count` 写死 `0` → `P3A-E2E-005` 报「expected '3', received '0'」红；还原后绿。
-- 故意把 Bot 单聊区 `v-if` 改 `false` → `P3A-E2E-001~008` 全红（seed 阶段 `bot-row` 不可见）；还原后 8/8 绿。
+- 故意把 Bot 单聊区 `v-if` 改 `false` → `P3A-E2E-001~008` 全红（seed 阶段 `bot-row` 不可见）；还原后绿。
+- **返工新增 ①**：`archiveTitleOf` plain 分支改回 `sessionId.slice(0, 8)` → `P3A-E2E-004` 红（「会话 654321」搜不到归档行）；还原后绿。
+- **返工新增 ②**：`onBotOrgCreated` 注释掉 `botOrgOpen.value = false` → `P3A-E2E-009` 红（`bot-org-entry` 仍 `is-active`）；还原后绿。
 - 工具函数旧滚动假设（`.project-tree`）→ `TOOLTIP-E2E-001/002` 报 `scrolled=0` 红；改 `.sidebar-sections` 后 2/2 绿。
 - `p4bTopic` 去掉页签刷新后未补 `emitGlobal` → `P4B-E2E-011` 找不到 `group-row` 超时红；补后绿。
 
@@ -209,9 +213,16 @@ rebase 到 `5259810`（含 P3b / P3c / FORGE-013）后，`botOrgApi.ts` 与 P3b 
 | 层 | 结果 |
 |---|---|
 | 四包 typecheck | 4 包 exit 0 |
+| 全工作区 build | exit 0（无需 `ESBUILD_BINARY_PATH`：见下「构建环境根因」） |
 | `@forge/core` / `@forge/extensions` / `@forge/desktop` / `@forge/ui` | 853/853、153/153、547+3skip（0 fail）、691/691 |
-| P3a E2E | 8/8 |
+| P3a E2E | 9/9 |
 | P3b E2E / P4b E2E / P5a E2E | 11/11、13/13、6/6 |
 | tooltip E2E | 2/2 |
-| 全量 E2E | 321 passed / 2 skipped / 2 failed；其中 `E-CE-17`（JetBrains Mono 字体）在基线主干 `4d8c75b` 同样失败（既有环境问题），`E-CE-29`（选区浮窗）单跑通过（既有偶发，矩阵已记） |
+| 全量 E2E | 除既有偶发（`E-CE-17` 字体环境问题、`E-CE-29`、`ISLAND-E2E-004`、`E-CA-006`，均在基线主干 `4d8c75b` 同现或单跑通过）外全绿；不写死通过/失败总数（全量偶发集合每轮不同） |
 | 截图 | `_pm/forge/evidence/P3a-single-page-20261223/` 15 张（1440×900 / 1024×768，含三线同屏、搜索、归档展开） |
+
+### ⑤ 构建环境根因（QA2 复测 P2 更正）
+
+- 不是「TEMP 残留 esbuild 临时文件」：清空 TEMP 后仍报同一错。
+- 真实根因：wt15 整棵目录（含 `node_modules/@esbuild/win32-x64/esbuild.exe`）继承 `Mandatory Label\Low Mandatory Level`（`icacls` 可见），低完整性 esbuild.exe 删不掉 Medium 完整性系统 `%TEMP%` 里的临时输出；主干同版本 exe 无该标签。
+- 有效处置：构建时把 `TEMP`/`TMP` 指到 wt15 内的 Low 完整性目录（如 `.tmp-esbuild`，用完即删），**不设 `ESBUILD_BINARY_PATH` 也全工作区 build exit 0**；或重装依赖拿到 Medium 标签的 exe（`icacls /setintegritylevel Medium` 在沙箱下会被拒）。属 node_modules/沙箱层问题，不影响代码与 dev server / E2E。

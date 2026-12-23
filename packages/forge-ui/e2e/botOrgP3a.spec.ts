@@ -36,7 +36,7 @@ const TOPIC = {
   archivedAt: null,
 };
 
-function mkSession(id: string, alias: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+function mkSession(id: string, alias: string | null, over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     sessionId: id,
     projectPath: PROJECT,
@@ -329,6 +329,7 @@ test('P3A-E2E-004 搜索：一个输入框命中三线 / 空态 / 清空恢复�
     [
       mkSession('sess-existing', '已有会话'),
       mkSession('sess-bot-history', '机器人历史一', { kind: 'bot', botId: BOT.botId }),
+      mkSession('abcdef654321', null, { archivedAt: '2026-12-20T10:00:00.000Z' }),
     ],
     [TOPIC],
   );
@@ -339,9 +340,17 @@ test('P3A-E2E-004 搜索：一个输入框命中三线 / 空态 / 清空恢复�
   await expect(page.locator('[data-testid="botorg-bots"]')).toBeVisible();
   await expect(page.locator('[data-testid="botorg-groups"]')).toBeVisible();
   await expect(page.locator('[data-testid="nav-section-archived"]')).toBeVisible();
+  await expect(page.locator(`[data-testid="group-row-${GROUP.groupId}"]`)).toContainText('1 人');
   await expect(page.locator('[data-testid="botorg-search"]')).toHaveCount(1);
 
   const search = page.locator('[data-testid="botorg-search"]');
+  // 已归档的无名普通会话：显示名与项目树一致（会话 <末6位>），按同名可搜（QA2 P1 回归）
+  await expect(page.locator('[data-testid="nav-archive-count"]')).toHaveText('1');
+  await search.fill('会话 654321');
+  await expect(page.locator('[data-testid="nav-archive-row-abcdef654321"]')).toBeVisible();
+  await expect(page.locator('[data-testid="nav-archive-row-abcdef654321"]')).toContainText('会话 654321');
+  await expect(page.locator('[data-testid="botorg-no-match"]')).toHaveCount(0);
+  await search.fill('');
   // Bot 线：Bot 名命中，Bot 行与它的历史会话都保留
   await search.fill('小墨');
   await expect(page.locator(`[data-testid="bot-row-${BOT.botId}"]`)).toBeVisible();
@@ -556,5 +565,24 @@ test('P3A-E2E-006 并发：切换不中断 + 后台请求不抢岛 + 切回回�
   });
   await expect(pendingBadge).toHaveCount(0);
   await expect(page.locator('.island-root .irow[data-kind="ask"]')).toHaveCount(0);
+  health.assertHealthy();
+});
+
+test('P3A-E2E-009 壳开着点左栏 Bot 行：收壳并进入新会话，不白建空会话', async ({ page }) => {
+  const health = attachHealthGuards(page);
+  await seedBotOrg(page, [mkSession('sess-existing', '已有会话')]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // 打开 Bot/群 壳（左栏 Bot 区常驻可见）
+  await page.locator('[data-test="bot-org-entry"]').click();
+  await expect(page.locator('[data-test="bot-org-entry"]')).toHaveClass(/is-active/);
+  const before = (await page.evaluate(() => window.__forgeMock!.getSessions())).length;
+  // 点左栏 Bot 行：应收壳并进入新会话，而不是壳盖着、只白建一条会话
+  await page.locator(`[data-testid="bot-row-${BOT.botId}"]`).click();
+  await expect(page.locator('[data-test="bot-org-entry"]')).not.toHaveClass(/is-active/);
+  await expect(page.locator('.conv-view')).toBeVisible();
+  const sessions = await page.evaluate(() => window.__forgeMock!.getSessions());
+  expect(sessions.length).toBe(before + 1);
+  const newId = sessions[sessions.length - 1]!.sessionId as string;
+  await expect(page.locator(`[data-testid="botorg-session-${newId}"]`)).toHaveClass(/active/);
   health.assertHealthy();
 });

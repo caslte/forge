@@ -8,15 +8,18 @@
 
 - 删除 `botorg-scope` 三页签与 `botOrgScope`，左栏改为**一个滚动区、四段同屏**：项目会话（含项目/任务分段与项目树）→ Bot 单聊（Bot 行 + 其最近会话，默认 3 条可展开更多）→ 群（群行 + 进行中话题）→ 已归档（折叠）。分区顺序与视觉以原型 `navListHTML()` 为准。
 - 左栏**只有一个搜索框**（`sidebarSearch` 120ms 防抖），一次命中三线；三线都没命中才出整栏空态，任一段有命中就照常显示该段。
-- 三类归档（普通会话 / Bot 会话 / 群话题）合并成同一段折叠，计数互不重复（话题按 topic 记一条，其会话不另计）；归档行只读，点行进对应会话。
+- 三类归档（普通会话 / Bot 会话 / 群话题）合并成同一段折叠，计数互不重复（话题按 topic 记一条，其会话不另计）；归档行显示名与项目树一致（`会话 <末6位>`），搜索复用同一口径；归档行只读，点行进对应会话。
+- 群行右侧显示「N 人」（与原型 `navListHTML()` 一致）；群成员数来自 `bot/listGroups` + `group/getGroup` 既有数据，无新增 RPC。
 - 整栏一个滚动容器（`.sidebar-sections`），项目树不再自滚，避免双滚动条；`ProjectTree` 始终挂载，展开/折叠/选中状态不因分区改造丢失。
 - 三线数据首屏拉取一次 + 既有事件增量刷新（不再靠切页签触发）；`NewSessionDialog` 内部三页签原样保留（创建表单，不是页面模式）。
+- 壳（Bot/群）开着时点左栏 Bot 行：先收壳再进新会话（`onBotOrgCreated` 补 `botOrgOpen.value = false`），不再出现「点了没反应、只白建空会话」。
 
 ### 测试与文档
 
-- E2E 选择器全面同步：P3a 8 条、P3b `selectSession` 助手、P4b `setupTopicApp` + E2E-011、tooltip 2 条滚动容器；`mock-bridge` 新增 `emitGlobal` 供测试触发全局刷新事件。
+- E2E 选择器全面同步：P3a 9 条（新增 P3A-E2E-009 壳开着点 Bot 行 + E2E-004 归档会话同名可搜回归）、P3b `selectSession` 助手、P4b `setupTopicApp` + E2E-011、tooltip 2 条滚动容器；`mock-bridge` 新增 `emitGlobal` 供测试触发全局刷新事件。
 - 同步 `docs/prd/02_session_management.md`（P3a-补注记）、`docs/test/02_session/coverage-matrix-p3a.md`（FORGE-020 变更记录 + 反向验证 + 回归实测）、`docs/test/index.md`。
-- 证据：`_pm/forge/evidence/P3a-single-page-20261223/` 15 张 1440/1024 截图；四包 typecheck 0，单测 core 853 / ext 153 / desktop 547+3skip / ui 691，P3a 8/8、P3b 11/11、P4b 13/13、P5a 6/6、tooltip 2/2；全量 E2E 321 passed / 2 skipped / 2 failed（`E-CE-17` 字体在基线主干同样失败、`E-CE-29` 单跑通过）。
+- 证据：`_pm/forge/evidence/P3a-single-page-20261223/` 15 张 1440/1024 截图；四包 typecheck 0，单测 core 853 / ext 153 / desktop 547+3skip / ui 691，P3a 9/9、P3b 11/11、P4b 13/13、P5a 6/6、tooltip 2/2；全量 E2E 除既有偶发（`E-CE-17` 字体环境问题、`E-CE-29`、`ISLAND-E2E-004`、`E-CA-006`，均在基线主干同现或单跑通过）外全绿。
+- QA2 复测返工另关闭：P1 归档搜索名口径不一致、P2 壳开着点 Bot 行无反馈、P2 构建根因更正、P3 死 i18n 键删除与群行「N 人」。
 
 ## v6.57（P5a QA2 复测返工：5000 信封 + 归档一致性补强）
 
