@@ -1589,3 +1589,59 @@ test('ISLAND-E2E-011 B-12/E-06：无 goal.statusChanged 时由 goal/status 快�
 
   guard.assertHealthy();
 });
+
+test('ISLAND-E2E-012 1024 窄窗 + 右栏展开：岛不与顶栏按钮相交、无横向溢出', async ({ page }) => {
+  const guard = attachHealthGuards(page);
+  await openSession(page);
+  await seedGoal(page, GOAL_SNAPSHOT);
+  await emitStatus(page, 'active 3m · automatic 3/25');
+  await emitTodo(page, TASKS_3, 4);
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForTimeout(500);
+  const toggle = page.locator('[data-test=right-sidebar-toggle]');
+  if (
+    (await toggle.isVisible().catch(() => false)) &&
+    !(await page.locator('[data-test=right-sidebar]').isVisible().catch(() => false))
+  ) {
+    await toggle.click();
+    await page.waitForTimeout(500);
+  }
+
+  const g = await page.evaluate(() => {
+    const box = (el: Element | null) => {
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height };
+    };
+    const island = box(document.querySelector('.island'));
+    const row = box(document.querySelector('.conv-main-row'));
+    const btns = Array.from(document.querySelectorAll('.app-toolbar .app-toolbar-btn'))
+      .map((b) => {
+        const q = b.getBoundingClientRect();
+        return { label: (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 16), left: q.left, right: q.right, top: q.top, bottom: q.bottom, width: q.width, height: q.height };
+      })
+      .filter((q) => q.width > 0 && q.height > 0);
+    return {
+      vw: window.innerWidth,
+      island,
+      row,
+      btns,
+      docScrollW: document.documentElement.scrollWidth,
+    };
+  });
+
+  expect(g.island, '岛未渲染').not.toBeNull();
+  expect(g.row, '量不到会话主行').not.toBeNull();
+  expect(g.btns.length, '量不到顶栏按钮').toBeGreaterThan(0);
+  const hits = g.btns.filter(
+    (b) => g.island!.left < b.right && g.island!.right > b.left && g.island!.top < b.bottom && g.island!.bottom > b.top,
+  );
+  expect(
+    hits.map((b) => b.label),
+    `1024 下岛与顶栏按钮相交（岛 ${JSON.stringify(g.island)} 行 ${JSON.stringify(g.row)} 按钮 ${JSON.stringify(g.btns)}）`,
+  ).toEqual([]);
+  expect(g.docScrollW, '1024 下不得横向溢出').toBeLessThanOrEqual(g.vw + 1);
+
+  guard.assertHealthy();
+});
