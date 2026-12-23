@@ -561,3 +561,116 @@ test('P3B-E2E-011 1024 窄窗：窗口变窄后 hero 位移必须重算，字标
   expect(after.gap, '1024 下字标顶边必须在话题头底边之下').toBeGreaterThanOrEqual(0);
   guards.assertHealthy();
 });
+
+/**
+ * FORGE-031 克隆边界回归：真实 Electron 里 window.forge.invoke 经 contextBridge
+ * 结构化克隆，Vue 响应式数组（Proxy）会抛「An object could not be cloned.」。
+ * 浏览器 mock 同域直传不会克隆，所以这里在 seed 处理器里显式 structuredClone 入参，
+ * 复现真实 IPC 边界（修前红、修后绿）。
+ */
+test('P3B-E2E-012 D-02 建群：UI 提交入参可结构化克隆并真调 createGroup', async ({ page }) => {
+  const guards = attachHealthGuards(page);
+  await boot(page);
+  await openShell(page);
+  await page.locator('[data-test="nav-groups"]').click();
+  await page.locator('[data-test="group-create-open"]').click();
+  await page.evaluate((arg: Record<string, unknown>) => {
+    const w = window as unknown as { __lastCreateGroup?: Record<string, unknown> };
+    window.__forgeMock!.seed('group/createGroup', (p) => {
+      // 结构化克隆边界：Vue Proxy 会抛 DataCloneError
+      w.__lastCreateGroup = structuredClone(p);
+      return { code: 0, message: 'ok', data: { group: arg.group, members: [] } };
+    });
+  }, { group: GROUP });
+
+  await page.locator('[data-test="group-name"]').fill('克隆群');
+  await page.locator('[data-test="group-workdir"]').fill('D:/work/p');
+  await page.locator('[data-test="group-admin"]').selectOption(BOT_A.botId);
+  await page.locator('[data-test="group-create-dialog"] .member-check', { hasText: '老白' }).locator('input').check();
+  await page.locator('[data-test="group-create-submit"]').click();
+
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __lastCreateGroup?: unknown }).__lastCreateGroup ?? null)).not.toBeNull();
+  const sent = await page.evaluate(() => (window as unknown as { __lastCreateGroup?: Record<string, unknown> }).__lastCreateGroup);
+  expect(Array.isArray(sent!.members), 'members 是普通数组不是 Proxy').toBe(true);
+  expect(sent!.members).toEqual([BOT_B.botId]);
+  expect(sent!.adminBotId).toBe(BOT_A.botId);
+  await expect(page.locator('[data-test="group-page"]')).toBeVisible();
+  guards.assertHealthy();
+});
+
+test('P3B-E2E-013 D-04 建话题：参与者数组可结构化克隆并进入新话题', async ({ page }) => {
+  const guards = attachHealthGuards(page);
+  await boot(page);
+  await openGroupPage(page);
+  await page.locator('[data-test="group-new-topic"]').click();
+  await page.evaluate(() => {
+    const w = window as unknown as { __lastCreateTopic?: Record<string, unknown> };
+    window.__forgeMock!.seed('topic/createTopic', (p) => {
+      w.__lastCreateTopic = structuredClone(p);
+      return {
+        code: 0,
+        message: 'ok',
+        data: {
+          topic: { topicId: 'topic-new', groupId: p.groupId, sessionId: 'sess-topic-new', title: p.title, objective: p.objective, participants: p.participants, state: 'open', archivedAt: null },
+          sessionId: 'sess-topic-new',
+        },
+      };
+    });
+    window.__forgeMock!.seed('topic/listTopics', () => ({
+      code: 0,
+      message: 'ok',
+      data: {
+        topics: [{ topicId: 'topic-new', groupId: 'group-1111', sessionId: 'sess-topic-new', title: '新任务', objective: '', participants: [], state: 'open', archivedAt: null }],
+      },
+    }));
+  });
+
+  await page.locator('[data-test="topic-title"]').fill('新任务');
+  await page.locator('[data-test="topic-create-submit"]').click();
+
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __lastCreateTopic?: unknown }).__lastCreateTopic ?? null)).not.toBeNull();
+  const sent = await page.evaluate(() => (window as unknown as { __lastCreateTopic?: Record<string, unknown> }).__lastCreateTopic);
+  expect(Array.isArray(sent!.participants), 'participants 是普通数组不是 Proxy').toBe(true);
+  expect(sent!.participants).toEqual([BOT_A.botId, BOT_B.botId]);
+  await expect(page.locator('[data-test="topic-head"]')).toBeVisible();
+  guards.assertHealthy();
+});
+
+test('P3B-E2E-014 D-13 群设置保存：成员数组可结构化克隆且落盘后重载可见', async ({ page }) => {
+  const guards = attachHealthGuards(page);
+  await boot(page);
+  await openGroupPage(page);
+  await page.locator('[data-test="group-manage"]').click();
+  await page.evaluate((arg: { group: Record<string, unknown>; members: Array<Record<string, unknown>>; extra: Record<string, unknown> }) => {
+    const w = window as unknown as { __lastUpdateGroup?: Record<string, unknown> };
+    const m = window.__forgeMock!;
+    const group = { ...arg.group };
+    const members = [...arg.members];
+    m.seed('group/getGroup', () => ({
+      code: 0,
+      message: 'ok',
+      data: { group, members, memberRecords: members.map((b) => ({ groupId: group.groupId, botId: b.botId })) },
+    }));
+    m.seed('group/updateGroup', (p) => {
+      w.__lastUpdateGroup = structuredClone(p);
+      group.notice = p.notice;
+      const ids = p.members as string[];
+      const pool = [...members, arg.extra];
+      const next = ids.map((id) => pool.find((b) => b.botId === id)).filter((b): b is Record<string, unknown> => b !== undefined);
+      members.splice(0, members.length, ...next);
+      return { code: 0, message: 'ok', data: { group, members } };
+    });
+  }, { group: GROUP, members: [BOT_A, BOT_B], extra: BOT_C });
+
+  await page.locator('.dialog textarea').fill('新公告：克隆边界');
+  await page.locator('.dialog .member-check input').nth(2).check();
+  await page.locator('.dialog .dialog-footer .primary').click();
+
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __lastUpdateGroup?: unknown }).__lastUpdateGroup ?? null)).not.toBeNull();
+  const sent = await page.evaluate(() => (window as unknown as { __lastUpdateGroup?: Record<string, unknown> }).__lastUpdateGroup);
+  expect(Array.isArray(sent!.members), 'members 是普通数组不是 Proxy').toBe(true);
+  expect(sent!.members).toEqual([BOT_A.botId, BOT_B.botId, BOT_C.botId]);
+  expect(sent!.notice).toBe('新公告：克隆边界');
+  await expect(page.locator('[data-test="group-announce"]')).toContainText('新公告：克隆边界');
+  guards.assertHealthy();
+});

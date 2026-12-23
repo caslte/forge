@@ -130,7 +130,8 @@ async function saveSetting(): Promise<void> {
     groupId: props.groupId,
     notice: editNotice.value,
     adminBotId: editAdmin.value,
-    members: editMembers.value,
+    // 浅拷贝：Vue 响应式数组是 Proxy，跨 IPC 结构化克隆会抛「An object could not be cloned」
+    members: [...editMembers.value],
   });
   busy.value = false;
   if (!res.ok) {
@@ -172,7 +173,8 @@ async function submitTopic(): Promise<void> {
     groupId: props.groupId,
     title: topicTitle.value.trim(),
     objective: topicObjective.value,
-    participants: editMembers.value,
+    // 浅拷贝：同上，响应式数组不能直接跨 IPC
+    participants: [...editMembers.value],
   });
   busy.value = false;
   if (!res.ok) {
