@@ -90,7 +90,7 @@ export const enApp: Record<string, string> = {
   'app.sessionListPerspective': 'Session list view',
   'app.viewProject': 'Projects',
   'app.viewTask': 'Tasks',
-  'app.scopeGroups': '群',
+  'app.scopeGroups': 'Groups',
   'app.navBotChats': 'Bot chats',
   'app.navEarlierChats': '+{count} earlier chats',
   'app.newSessionDialogTitle': 'New',
