@@ -57,9 +57,9 @@ async function seedThreeCommands(page: Page): Promise<void> {
 }
 
 /** 进入应用并打开「斜杠会话」 */
-async function boot(page: Page, withSeed: boolean = true): Promise<void> {
+async function boot(page: Page, withSeed: boolean = true, sessions: Record<string, unknown>[] = [mkSession()]): Promise<void> {
   await page.goto('/');
-  await seedSessions(page, [mkSession()]);
+  await seedSessions(page, sessions);
   await page.reload();
   await waitForMock(page);
   await expect(page.locator('.tree-panel')).toBeVisible();
@@ -315,7 +315,12 @@ test('TSC-E2E-005 @P1 @mock-backend E-CV-018：枚举失败（空清单）降级
 // ===== B-07（FORGE-025）：命令清单慢响应时浮窗先弹，返回后可选中回填 =====
 test('TSC-E2E-006 @P0 @mock-backend B-07：getSlashCommands 慢响应先弹浮窗，返回后列出命令并可选中回填', async ({ page }) => {
   const guard = attachHealthGuards(page);
-  await boot(page);
+  await boot(page, true, [mkSession(), mkSession({ sessionId: 'sess-slash-2', alias: '斜杠会话二' })]);
+  // 先切会话再切回：覆盖「切会话后首次输入 /」的真实路径（QA2 非阻断建议）
+  await page.locator('.tree-session', { hasText: '斜杠会话二' }).click();
+  await expect(page.locator('.compose-box')).toBeVisible();
+  await page.locator('.tree-session', { hasText: '斜杠会话' }).first().click();
+  await expect(page.locator('.compose-box')).toBeVisible();
   // 首次 `/` 的清单查询延迟 2.5s（对齐真实的资源扫描慢路径）
   await page.evaluate(() => {
     window.__forgeMock!.seed('conversation/getSlashCommands', async () => {
